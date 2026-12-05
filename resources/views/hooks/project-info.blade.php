@@ -10,6 +10,18 @@
     $projUsers = $projectInfo['users'] ?? [];
     $currentRole = (string) ($projectInfo['currentRole'] ?? '');
     $secretStorages = $projectInfo['secretStorages'] ?? [];
+    $allUsers = $projectInfo['allUsers'] ?? [];
+    $memberIds = [];
+    foreach ($projUsers as $pu0) {
+        $memberIds[(int) ($pu0['id'] ?? 0)] = true;
+    }
+    $pickableUsers = [];
+    foreach ($allUsers as $au) {
+        if (! isset($memberIds[(int) $au['id']])) {
+            $pickableUsers[] = $au;
+        }
+    }
+    $groupsForSync = $syncGroups ?? [];
     $tplList = $templates ?? [];
     $tplNames = [];
     foreach ($tplList as $t) {
@@ -153,6 +165,33 @@
                         <button type="submit" class="btn btn-primary btn-xs" data-sem-resource-submit="inventories">Create inventory</button>
                     </form>
                 </details>
+                <details style="margin-top:8px;font-size:12px">
+                    <summary style="cursor:pointer;font-weight:600"><i class="fa fa-refresh"></i> Sync from LibreNMS</summary>
+                    <form data-sem-sync-inventory-form style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                        <div class="sem-sub" style="margin:0">Pushes authorized LibreNMS devices as a static INI inventory with <code>ansible_host</code>, <code>ansible_network_os</code>, and <code>os_*</code> groups.</div>
+                        <select name="group_id" class="form-control input-sm">
+                            <option value="0">All authorized LibreNMS devices</option>
+                            @foreach($groupsForSync as $sg)
+                                <option value="{{ $sg['id'] }}">Device Group: {{ $sg['name'] }} ({{ $sg['count'] }})</option>
+                            @endforeach
+                        </select>
+                        <select name="inventory_id" class="form-control input-sm">
+                            <option value="0">Create a new inventory</option>
+                            @foreach($invs as $inv)
+                                <option value="{{ $inv['id'] }}">Overwrite: {{ $inv['name'] ?: 'Inventory #'.$inv['id'] }}</option>
+                            @endforeach
+                        </select>
+                        <input name="name" type="text" maxlength="100" class="form-control input-sm" placeholder="Inventory name (default: LibreNMS - &lt;group&gt;)">
+                        <select name="ssh_key_id" required class="form-control input-sm">
+                            @forelse($keys as $k)
+                                <option value="{{ $k['id'] }}">SSH Key: {{ $k['name'] ?: 'Key #'.$k['id'] }} ({{ $k['type'] }})</option>
+                            @empty
+                                <option value="0">— Create a Key Store entry first —</option>
+                            @endforelse
+                        </select>
+                        <button type="submit" class="btn btn-success btn-xs">Sync to Semaphore</button>
+                    </form>
+                </details>
             @endif
         </div>
 
@@ -288,7 +327,16 @@
                 <details style="margin-top:10px;font-size:12px">
                     <summary style="cursor:pointer;font-weight:600">+ Add Team Member</summary>
                     <form data-sem-create-resource="users" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
-                        <input name="user_id" type="number" min="1" required class="form-control input-sm" placeholder="Semaphore User ID">
+                        @if(count($pickableUsers) > 0)
+                            <select name="user_id" required class="form-control input-sm">
+                                @foreach($pickableUsers as $au)
+                                    <option value="{{ $au['id'] }}">{{ $au['name'] !== '' ? $au['name'] : 'User #'.$au['id'] }}@if($au['username'] !== '') ({{ $au['username'] }})@endif</option>
+                                @endforeach
+                            </select>
+                        @else
+                            <input name="user_id" type="number" min="1" required class="form-control input-sm" placeholder="Semaphore User ID">
+                            <div class="sem-sub" style="margin:0">User list requires a Semaphore admin API token; enter the numeric user ID instead.</div>
+                        @endif
                         <select name="role" class="form-control input-sm">
                             <option value="task_runner">task_runner</option>
                             <option value="manager">manager</option>

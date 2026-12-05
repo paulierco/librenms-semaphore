@@ -113,6 +113,7 @@ final class FakeSemaphoreClient extends SemaphoreClient
             'GET project/3/users' => [['id' => 1, 'name' => 'Alice', 'username' => 'alice', 'role' => 'owner']],
             'GET project/3/role' => ['role' => 'owner'],
             'GET project/3/secret_storages' => [['id' => 9, 'name' => 'Prod Vault', 'type' => 'vault', 'params' => ['token' => 'SECRET']]],
+            'GET users' => [['id' => 1, 'name' => 'Alice', 'username' => 'alice'], ['id' => 2, 'name' => 'Bob', 'username' => 'bob']],
             'GET project/3/views' => [
                 ['id' => 8, 'title' => 'Upgrades', 'position' => 2],
                 ['id' => 7, 'title' => 'Backups', 'position' => 1],
@@ -213,8 +214,9 @@ assertOk(count($info['repositories']) === 1 && $info['repositories'][0]['git_bra
     && ($info['system']['version'] ?? '') === 'v2.12.14'
     && ($info['project']['max_parallel_tasks'] ?? 0) === 2
     && count($info['users']) === 1 && $info['currentRole'] === 'owner'
-    && count($info['secretStorages']) === 1 && ! array_key_exists('params', $info['secretStorages'][0]),
-    'projectInfo() returns full project metadata, team, role, and secret storages without leaking secrets');
+    && count($info['secretStorages']) === 1 && ! array_key_exists('params', $info['secretStorages'][0])
+    && count($info['allUsers']) === 2 && $info['allUsers'][1]['username'] === 'bob',
+    'projectInfo() returns full project metadata, team, role, secret storages, and global users without leaking secrets');
 
 $views = $service->views(3);
 assertOk(count($views) === 2 && $views[0]['title'] === 'Backups' && $views[1]['title'] === 'Upgrades',
@@ -265,4 +267,4 @@ $service->stopTemplateTasks(2, 3);
 assertOk(end($client->calls)['method'] === 'POST' && end($client->calls)['path'] === 'project/3/templates/2/stop_all_tasks',
     'stopTemplateTasks() posts to Semaphore stop_all_tasks endpoint');
 
-echo "All TaskService v0.7.0 tests passed.\n";
+echo "All TaskService v0.8.0 tests passed.\n";

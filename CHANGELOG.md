@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.0
+
+- Add **One-Click "Sync LibreNMS → Semaphore Inventory"** (`POST /plugin/semaphore/inventories/sync-group`): push any authorized LibreNMS Device Group (or all devices) directly into Semaphore as a ready-to-run static INI inventory with `ansible_host`, `ansible_network_os`, `os_*`, and `group_*` groups — create new or overwrite existing inventories in one click.
+- Add **Semaphore User Picker** (`GET /api/users`) in **Project Team → + Add Team Member** showing a dropdown of available Semaphore users (`name (username)`), falling back gracefully to numeric User ID if the API token isn't a Semaphore global admin.
+- Add **One-Click Template Clone** in **Manage templates** to duplicate an existing Task Template (playbook, repository, inventory, variable group, view, flags, and survey variables) into the Create Template form.
+- Add **Task Completion Tab-Title Badge & Optional Browser Notification** (`⏳ #105 running` → `✓ #105 success` / `✗ #105 failed`, plus a *Notify when done* checkbox in the console viewer).
+
 ## v0.7.0
 
 - Add **Project Settings, Create & Restore** (`PUT /api/project/{id}`, `POST /api/projects`, `POST /api/projects/restore`) inside **Project info** — edit project name, `max_parallel_tasks` (throttle concurrent switch upgrades), and alert settings, create new projects, or restore a project from a Backup JSON snapshot.

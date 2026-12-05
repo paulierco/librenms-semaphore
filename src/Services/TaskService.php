@@ -630,6 +630,19 @@ final class TaskService
             ];
         }
 
+        // Global Semaphore users (only available when the API token belongs to a Semaphore admin).
+        $allUsers = [];
+        foreach ($safeGet('users') as $su) {
+            if (! is_array($su)) { continue; }
+            $suId = (int) ($su['id'] ?? 0);
+            if ($suId <= 0) { continue; }
+            $allUsers[] = [
+                'id' => $suId,
+                'name' => trim((string) ($su['name'] ?? '')),
+                'username' => trim((string) ($su['username'] ?? '')),
+            ];
+        }
+
         return [
             'repositories' => $repos,
             'inventories' => $inventories,
@@ -642,6 +655,7 @@ final class TaskService
             'users' => $users,
             'currentRole' => $currentRole,
             'secretStorages' => $secretStorages,
+            'allUsers' => $allUsers,
         ];
     }
 

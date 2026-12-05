@@ -42,7 +42,43 @@
     const logSearch = root.querySelector('[data-sem-log-search]');
     const logMatches = root.querySelector('[data-sem-log-matches]');
     const autoScrollBox = root.querySelector('[data-sem-autoscroll]');
+    const notifyDoneBox = root.querySelector('[data-sem-notify-done]');
     const recapPanel = root.querySelector('[data-sem-recap-panel]');
+    const basePageTitle = typeof document.title === 'string' ? document.title : '';
+    let notifiedTaskId = null;
+
+    if (notifyDoneBox) {
+        notifyDoneBox.addEventListener('change', () => {
+            if (notifyDoneBox.checked && typeof Notification !== 'undefined' && Notification.permission === 'default' && typeof Notification.requestPermission === 'function') {
+                Notification.requestPermission().catch(() => {});
+            }
+        });
+    }
+
+    function updateTabTitle(taskId, status, terminal) {
+        if (typeof document.title !== 'string') return;
+        const st = String(status || '').toLowerCase();
+        const prefix = terminal
+            ? (st === 'success' ? '✓ ' : '✗ ')
+            : '⏳ ';
+        document.title = prefix + '#' + taskId + ' ' + st + (basePageTitle ? ' — ' + basePageTitle : '');
+    }
+
+    function restoreTabTitle() {
+        if (typeof document.title === 'string' && basePageTitle !== '') {
+            document.title = basePageTitle;
+        }
+    }
+
+    function maybeNotifyDone(taskId, status, label) {
+        if (notifiedTaskId === taskId) return;
+        notifiedTaskId = taskId;
+        if (notifyDoneBox && notifyDoneBox.checked && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            try {
+                new Notification('Semaphore task #' + taskId + ' ' + status, { body: label || ('Task #' + taskId) });
+            } catch (e) {}
+        }
+    }
     const rediscoverBtn = root.querySelector('[data-sem-rediscover]');
     const stopBtn = root.querySelector('[data-sem-stop]');
     const copyBtn = root.querySelector('[data-sem-copy-log]');
@@ -1080,9 +1116,11 @@
             }
             renderRecap(lastLines);
             renderConsole();
+            updateTabTitle(taskId, task.status || 'unknown', lastTerminal);
             if (lastTerminal) {
                 stopPolling();
                 refreshHistory();
+                maybeNotifyDone(taskId, task.status || 'finished', logTitle ? logTitle.textContent : '');
             }
         } catch (err) {
             if (consoleEl) consoleEl.textContent = 'Error polling task log: ' + String(err);
@@ -1093,6 +1131,7 @@
     function openLog(taskId, label) {
         stopPolling();
         activeTaskId = Number(taskId);
+        notifiedTaskId = null;
         lastLines = [];
         lastTerminal = false;
         runStartedAt = Date.now();
@@ -1118,6 +1157,7 @@
         closeBtn.addEventListener('click', () => {
             stopPolling();
             activeTaskId = null;
+            restoreTabTitle();
             if (logPanel) logPanel.hidden = true;
         });
     }
@@ -1292,6 +1332,7 @@
     const projectUpdateUrl = root.dataset.semManageProjectUrl || '';
     const projectsCreateUrl = root.dataset.semManageProjectsUrl || '';
     const projectRestoreUrl = root.dataset.semManageRestoreUrl || '';
+    const inventorySyncUrl = root.dataset.semInventorySyncUrl || '';
     const taskDeleteUrlTpl = root.dataset.semTaskDeleteUrlTemplate || '';
     const tplStopAllUrlTpl = root.dataset.semTplStopAllUrlTemplate || '';
     const projOk = root.querySelector('[data-sem-proj-ok]');
@@ -1371,6 +1412,40 @@
             }
         });
     });
+
+    // Sync LibreNMS Device Group (or all devices) directly into a Semaphore Static Inventory.
+    const syncInvForm = root.querySelector('[data-sem-sync-inventory-form]');
+    if (syncInvForm && inventorySyncUrl) {
+        syncInvForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (projErr) { projErr.hidden = true; projErr.textContent = ''; }
+            if (projOk) { projOk.hidden = true; projOk.textContent = ''; }
+            const payload = { project_id: projectId };
+            syncInvForm.querySelectorAll('input,select').forEach(el => {
+                if (el.name) payload[el.name] = el.value;
+            });
+            try {
+                const res = await fetch(withProject(inventorySyncUrl), {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (projErr) { projErr.textContent = data.error || 'Failed to sync inventory to Semaphore.'; projErr.hidden = false; }
+                    return;
+                }
+                const inv = data.inventory || {};
+                if (projOk) {
+                    projOk.textContent = 'Inventory "' + (inv.name || '') + '" ' + (inv.action || 'synced') + ' in Semaphore (' + (inv.hostCount || 0) + ' hosts).';
+                    projOk.hidden = false;
+                }
+                reloadSoon();
+            } catch (err) {
+                if (projErr) { projErr.textContent = 'Request error: ' + String(err); projErr.hidden = false; }
+            }
+        });
+    }
 
     // Project settings update, project create, and project restore from JSON.
     const updateProjForm = root.querySelector('[data-sem-update-project-form]');
@@ -1631,31 +1706,46 @@
     }
     if (tplResetBtn) tplResetBtn.addEventListener('click', resetTemplateCrudForm);
 
+    function populateTemplateCrudForm(tpl, isClone) {
+        if (!tplCrudForm || !tpl) return;
+        if (tplEditIdEl) tplEditIdEl.value = isClone ? '0' : String(tpl.id);
+        if (tplHeadingEl) {
+            tplHeadingEl.textContent = isClone
+                ? ('Clone Template: ' + tpl.name)
+                : ('Edit Template #' + tpl.id + ' — ' + tpl.name);
+        }
+        if (tplSubmitBtn) tplSubmitBtn.textContent = isClone ? 'Create cloned template' : 'Save template changes';
+        if (tplResetBtn) tplResetBtn.hidden = false;
+        const setF = (sel, val) => { const el = tplCrudForm.querySelector(sel); if (el) el.value = String(val ?? ''); };
+        const setC = (sel, val) => { const el = tplCrudForm.querySelector(sel); if (el) el.checked = !!val; };
+        setF('input[name="name"]', isClone ? (tpl.name + ' (copy)') : tpl.name);
+        setF('input[name="playbook"]', tpl.playbook);
+        setF('input[name="description"]', tpl.description);
+        setF('select[name="repository_id"]', tpl.repository_id || 0);
+        setF('select[name="inventory_id"]', tpl.inventory_id || 0);
+        setF('select[name="environment_id"]', tpl.environment_id || 0);
+        setF('select[name="view_id"]', tpl.view_id || 0);
+        setF('select[name="type"]', tpl.type || '');
+        setC('input[name="allow_override_branch_in_task"]', tpl.allowOverrideBranch);
+        if (surveyBuilder) {
+            surveyBuilder.textContent = '';
+            (tpl.surveyVars || []).forEach(sv => appendSurveyBuilderRow(sv));
+        }
+        if (typeof tplCrudForm.scrollIntoView === 'function') {
+            tplCrudForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    }
+
     root.querySelectorAll('[data-sem-edit-tpl]').forEach(btn => {
         btn.addEventListener('click', () => {
-            if (!tplCrudForm) return;
             const id = Number(btn.dataset.semEditTpl || 0);
-            const tpl = templatesData.find(t => Number(t.id) === id);
-            if (!tpl) return;
-            if (tplEditIdEl) tplEditIdEl.value = String(id);
-            if (tplHeadingEl) tplHeadingEl.textContent = 'Edit Template #' + id + ' — ' + tpl.name;
-            if (tplSubmitBtn) tplSubmitBtn.textContent = 'Save template changes';
-            if (tplResetBtn) tplResetBtn.hidden = false;
-            const setF = (sel, val) => { const el = tplCrudForm.querySelector(sel); if (el) el.value = String(val ?? ''); };
-            const setC = (sel, val) => { const el = tplCrudForm.querySelector(sel); if (el) el.checked = !!val; };
-            setF('input[name="name"]', tpl.name);
-            setF('input[name="playbook"]', tpl.playbook);
-            setF('input[name="description"]', tpl.description);
-            setF('select[name="repository_id"]', tpl.repository_id || 0);
-            setF('select[name="inventory_id"]', tpl.inventory_id || 0);
-            setF('select[name="environment_id"]', tpl.environment_id || 0);
-            setF('select[name="view_id"]', tpl.view_id || 0);
-            setF('select[name="type"]', tpl.type || '');
-            setC('input[name="allow_override_branch_in_task"]', tpl.allowOverrideBranch);
-            if (surveyBuilder) {
-                surveyBuilder.textContent = '';
-                (tpl.surveyVars || []).forEach(sv => appendSurveyBuilderRow(sv));
-            }
+            populateTemplateCrudForm(templatesData.find(t => Number(t.id) === id), false);
+        });
+    });
+    root.querySelectorAll('[data-sem-clone-tpl]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const id = Number(btn.dataset.semCloneTpl || 0);
+            populateTemplateCrudForm(templatesData.find(t => Number(t.id) === id), true);
         });
     });
 

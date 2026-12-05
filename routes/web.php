@@ -100,6 +100,8 @@ Route::middleware(['web', 'auth'])->group(function (): void {
 
     Route::post('/plugin/semaphore/inventories', [SemaphoreManageController::class, 'storeInventory'])
         ->name('semaphore.inventories.store');
+    Route::post('/plugin/semaphore/inventories/sync-group', [SemaphoreManageController::class, 'syncGroupInventory'])
+        ->name('semaphore.inventories.sync');
     Route::put('/plugin/semaphore/inventories/{inventory}', [SemaphoreManageController::class, 'updateInventory'])
         ->whereNumber('inventory')
         ->name('semaphore.inventories.update');

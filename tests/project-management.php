@@ -185,4 +185,12 @@ assertOk(end($client->calls)['method'] === 'PUT' && end($client->calls)['path'] 
 $mgmt->removeProjectUser(42, 3);
 assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'project/3/users/42', 'removeProjectUser() removes user from project');
 
-echo "All ProjectManagementService v0.7.0 tests passed.\n";
+// 11. v0.8.0 Sync static inventory (create + overwrite).
+$syncNew = $mgmt->syncStaticInventory('LibreNMS - Core', "[all]\nsw1.lan ansible_host=10.0.0.1\n", 1, 7, 0, 3);
+assertOk($syncNew['action'] === 'created' && $syncNew['id'] === 5 && $syncNew['hostCount'] === 1,
+    'syncStaticInventory() creates new static inventory when existingInventoryId=0');
+$syncUpd = $mgmt->syncStaticInventory('LibreNMS - Core', "[all]\nsw1.lan ansible_host=10.0.0.1\n", 1, 7, 5, 3);
+assertOk($syncUpd['action'] === 'updated' && $syncUpd['id'] === 5,
+    'syncStaticInventory() overwrites existing static inventory when existingInventoryId>0');
+
+echo "All ProjectManagementService v0.8.0 tests passed.\n";

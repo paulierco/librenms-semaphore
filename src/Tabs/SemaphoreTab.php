@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Semaphore\Tabs;
 
 use App\Models\Device;
+use App\Models\DeviceGroup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use LibreNMS\Interfaces\UI\DeviceTab;
@@ -88,6 +89,7 @@ final class SemaphoreTab implements DeviceTab
         return [
             'canRun' => $canRun,
             'canManage' => $canRun && (bool) config('semaphore.manage_project', true),
+            'syncGroups' => $this->syncGroups($request, $canRun),
             'targetHost' => $targetHost,
             'deviceOs' => $deviceOs,
             'projects' => $projects,
@@ -104,5 +106,24 @@ final class SemaphoreTab implements DeviceTab
             'error' => $error,
             'apiReachable' => $error === null,
         ];
+    }
+
+    /** @return list<array{id:int,name:string,count:int}> */
+    private function syncGroups(Request $request, bool $canRun): array
+    {
+        if (! $canRun || ! (bool) config('semaphore.manage_project', true)) {
+            return [];
+        }
+        try {
+            $out = [];
+            $rows = DeviceGroup::query()->hasAccess($request->user())->withCount('devices')->orderBy('name')->get(['id', 'name']);
+            foreach ($rows as $g) {
+                $out[] = ['id' => (int) $g->id, 'name' => (string) $g->name, 'count' => (int) ($g->devices_count ?? 0)];
+            }
+
+            return $out;
+        } catch (\Throwable) {
+            return [];
+        }
     }
 }

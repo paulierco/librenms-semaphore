@@ -130,6 +130,7 @@ final class SemaphoreGlobalController
         return view('semaphore::global.index', [
             'canRun' => $canRun,
             'canManage' => $canRun && (bool) config('semaphore.manage_project', true),
+            'syncGroups' => array_map(static fn (array $g): array => ['id' => $g['id'], 'name' => $g['name'], 'count' => count($g['members'])], $groups),
             'projects' => $projects,
             'activeProjectId' => $activeProjectId,
             'groups' => $groups,

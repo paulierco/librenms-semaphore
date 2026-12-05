@@ -66,4 +66,11 @@ expectTrue(str_contains($mgmtCtrlSrc, "Gate::authorize('update', Device::class)"
     && str_contains($mgmtCtrlSrc, "config('semaphore.manage_project', true)"),
     'SemaphoreManageController enforces update RBAC and manage_project config guard');
 
+$iniBuilt = InventoryBuilder::buildIni($devices, 'Core Switches');
+expectTrue($iniBuilt['hostCount'] === 2
+    && str_contains($iniBuilt['ini'], 'core-rtr1.lan ansible_host=192.0.2.1 ansible_network_os=community.routeros.routeros')
+    && str_contains($iniBuilt['ini'], '[group_core_switches]')
+    && str_contains($iniBuilt['ini'], '[os_routeros]'),
+    'InventoryBuilder::buildIni() renders Semaphore-ready static INI with hostvars and groups');
+
 echo "All InventoryBuilder and RBAC structural tests passed.\n";

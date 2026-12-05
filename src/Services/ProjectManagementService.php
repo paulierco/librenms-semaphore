@@ -559,6 +559,26 @@ final class ProjectManagementService
         $this->client->delete("project/{$proj}/users/{$userId}");
     }
 
+    /**
+     * Create or overwrite a Semaphore static inventory generated from LibreNMS devices.
+     * @return array{id:int,name:string,action:string,hostCount:int}
+     */
+    public function syncStaticInventory(string $name, string $ini, int $hostCount, int $sshKeyId, int $existingInventoryId = 0, ?int $projectId = null): array
+    {
+        if ($hostCount <= 0) {
+            throw new InvalidArgumentException('No authorized LibreNMS devices with valid hostnames to sync.');
+        }
+        $input = ['name' => $name, 'type' => 'static', 'inventory' => $ini, 'ssh_key_id' => $sshKeyId];
+        if ($existingInventoryId > 0) {
+            $res = $this->updateInventory($existingInventoryId, $input, $projectId);
+
+            return ['id' => $res['id'], 'name' => $res['name'], 'action' => 'updated', 'hostCount' => $hostCount];
+        }
+        $res = $this->createInventory($input, $projectId);
+
+        return ['id' => $res['id'], 'name' => $res['name'], 'action' => 'created', 'hostCount' => $hostCount];
+    }
+
     private function validateProjectRole(string $role): string
     {
         $r = strtolower(trim($role));

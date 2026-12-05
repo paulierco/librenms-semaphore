@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Semaphore\Http\Controllers;
 
 use App\Models\Device;
+use App\Models\DeviceGroup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\InventoryBuilder;
 use LibreNMS\Plugins\Semaphore\Services\ProjectManagementService;
 
 /**
@@ -335,6 +337,63 @@ final class SemaphoreManageController
             AuditLogger::recordResourceChange($username, 'removed', 'project_user', $user);
 
             return ['ok' => true, 'user_id' => $user];
+        });
+    }
+
+    /**
+     * Push a LibreNMS Device Group (or all authorized devices) into a Semaphore static inventory.
+     */
+    public function syncGroupInventory(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $user = $request->user();
+        $username = (string) ($user?->username ?: 'user');
+
+        return $this->handle(function () use ($request, $mgmt, $user, $username): array {
+            $groupId = (int) $request->input('group_id', 0);
+            $groupName = null;
+            if ($groupId > 0) {
+                $group = DeviceGroup::query()->hasAccess($user)->where('id', $groupId)->first();
+                if ($group === null) {
+                    throw new \InvalidArgumentException('Selected LibreNMS Device Group is not accessible.');
+                }
+                $groupName = (string) $group->name;
+                $candidates = $group->devices()->get(['devices.device_id', 'hostname', 'display', 'sysName', 'os', 'ip']);
+            } else {
+                $candidates = Device::query()->hasAccess($user)->orderBy('hostname')->limit(1000)
+                    ->get(['device_id', 'hostname', 'display', 'sysName', 'os', 'ip']);
+            }
+
+            $devices = [];
+            foreach ($candidates as $dev) {
+                if (Gate::forUser($user)->allows('view', $dev)) {
+                    $devices[] = $dev;
+                }
+            }
+            $built = InventoryBuilder::buildIni($devices, $groupName);
+
+            $name = trim((string) $request->input('name', ''));
+            if ($name === '') {
+                $name = 'LibreNMS - '.($groupName ?? 'All devices');
+            }
+
+            $result = $mgmt->syncStaticInventory(
+                $name,
+                $built['ini'],
+                $built['hostCount'],
+                (int) $request->input('ssh_key_id', 0),
+                (int) $request->input('inventory_id', 0),
+                $this->requestedProject($request)
+            );
+            AuditLogger::recordResourceChange(
+                $username,
+                "{$result['action']} from LibreNMS sync ({$result['hostCount']} hosts)",
+                'inventory',
+                (int) $result['id'],
+                (string) $result['name']
+            );
+
+            return ['ok' => true, 'inventory' => $result];
         });
     }
 

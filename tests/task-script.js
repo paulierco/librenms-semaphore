@@ -237,12 +237,15 @@ async function main() {
         };
     };
 
+    const doc = {
+        title: 'LibreNMS Automation',
+        querySelector: s => s === '[data-sem-root]' ? root : null,
+        createElement: tag => makeEl({ tag }),
+        createTextNode: text => ({ text }),
+    };
+
     vm.runInNewContext(script, {
-        document: {
-            querySelector: s => s === '[data-sem-root]' ? root : null,
-            createElement: tag => makeEl({ tag }),
-            createTextNode: text => ({ text }),
-        },
+        document: doc,
         fetch: fakeFetch,
         setInterval: () => 42,
         clearInterval: () => { cleared = true; },
@@ -276,6 +279,7 @@ async function main() {
     assert.equal(recapPanel.hidden, false);
     assert.equal(rediscoverBtn.hidden, false);
     assert.equal(cleared, true);
+    assert.match(doc.title, /^✓ #77 success — LibreNMS Automation$/);
 
     // Force LibreNMS discovery button triggers rediscover endpoint.
     await rediscoverBtn.handlers.click();
@@ -317,7 +321,7 @@ async function main() {
     assert.equal(branchInput.value, 'dev');
     assert.equal(surveyContainer.querySelectorAll('[data-sem-survey-field]')[0].value, '7.18');
 
-    console.log('PASS Semaphore v0.5.0 task script: survey vars, advanced flags, ANSI color renderer, PLAY RECAP, rediscover, log search, download, schedule toggle, view pills, template inspector, and full parameter replay');
+    console.log('PASS Semaphore v0.8.0 task script: survey vars, advanced flags, ANSI color renderer, PLAY RECAP, tab title badge, rediscover, log search, download, schedule toggle, view pills, template inspector, and full parameter replay');
 }
 
 main().catch(err => { console.error(err); process.exitCode = 1; });

@@ -5,6 +5,7 @@
 @php
     $canRun = !empty($data['canRun']);
     $canManage = !empty($data['canManage']);
+    $syncGroups = $data['syncGroups'] ?? [];
     $targetHost = $data['targetHost'] ?? null;
     $deviceOs = (string) ($data['deviceOs'] ?? '');
     $projects = $data['projects'] ?? [];
@@ -66,6 +67,7 @@
      data-sem-manage-projects-url="{{ route('semaphore.projects.store') }}"
      data-sem-manage-restore-url="{{ route('semaphore.projects.restore') }}"
      data-sem-manage-users-url="{{ route('semaphore.users.store') }}"
+     data-sem-inventory-sync-url="{{ route('semaphore.inventories.sync') }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
     <style>
@@ -375,6 +377,9 @@
                 <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
                 <span class="sem-sub" data-sem-log-matches></span>
                 <label style="font-size:12px;font-weight:normal;margin:0 0 0 auto;cursor:pointer">
+                    <input type="checkbox" data-sem-notify-done> Notify when done
+                </label>
+                <label style="font-size:12px;font-weight:normal;margin:0 0 0 10px;cursor:pointer">
                     <input type="checkbox" data-sem-autoscroll checked> Auto-scroll
                 </label>
             </div>
@@ -487,7 +492,7 @@
             @if($canManage)
                 @include('semaphore::hooks.manage-templates', ['templates' => $templates, 'views' => $views, 'projectInfo' => $projectInfo, 'canManage' => $canManage])
             @endif
-            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo, 'templates' => $templates, 'canRun' => $canRun, 'canManage' => $canManage, 'activeProjectId' => $activeProjectId])
+            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo, 'templates' => $templates, 'canRun' => $canRun, 'canManage' => $canManage, 'syncGroups' => $syncGroups, 'activeProjectId' => $activeProjectId])
         </div>
         @endif
     </div>
