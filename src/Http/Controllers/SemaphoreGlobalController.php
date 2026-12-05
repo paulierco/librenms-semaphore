@@ -67,6 +67,8 @@ final class SemaphoreGlobalController
         $templates = [];
         $recentTasks = [];
         $schedules = [];
+        $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => []];
+        $runningCount = 0;
         $error = null;
         try {
             $projects = $service->projects();
@@ -74,6 +76,12 @@ final class SemaphoreGlobalController
             $templates = $service->templates($activeProjectId);
             $recentTasks = $service->recentTasks($templates, 40, $activeProjectId);
             $schedules = $service->schedules($templates, $activeProjectId);
+            $projectInfo = $service->projectInfo($activeProjectId);
+            foreach ($recentTasks as $t) {
+                if (in_array($t['status'] ?? '', ['running', 'waiting'], true)) {
+                    $runningCount++;
+                }
+            }
         } catch (\Throwable $e) {
             $error = $e->getMessage();
         }
@@ -86,6 +94,8 @@ final class SemaphoreGlobalController
             'templates' => $templates,
             'recentTasks' => $recentTasks,
             'schedules' => $schedules,
+            'projectInfo' => $projectInfo,
+            'runningCount' => $runningCount,
             'error' => $error,
             'apiReachable' => $error === null,
             'maxGroupHosts' => max(1, min(200, (int) config('semaphore.max_group_hosts', 50))),

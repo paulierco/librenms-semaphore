@@ -11,6 +11,9 @@
     const downloadUrlTpl = root.dataset.semDownloadUrlTemplate || '';
     const stopUrlTpl = root.dataset.semStopUrlTemplate || '';
     const scheduleUrlTpl = root.dataset.semScheduleUrlTemplate || '';
+    const scheduleCreateUrl = root.dataset.semScheduleCreateUrl || '';
+    const scheduleDeleteUrlTpl = root.dataset.semScheduleDeleteUrlTemplate || '';
+    const historyUrl = root.dataset.semHistoryUrl || '';
     const groupRunUrlTpl = root.dataset.semGroupRunUrlTemplate || '';
     const canRun = root.dataset.semCanRun === '1';
 
@@ -23,6 +26,7 @@
     const confirmBox = root.querySelector('[data-sem-confirm-box]');
     const confirmTarget = root.querySelector('[data-sem-confirm-target]');
     const confirmInput = root.querySelector('[data-sem-confirm-input]');
+    const formNotice = root.querySelector('[data-sem-form-notice]');
     const formError = root.querySelector('[data-sem-form-error]');
     const submitBtn = root.querySelector('[data-sem-submit]');
     const groupPreview = root.querySelector('[data-sem-group-preview]');
@@ -166,10 +170,45 @@
         const grp = groupsData.find(g => Number(g.id) === groupId);
         groupPreview.textContent = '';
         if (!grp) return;
-        const header = document.createElement('div');
-        header.style.marginBottom = '6px';
+
+        const bar = document.createElement('div');
+        bar.style.display = 'flex';
+        bar.style.flexWrap = 'wrap';
+        bar.style.alignItems = 'center';
+        bar.style.justifyContent = 'space-between';
+        bar.style.gap = '6px';
+        bar.style.marginBottom = '6px';
+
+        const header = document.createElement('span');
         header.textContent = 'Target hosts in "' + grp.name + '" (' + grp.members.length + ' devices · Ansible group: ' + grp.ansibleGroup + '):';
-        groupPreview.appendChild(header);
+        bar.appendChild(header);
+
+        if (grp.members.length > 0) {
+            const tools = document.createElement('span');
+            tools.style.display = 'inline-flex';
+            tools.style.gap = '4px';
+            const makeTool = (label, fn) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'btn btn-default btn-xs';
+                b.textContent = label;
+                b.addEventListener('click', fn);
+                return b;
+            };
+            tools.appendChild(makeTool('Select all', () => {
+                groupPreview.querySelectorAll('input[data-sem-host-pick]').forEach(cb => { cb.checked = true; });
+            }));
+            tools.appendChild(makeTool('None', () => {
+                groupPreview.querySelectorAll('input[data-sem-host-pick]').forEach(cb => { cb.checked = false; });
+            }));
+            tools.appendChild(makeTool('Pick 1 canary', () => {
+                let first = true;
+                groupPreview.querySelectorAll('input[data-sem-host-pick]').forEach(cb => { cb.checked = first; first = false; });
+            }));
+            bar.appendChild(tools);
+        }
+        groupPreview.appendChild(bar);
+
         if (!grp.members.length) {
             const empty = document.createElement('span');
             empty.className = 'text-muted';
@@ -178,11 +217,20 @@
             return;
         }
         grp.members.forEach(m => {
-            const a = document.createElement('a');
-            a.className = 'sem-member-chip';
-            a.href = '/device/' + m.device_id + '/semaphore' + (projectId ? '?project=' + projectId : '');
-            a.textContent = m.hostname + ' (' + m.os + ')';
-            groupPreview.appendChild(a);
+            const lbl = document.createElement('label');
+            lbl.className = 'sem-member-chip';
+            lbl.style.cursor = 'pointer';
+            lbl.style.fontWeight = '500';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = true;
+            cb.value = String(m.device_id);
+            cb.setAttribute('data-sem-host-pick', String(m.device_id));
+            cb.style.marginRight = '5px';
+            cb.style.verticalAlign = 'middle';
+            lbl.appendChild(cb);
+            lbl.appendChild(document.createTextNode(m.hostname + ' (' + m.os + ')'));
+            groupPreview.appendChild(lbl);
         });
     }
 
@@ -250,7 +298,7 @@
             const key = btn.dataset.semHistoryTab;
             historyTabs.forEach(b => b.setAttribute('aria-selected', String(b === btn)));
             historyPanes.forEach(p => { p.hidden = p.dataset.semHistoryPane !== key; });
-            if (historyFiltersBar) historyFiltersBar.hidden = key === 'schedules';
+            if (historyFiltersBar) historyFiltersBar.hidden = (key === 'schedules' || key === 'project-info');
         });
     });
 
@@ -276,8 +324,8 @@
     });
     if (historySearch) historySearch.addEventListener('input', filterJobRows);
 
-    // Schedule pause/resume toggles.
-    root.querySelectorAll('[data-sem-toggle-sched]').forEach(btn => {
+    // Schedule pause/resume, delete, and create.
+    function bindScheduleToggle(btn) {
         btn.addEventListener('click', async () => {
             const schedId = Number(btn.dataset.semToggleSched || 0);
             if (!schedId) return;
@@ -305,7 +353,218 @@
                 btn.disabled = false;
             }
         });
-    });
+    }
+    function bindScheduleDelete(btn) {
+        btn.addEventListener('click', async () => {
+            const schedId = Number(btn.dataset.semDeleteSched || 0);
+            if (!schedId || !scheduleDeleteUrlTpl) return;
+            if (typeof confirm === 'function' && !confirm('Delete Semaphore schedule #' + schedId + '?')) return;
+            btn.disabled = true;
+            try {
+                const url = withProject(scheduleDeleteUrlTpl.replace('999999', String(schedId)));
+                const res = await fetch(url, {
+                    method: 'DELETE',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    const row = root.querySelector('[data-sem-sched-row="' + schedId + '"]');
+                    if (row && typeof row.remove === 'function') row.remove();
+                }
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    }
+    root.querySelectorAll('[data-sem-toggle-sched]').forEach(bindScheduleToggle);
+    root.querySelectorAll('[data-sem-delete-sched]').forEach(bindScheduleDelete);
+
+    const cronPreset = root.querySelector('[data-sem-cron-preset]');
+    const cronInput = root.querySelector('[data-sem-cron-input]');
+    if (cronPreset && cronInput) {
+        cronPreset.addEventListener('change', () => {
+            if (cronPreset.value) cronInput.value = cronPreset.value;
+        });
+    }
+    const createSchedForm = root.querySelector('[data-sem-create-sched-form]');
+    const schedError = root.querySelector('[data-sem-sched-error]');
+    if (createSchedForm && scheduleCreateUrl) {
+        createSchedForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (schedError) { schedError.hidden = true; schedError.textContent = ''; }
+            const nameEl = createSchedForm.querySelector('input[name="name"]');
+            const tplEl = createSchedForm.querySelector('select[name="template_id"]');
+            const btn = createSchedForm.querySelector('[data-sem-create-sched-btn]');
+            if (btn) btn.disabled = true;
+            try {
+                const res = await fetch(withProject(scheduleCreateUrl), {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({
+                        project_id: projectId,
+                        name: nameEl ? nameEl.value : '',
+                        template_id: Number(tplEl ? tplEl.value : 0),
+                        cron: cronInput ? cronInput.value : '',
+                        active: true
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (schedError) { schedError.textContent = data.error || 'Failed to create schedule.'; schedError.hidden = false; }
+                    return;
+                }
+                const s = data.schedule || {};
+                const tbody = root.querySelector('[data-sem-sched-tbody]');
+                const wrap = root.querySelector('[data-sem-sched-table-wrap]');
+                const emptyMsg = root.querySelector('[data-sem-sched-empty]');
+                if (wrap) wrap.hidden = false;
+                if (emptyMsg) emptyMsg.hidden = true;
+                if (tbody && s.id) {
+                    const tr = document.createElement('tr');
+                    tr.setAttribute('data-sem-sched-row', String(s.id));
+                    const tdName = document.createElement('td');
+                    const strong = document.createElement('strong');
+                    strong.textContent = s.name || ('Schedule #' + s.id);
+                    tdName.appendChild(strong);
+                    const tdTpl = document.createElement('td');
+                    tdTpl.textContent = s.template_name || '';
+                    const tdCron = document.createElement('td');
+                    const code = document.createElement('code');
+                    code.textContent = s.cron || '';
+                    tdCron.appendChild(code);
+                    const tdState = document.createElement('td');
+                    const badge = document.createElement('span');
+                    badge.className = 'sem-badge ' + (s.active ? 'sem-badge-ok' : 'sem-badge-warn');
+                    badge.setAttribute('data-sem-sched-badge', String(s.id));
+                    badge.textContent = s.active ? 'Active' : 'Paused';
+                    tdState.appendChild(badge);
+                    const tdAct = document.createElement('td');
+                    const toggleBtn = document.createElement('button');
+                    toggleBtn.type = 'button';
+                    toggleBtn.className = 'btn btn-default btn-xs';
+                    toggleBtn.dataset.semToggleSched = String(s.id);
+                    toggleBtn.dataset.semSchedActive = s.active ? '1' : '0';
+                    toggleBtn.textContent = s.active ? 'Pause' : 'Resume';
+                    bindScheduleToggle(toggleBtn);
+                    const delBtn = document.createElement('button');
+                    delBtn.type = 'button';
+                    delBtn.className = 'btn btn-danger btn-xs';
+                    delBtn.style.marginLeft = '4px';
+                    delBtn.dataset.semDeleteSched = String(s.id);
+                    delBtn.textContent = 'Delete';
+                    bindScheduleDelete(delBtn);
+                    tdAct.appendChild(toggleBtn);
+                    tdAct.appendChild(delBtn);
+                    tr.appendChild(tdName); tr.appendChild(tdTpl); tr.appendChild(tdCron); tr.appendChild(tdState); tr.appendChild(tdAct);
+                    tbody.appendChild(tr);
+                }
+                if (nameEl) nameEl.value = '';
+            } catch (err) {
+                if (schedError) { schedError.textContent = 'Request error: ' + String(err); schedError.hidden = false; }
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        });
+    }
+
+    // Live job history refresh.
+    function renderHistoryRows(tbody, tasks) {
+        if (!tbody || !Array.isArray(tasks)) return;
+        tbody.textContent = '';
+        tasks.forEach(task => {
+            const st = String(task.status || 'unknown');
+            const stBucket = (st === 'running' || st === 'waiting') ? 'running' : (st === 'success' ? 'success' : ((st === 'error' || st === 'failed' || st === 'stopped') ? 'failed' : 'other'));
+            const tr = document.createElement('tr');
+            tr.setAttribute('data-sem-job-row', '');
+            tr.dataset.semJobStatus = stBucket;
+            tr.dataset.semJobText = ('#' + task.id + ' ' + (task.template_name || '') + ' ' + (task.limit || '') + ' ' + (task.message || '')).toLowerCase();
+
+            const tdId = document.createElement('td');
+            const cId = document.createElement('code');
+            cId.textContent = '#' + task.id;
+            tdId.appendChild(cId);
+
+            const tdTpl = document.createElement('td');
+            const sTpl = document.createElement('strong');
+            sTpl.textContent = task.template_name || '';
+            tdTpl.appendChild(sTpl);
+            if (task.dry_run) {
+                const b = document.createElement('span');
+                b.className = 'sem-badge sem-badge-warn';
+                b.style.marginLeft = '4px';
+                b.textContent = 'dry-run';
+                tdTpl.appendChild(b);
+            }
+
+            const tdSt = document.createElement('td');
+            const bSt = document.createElement('span');
+            bSt.className = statusClass(st);
+            bSt.textContent = st;
+            tdSt.appendChild(bSt);
+
+            const tdLim = document.createElement('td');
+            const cLim = document.createElement('code');
+            cLim.textContent = task.limit || 'all';
+            tdLim.appendChild(cLim);
+
+            const tdMsg = document.createElement('td');
+            tdMsg.textContent = task.message || '—';
+
+            const tdCr = document.createElement('td');
+            tdCr.className = 'text-nowrap';
+            tdCr.textContent = task.created ? String(task.created).slice(0, 19).replace('T', ' ') + ' UTC' : '—';
+
+            const tdAct = document.createElement('td');
+            const viewBtn = document.createElement('button');
+            viewBtn.type = 'button';
+            viewBtn.className = 'btn btn-default btn-xs';
+            viewBtn.textContent = 'View log';
+            viewBtn.addEventListener('click', () => openLog(task.id, '#' + task.id + ' · ' + (task.template_name || '')));
+            tdAct.appendChild(viewBtn);
+            if (canRun && mode === 'device' && Number(task.template_id) > 0) {
+                const reBtn = document.createElement('button');
+                reBtn.type = 'button';
+                reBtn.className = 'btn btn-default btn-xs';
+                reBtn.style.marginLeft = '4px';
+                reBtn.textContent = 'Re-run';
+                reBtn.addEventListener('click', () => selectTemplate(task.template_id, true));
+                tdAct.appendChild(reBtn);
+            }
+            if (task.url) {
+                const ext = document.createElement('a');
+                ext.className = 'btn btn-default btn-xs';
+                ext.style.marginLeft = '4px';
+                ext.href = task.url;
+                ext.target = '_blank';
+                ext.rel = 'noopener noreferrer';
+                ext.textContent = 'Semaphore';
+                tdAct.appendChild(ext);
+            }
+            tr.appendChild(tdId); tr.appendChild(tdTpl); tr.appendChild(tdSt); tr.appendChild(tdLim); tr.appendChild(tdMsg); tr.appendChild(tdCr); tr.appendChild(tdAct);
+            tbody.appendChild(tr);
+        });
+        filterJobRows();
+    }
+
+    async function refreshHistory() {
+        if (!historyUrl) return;
+        try {
+            const res = await fetch(withProject(historyUrl), { headers: { 'Accept': 'application/json' } });
+            const data = await res.json();
+            if (!res.ok || !data.ok) return;
+            const devBody = root.querySelector('[data-sem-history-tbody="device"]');
+            const allBody = root.querySelector('[data-sem-history-tbody="all"]');
+            if (devBody && Array.isArray(data.deviceTasks)) renderHistoryRows(devBody, data.deviceTasks);
+            if (allBody && Array.isArray(data.allTasks)) renderHistoryRows(allBody, data.allTasks);
+            const cDev = root.querySelector('[data-sem-count-device]');
+            const cAll = root.querySelector('[data-sem-count-all]');
+            if (cDev && Array.isArray(data.deviceTasks)) cDev.textContent = String(data.deviceTasks.length);
+            if (cAll && Array.isArray(data.allTasks)) cAll.textContent = String(data.allTasks.length);
+        } catch (e) {}
+    }
+
+    const refreshHistBtn = root.querySelector('[data-sem-refresh-history]');
+    if (refreshHistBtn) refreshHistBtn.addEventListener('click', refreshHistory);
 
     // Safe ANSI SGR color parser (DOM text nodes only — zero innerHTML).
     const ansiColorMap = {
@@ -439,6 +698,7 @@
             renderConsole();
             if (lastTerminal) {
                 stopPolling();
+                refreshHistory();
             }
         } catch (err) {
             if (consoleEl) consoleEl.textContent = 'Error polling task log: ' + String(err);
@@ -509,6 +769,7 @@
 
     async function triggerRun(payload) {
         if (formError) { formError.hidden = true; formError.textContent = ''; }
+        if (formNotice) { formNotice.hidden = true; formNotice.textContent = ''; }
         let runUrl = root.dataset.semRunUrl || '';
         if (mode === 'group' && groupSelect) {
             runUrl = groupRunUrlTpl.replace('999999', String(groupSelect.value));
@@ -528,6 +789,10 @@
                 return;
             }
             if (confirmInput) confirmInput.value = '';
+            if (formNotice && Number(data.maintenance_minutes || 0) > 0) {
+                formNotice.textContent = 'LibreNMS Maintenance Mode scheduled for ' + data.maintenance_minutes + ' minutes (schedule #' + (data.maintenance_schedule_id || '?') + ') — alerts silenced during execution.';
+                formNotice.hidden = false;
+            }
             const t = data.task || {};
             const tpl = templatesData.find(x => Number(x.id) === Number(payload.template_id));
             const tplName = tpl ? tpl.name : ('Template #' + payload.template_id);
@@ -557,7 +822,7 @@
                 const el = form.querySelector(sel);
                 return !!(el && el.checked);
             };
-            await triggerRun({
+            const payload = {
                 project_id: projectId,
                 template_id: Number(tplSelect ? tplSelect.value : 0),
                 dry_run: !!(dryRunBox && dryRunBox.checked),
@@ -567,9 +832,22 @@
                 tags: getVal('input[name="tags"]'),
                 skip_tags: getVal('input[name="skip_tags"]'),
                 git_branch: getVal('input[name="git_branch"]'),
+                maintenance_minutes: Number(getVal('select[name="maintenance_minutes"]') || 0),
                 confirm_text: confirmInput ? confirmInput.value : '',
                 survey
-            });
+            };
+            if (mode === 'group' && groupPreview) {
+                const picks = [];
+                groupPreview.querySelectorAll('input[data-sem-host-pick]').forEach(cb => {
+                    if (cb.checked) picks.push(Number(cb.value));
+                });
+                if (!picks.length) {
+                    if (formError) { formError.textContent = 'Select at least one host in the group before running.'; formError.hidden = false; }
+                    return;
+                }
+                payload.selected_device_ids = picks;
+            }
+            await triggerRun(payload);
         });
     }
 })();

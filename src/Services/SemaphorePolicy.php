@@ -345,4 +345,48 @@ final class SemaphorePolicy
 
         return false;
     }
+
+    /** Validate LibreNMS maintenance window duration in minutes (0 = disabled). */
+    public static function validateMaintenanceMinutes(mixed $raw): int
+    {
+        if ($raw === null || $raw === '' || $raw === false) {
+            return 0;
+        }
+        $mins = is_scalar($raw) && ctype_digit((string) $raw) ? (int) $raw : 0;
+
+        return in_array($mins, [0, 15, 30, 60, 120], true) ? $mins : 0;
+    }
+
+    /** Validate a 5-field (or 6-field) cron expression for Semaphore schedules. */
+    public static function validateCron(mixed $raw): string
+    {
+        if (! is_string($raw)) {
+            throw new InvalidArgumentException('Cron expression must be a string.');
+        }
+        $cron = trim((string) preg_replace('/\s+/', ' ', $raw));
+        $parts = $cron !== '' ? explode(' ', $cron) : [];
+        if (count($parts) < 5 || count($parts) > 6 || strlen($cron) > 80) {
+            throw new InvalidArgumentException('Cron expression must have 5 fields (e.g. "0 2 * * *").');
+        }
+        foreach ($parts as $field) {
+            if (! preg_match('/\A[0-9*,\/-]+\z/', $field)) {
+                throw new InvalidArgumentException("Invalid cron field: {$field}");
+            }
+        }
+
+        return $cron;
+    }
+
+    public static function validateScheduleName(mixed $raw): string
+    {
+        if (! is_string($raw)) {
+            throw new InvalidArgumentException('Schedule name is required.');
+        }
+        $name = trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $raw));
+        if ($name === '' || strlen($name) > 100) {
+            throw new InvalidArgumentException('Schedule name must be 1–100 characters.');
+        }
+
+        return $name;
+    }
 }

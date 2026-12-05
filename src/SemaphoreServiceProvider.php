@@ -6,8 +6,10 @@ namespace LibreNMS\Plugins\Semaphore;
 
 use App\View\Components\Device\PageTabs;
 use Illuminate\Support\ServiceProvider;
+use LibreNMS\Interfaces\Plugins\Hooks\DeviceOverviewHook;
 use LibreNMS\Interfaces\Plugins\Hooks\MenuEntryHook;
 use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
+use LibreNMS\Plugins\Semaphore\Hooks\DeviceOverview;
 use LibreNMS\Plugins\Semaphore\Hooks\SemaphoreMenu;
 use LibreNMS\Plugins\Semaphore\Tabs\SemaphoreTab;
 
@@ -28,6 +30,10 @@ final class SemaphoreServiceProvider extends ServiceProvider
 
         if (config('semaphore.device_tab', true) && class_exists(PageTabs::class) && $plugins->pluginEnabled(self::NAME)) {
             self::registerDeviceTab();
+        }
+
+        if (config('semaphore.overview_panel', false) && interface_exists(DeviceOverviewHook::class)) {
+            $plugins->publishHook(self::NAME, DeviceOverviewHook::class, DeviceOverview::class);
         }
 
         if (class_exists(\App\Plugins\Hooks\MenuEntryHook::class) && interface_exists(MenuEntryHook::class)) {

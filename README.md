@@ -6,7 +6,10 @@ A LibreNMS plugin that integrates **Ansible** via **Semaphore UI**—letting you
 
 - **Device `Automation` tab:** Semaphore-style template cards with live search, OS matching, dynamic **Survey Variables (`survey_vars`)**, **Dry run (`--check`)**, **Diff (`--diff`)**, **Tags / Skip tags**, **Git branch override**, colored ANSI live console logs with search & `.log` download, one-click **Re-run**, and **Schedules** pause/resume.
 - **Multi-project support:** Configure a single project (`SEMAPHORE_PROJECT_ID=1`), multiple projects (`1,2,3`), or `auto` to switch projects right from LibreNMS.
-- **LibreNMS Device Group runner (`Plugins → Semaphore Automation`):** Pick any authorized LibreNMS Device Group, preview its member switches, and trigger a playbook across the entire group (`--limit host1,host2,...`).
+- **Auto-Maintenance Mode (Silence Alerts):** Pick `15m`, `30m`, `60m`, or `2h` right on the Run form to automatically schedule a native LibreNMS Maintenance Window (`alert_schedule`) for the targeted switch or group before launching an upgrade or reboot.
+- **LibreNMS Device Group runner (`Plugins → Semaphore Automation`):** Pick any authorized LibreNMS Device Group, use the **Selective / Canary Host Picker** (*Select all / None / Pick 1 canary*) to choose exact targets, and trigger a playbook across those switches.
+- **Schedules & Project Info:** Create, pause/resume, and delete Semaphore cron schedules right from LibreNMS, inspect project repositories/inventories/variable group names, and auto-refresh job history when tasks finish.
+- **Opt-in Overview Card & Alert Template Link:** Enable `SEMAPHORE_OVERVIEW_PANEL=true` for a compact last-job status card on the device Overview page, or include `@includeIf('semaphore::alerts.device-action', ['alert' => $alert, 'html' => true])` in LibreNMS alert templates.
 - **Role-based access control (RBAC):**
   - **Read-write / admin** users (`update` permission on the device/group) can trigger and stop Ansible jobs.
   - **Read-only** users can view job history and console logs, but cannot execute or stop tasks.
@@ -51,7 +54,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.2.0
+./lnms plugin:add community/librenms-semaphore 0.3.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -78,6 +81,7 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_TIMEOUT_SECONDS` | `10` | HTTP timeout in seconds for Semaphore API calls (clamped `2–30`) |
 | `SEMAPHORE_TEMPLATE_CACHE_SECONDS` | `60` | Cache TTL for project templates (clamped `0–600`) |
 | `SEMAPHORE_DEVICE_TAB` | `true` | Register the **Automation** device tab |
+| `SEMAPHORE_OVERVIEW_PANEL` | `false` | Render an opt-in compact automation status card on the device Overview page |
 | `SEMAPHORE_ALLOWED_TEMPLATES` | Empty | Optional comma-separated allowlist of Semaphore template IDs (e.g. `1,4,7`) |
 | `SEMAPHORE_CONFIRM_KEYWORDS` | `upgrade,firmware,reboot,reload,reset,wipe,factory` | Template name keywords requiring typed hostname/group confirmation |
 | `SEMAPHORE_MAX_GROUP_HOSTS` | `50` | Maximum hosts allowed in a single LibreNMS Device Group run (clamped `1–200`) |

@@ -67,6 +67,12 @@ class SemaphoreClient
         return $this->request('PUT', $path, $payload);
     }
 
+    /** @return array<string,mixed>|list<mixed> */
+    public function delete(string $path): array
+    {
+        return $this->request('DELETE', $path);
+    }
+
     /**
      * @param array<string,mixed> $payload
      * @return array<string,mixed>|list<mixed>
@@ -93,6 +99,7 @@ class SemaphoreClient
         $response = match ($method) {
             'POST' => $http->post($endpoint, $payload),
             'PUT' => $http->put($endpoint, $payload),
+            'DELETE' => $http->delete($endpoint),
             default => $http->get($endpoint),
         };
 

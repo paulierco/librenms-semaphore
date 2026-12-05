@@ -12,6 +12,8 @@
     $deviceTasks = $data['deviceTasks'] ?? [];
     $allTasks = $data['allTasks'] ?? [];
     $schedules = $data['schedules'] ?? [];
+    $projectInfo = $data['projectInfo'] ?? ['repositories' => [], 'inventories' => [], 'environments' => []];
+    $runningCount = (int) ($data['runningCount'] ?? 0);
     $apiReachable = !empty($data['apiReachable']);
     $error = $data['error'] ?? null;
     $hasOsMatch = false;
@@ -34,13 +36,17 @@
 <div class="row sem-wrap"
      data-sem-root
      data-sem-mode="device"
+     data-sem-device-id="{{ $device->device_id }}"
      data-sem-project-id="{{ $activeProjectId }}"
      data-sem-target-name="{{ $device->hostname }}"
      data-sem-run-url="{{ route('semaphore.device.run', ['device' => $device->device_id]) }}"
+     data-sem-history-url="{{ route('semaphore.history', ['device' => $device->device_id]) }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
      data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
      data-sem-stop-url-template="{{ route('semaphore.tasks.stop', ['task' => 999999]) }}"
+     data-sem-schedule-create-url="{{ route('semaphore.schedules.store') }}"
      data-sem-schedule-url-template="{{ route('semaphore.schedules.toggle', ['schedule' => 999999]) }}"
+     data-sem-schedule-delete-url-template="{{ route('semaphore.schedules.destroy', ['schedule' => 999999]) }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
     <style>
@@ -134,6 +140,11 @@
                 </div>
             </div>
 
+            @if($runningCount > 0)
+                <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
+                    <i class="fa fa-spinner fa-spin"></i> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> on {{ $device->hostname }}.
+                </div>
+            @endif
             @if($error !== null)
                 <div class="alert alert-warning" style="margin-bottom:0">{{ $error }}</div>
             @elseif($canRun && $targetHost !== null)
@@ -215,6 +226,16 @@
                                 <label for="sem-note" style="display:block;font-size:12px">Audit note (optional)</label>
                                 <input id="sem-note" name="note" type="text" maxlength="140" class="form-control input-sm" placeholder="e.g. Scheduled OS upgrade" style="width:220px">
                             </div>
+                            <div class="form-group" style="margin-bottom:0">
+                                <label for="sem-maint" style="display:block;font-size:12px">Maintenance mode</label>
+                                <select id="sem-maint" name="maintenance_minutes" class="form-control input-sm" title="Silence LibreNMS alerts for this switch during upgrades/reboots">
+                                    <option value="0">Alerts: Normal</option>
+                                    <option value="15">Silence alerts: 15m</option>
+                                    <option value="30">Silence alerts: 30m</option>
+                                    <option value="60">Silence alerts: 60m</option>
+                                    <option value="120">Silence alerts: 2h</option>
+                                </select>
+                            </div>
                             <div class="checkbox" style="margin:0 4px 5px">
                                 <label style="font-size:12px"><input type="checkbox" name="dry_run" value="1" data-sem-dry-run> Dry run (<code>--check</code>)</label>
                             </div>
@@ -256,6 +277,7 @@
                             <strong>Safety confirmation:</strong> This template matches a disruptive/upgrade keyword. Type <code>{{ $device->hostname }}</code> to confirm (or enable <em>Dry run</em>):
                             <input type="text" name="confirm_text" class="form-control input-sm" data-sem-confirm-input placeholder="{{ $device->hostname }}" style="display:inline-block;width:220px;margin-left:8px">
                         </div>
+                        <div class="alert alert-success" data-sem-form-notice hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                         <div class="alert alert-danger" data-sem-form-error hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                     </form>
                     <script type="application/json" data-sem-templates-payload>@json($templates)</script>
@@ -304,9 +326,11 @@
                     <div class="sem-sub">Inspect job logs, re-run past jobs, or manage Semaphore schedules</div>
                 </div>
                 <div class="sem-tabs" role="tablist">
-                    <button type="button" role="tab" aria-selected="true" data-sem-history-tab="device">This device ({{ count($deviceTasks) }})</button>
-                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="all">All recent jobs ({{ count($allTasks) }})</button>
+                    <button type="button" role="tab" aria-selected="true" data-sem-history-tab="device">This device (<span data-sem-count-device>{{ count($deviceTasks) }}</span>)</button>
+                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="all">All recent jobs (<span data-sem-count-all>{{ count($allTasks) }}</span>)</button>
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
+                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="project-info">Project info</button>
+                    <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history"><i class="fa fa-refresh"></i></button>
                 </div>
             </div>
 
@@ -338,7 +362,7 @@
                                         <th>Actions</th>
                                     </tr>
                                 </thead>
-                                <tbody>
+                                <tbody data-sem-history-tbody="{{ $tabKey }}">
                                     @foreach($rows as $task)
                                         @php
                                             $st = (string) $task['status'];
@@ -375,51 +399,8 @@
                 </div>
             @endforeach
 
-            {{-- Schedules Pane --}}
-            <div data-sem-history-pane="schedules" hidden>
-                @if(count($schedules) === 0)
-                    <p class="text-muted" style="margin:12px 0 2px">No Semaphore schedules configured for allowlisted templates in this project.</p>
-                @else
-                    <div class="table-responsive">
-                        <table class="sem-table">
-                            <thead>
-                                <tr>
-                                    <th>Schedule</th>
-                                    <th>Template</th>
-                                    <th>Cron</th>
-                                    <th>State</th>
-                                    <th>Action</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach($schedules as $sched)
-                                    <tr>
-                                        <td><strong>{{ $sched['name'] !== '' ? $sched['name'] : 'Schedule #'.$sched['id'] }}</strong></td>
-                                        <td>{{ $sched['template_name'] }}</td>
-                                        <td><code>{{ $sched['cron'] }}</code></td>
-                                        <td>
-                                            <span class="sem-badge {{ !empty($sched['active']) ? 'sem-badge-ok' : 'sem-badge-warn' }}" data-sem-sched-badge="{{ $sched['id'] }}">
-                                                {{ !empty($sched['active']) ? 'Active' : 'Paused' }}
-                                            </span>
-                                        </td>
-                                        <td>
-                                            @if($canRun)
-                                                <button type="button" class="btn btn-default btn-xs"
-                                                        data-sem-toggle-sched="{{ $sched['id'] }}"
-                                                        data-sem-sched-active="{{ !empty($sched['active']) ? '1' : '0' }}">
-                                                    {{ !empty($sched['active']) ? 'Pause' : 'Resume' }}
-                                                </button>
-                                            @else
-                                                <span class="text-muted">Read-only</span>
-                                            @endif
-                                        </td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                @endif
-            </div>
+            @include('semaphore::hooks.schedules-pane', ['schedules' => $schedules, 'templates' => $templates, 'canRun' => $canRun])
+            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo])
         </div>
         @endif
     </div>

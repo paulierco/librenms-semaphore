@@ -139,4 +139,26 @@ check(SemaphorePolicy::templateMatchesOs(['name' => 'Upgrade MikroTik RouterOS',
     && SemaphorePolicy::templateMatchesOs(['name' => 'Backup Cisco IOS', 'description' => '', 'playbook' => 'ios.yml'], 'routeros') === false,
     'templateMatchesOs matches vendor/OS aliases accurately');
 
+// 7. v0.3.0 maintenance minutes, cron validation, and schedule name.
+check(SemaphorePolicy::validateMaintenanceMinutes('30') === 30
+    && SemaphorePolicy::validateMaintenanceMinutes('999') === 0
+    && SemaphorePolicy::validateMaintenanceMinutes(0) === 0,
+    'validateMaintenanceMinutes allows only bounded presets');
+
+check(SemaphorePolicy::validateCron('0 2 * * *') === '0 2 * * *'
+    && SemaphorePolicy::validateCron('0 */6 1-15 * 0,6') === '0 */6 1-15 * 0,6',
+    'validateCron accepts standard 5-field cron expressions');
+
+foreach (['0 2 * *', '0 2 * * * ; rm -rf /', 'every day'] as $badCron) {
+    try {
+        SemaphorePolicy::validateCron($badCron);
+        check(false, "should reject invalid cron: {$badCron}");
+    } catch (InvalidArgumentException) {
+        check(true, "rejected invalid cron: {$badCron}");
+    }
+}
+
+check(SemaphorePolicy::validateScheduleName("Nightly\nBackup") === 'Nightly Backup',
+    'validateScheduleName strips control chars');
+
 echo "All client and policy tests passed.\n";

@@ -17,6 +17,8 @@ return [
     'template_cache_seconds' => (int) env('SEMAPHORE_TEMPLATE_CACHE_SECONDS', 60),
     // Register the Automation device tab in LibreNMS 26.x.
     'device_tab' => (bool) env('SEMAPHORE_DEVICE_TAB', true),
+    // Optional compact automation status card on the device Overview page.
+    'overview_panel' => (bool) env('SEMAPHORE_OVERVIEW_PANEL', false),
     // Optional comma-separated list of allowed Semaphore template IDs (empty = all templates in project).
     'allowed_templates' => (string) env('SEMAPHORE_ALLOWED_TEMPLATES', ''),
     // Template name keywords (comma-separated) that require typing the target name to confirm.

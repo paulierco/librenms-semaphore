@@ -424,6 +424,113 @@ final class TaskService
     }
 
     /**
+     * Create a new Semaphore cron schedule attached to an allowlisted template.
+     * @return array<string,mixed>
+     */
+    public function createSchedule(int $templateId, string $name, string $cron, bool $active = true, ?int $projectId = null): array
+    {
+        if (! SemaphorePolicy::isTemplateAllowed($templateId)) {
+            throw new InvalidArgumentException('Selected template is not allowed.');
+        }
+        $proj = $this->resolveProjectId($projectId);
+        $cleanName = SemaphorePolicy::validateScheduleName($name);
+        $cleanCron = SemaphorePolicy::validateCron($cron);
+
+        $templates = $this->templates($proj);
+        $templateName = null;
+        foreach ($templates as $tpl) {
+            if ($tpl['id'] === $templateId) {
+                $templateName = $tpl['name'];
+                break;
+            }
+        }
+        if ($templateName === null) {
+            throw new InvalidArgumentException('Selected template does not exist in this Semaphore project.');
+        }
+
+        $created = $this->client->post("project/{$proj}/schedules", [
+            'project_id' => $proj,
+            'template_id' => $templateId,
+            'name' => $cleanName,
+            'cron_format' => $cleanCron,
+            'active' => $active,
+        ]);
+
+        return [
+            'id' => (int) ($created['id'] ?? 0),
+            'project_id' => $proj,
+            'template_id' => $templateId,
+            'template_name' => $templateName,
+            'name' => trim((string) ($created['name'] ?? $cleanName)),
+            'cron' => trim((string) ($created['cron_format'] ?? $cleanCron)),
+            'active' => ! empty($created['active']),
+        ];
+    }
+
+    /** Delete a Semaphore schedule. */
+    public function deleteSchedule(int $scheduleId, ?int $projectId = null): void
+    {
+        if ($scheduleId <= 0) {
+            throw new InvalidArgumentException('Invalid schedule ID.');
+        }
+        $proj = $this->resolveProjectId($projectId);
+        $this->client->delete("project/{$proj}/schedules/{$scheduleId}");
+    }
+
+    /**
+     * Read-only project metadata: repositories, inventories, and variable group names
+     * (never emits secret values or environment JSON payloads).
+     * @return array{repositories:list<array<string,mixed>>,inventories:list<array<string,mixed>>,environments:list<array<string,mixed>>}
+     */
+    public function projectInfo(?int $projectId = null): array
+    {
+        $proj = $this->resolveProjectId($projectId);
+        $safeGet = function (string $path): array {
+            try {
+                return $this->client->get($path);
+            } catch (\Throwable) {
+                return [];
+            }
+        };
+
+        $repos = [];
+        foreach ($safeGet("project/{$proj}/repositories") as $r) {
+            if (! is_array($r)) { continue; }
+            $repos[] = [
+                'id' => (int) ($r['id'] ?? 0),
+                'name' => trim((string) ($r['name'] ?? '')),
+                'git_url' => trim((string) ($r['git_url'] ?? '')),
+                'git_branch' => trim((string) ($r['git_branch'] ?? '')),
+            ];
+        }
+
+        $inventories = [];
+        foreach ($safeGet("project/{$proj}/inventory") as $inv) {
+            if (! is_array($inv)) { continue; }
+            $inventories[] = [
+                'id' => (int) ($inv['id'] ?? 0),
+                'name' => trim((string) ($inv['name'] ?? '')),
+                'type' => trim((string) ($inv['type'] ?? '')),
+            ];
+        }
+
+        $envs = [];
+        foreach ($safeGet("project/{$proj}/environment") as $env) {
+            if (! is_array($env)) { continue; }
+            $envs[] = [
+                'id' => (int) ($env['id'] ?? 0),
+                'name' => trim((string) ($env['name'] ?? '')),
+            ];
+        }
+
+        return [
+            'repositories' => $repos,
+            'inventories' => $inventories,
+            'environments' => $envs,
+        ];
+    }
+
+    /**
      * @param array<string,mixed> $raw
      * @param array<int,string> $templateMap
      * @return array<string,mixed>

@@ -93,6 +93,11 @@ final class FakeSemaphoreClient extends SemaphoreClient
                 ['id' => 12, 'template_id' => 9, 'name' => 'Hidden schedule', 'cron_format' => '0 3 * * *', 'active' => true],
             ],
             'PUT project/3/schedules/11/active' => ['active' => $payload['active']],
+            'POST project/3/schedules' => ['id' => 15, 'template_id' => $payload['template_id'], 'name' => $payload['name'], 'cron_format' => $payload['cron_format'], 'active' => true],
+            'DELETE project/3/schedules/15' => [],
+            'GET project/3/repositories' => [['id' => 1, 'name' => 'Network Playbooks', 'git_url' => 'https://git.example/net.git', 'git_branch' => 'main']],
+            'GET project/3/inventory' => [['id' => 2, 'name' => 'LibreNMS Dynamic', 'type' => 'file']],
+            'GET project/3/environment' => [['id' => 3, 'name' => 'Prod Switches', 'json' => '{"secret":"must-not-leak"}']],
             default => throw new RuntimeException("Unexpected call: {$method} {$path}"),
         };
     }
@@ -161,8 +166,22 @@ $service->setScheduleActive(11, false, 3);
 assertOk(end($client->calls)['path'] === 'project/3/schedules/11/active' && end($client->calls)['payload'] === ['active' => false],
     'setScheduleActive() pauses schedule via Semaphore API');
 
+$createdSched = $service->createSchedule(1, 'Weekly audit', '0 3 * * 0', true, 3);
+assertOk($createdSched['id'] === 15 && $createdSched['cron'] === '0 3 * * 0' && $createdSched['template_name'] === 'Backup Config',
+    'createSchedule() creates validated Semaphore schedule');
+
+$service->deleteSchedule(15, 3);
+assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'project/3/schedules/15',
+    'deleteSchedule() deletes schedule via Semaphore API');
+
+$info = $service->projectInfo(3);
+assertOk(count($info['repositories']) === 1 && $info['repositories'][0]['git_branch'] === 'main'
+    && count($info['inventories']) === 1 && $info['inventories'][0]['type'] === 'file'
+    && count($info['environments']) === 1 && ! array_key_exists('json', $info['environments'][0]),
+    'projectInfo() returns repos/inventories/env names without leaking secret payloads');
+
 $service->stopTask(105, 3);
 assertOk(end($client->calls)['path'] === 'project/3/tasks/105/stop',
     'stopTask() posts to Semaphore stop endpoint');
 
-echo "All TaskService v0.2.0 tests passed.\n";
+echo "All TaskService v0.3.0 tests passed.\n";

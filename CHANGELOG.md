@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0
+
+- Add **Auto-Maintenance Mode** (`Silence alerts: 15m / 30m / 60m / 2h`) on both the device Automation tab and the Group Runner — automatically schedules native LibreNMS Maintenance Windows (`alert_schedule`) for the targeted switch(es) right before running Semaphore upgrades or reboots.
+- Add **Selective / Canary Host Picker** in the Group Runner (per-switch checkboxes with *Select all*, *None*, and *Pick 1 canary* buttons) so you can test an upgrade on one switch before rolling out to the full group.
+- Add **Live Job History Auto-Refresh** (`GET /plugin/semaphore/history`) that automatically updates the Job History table when a running job completes, plus a live running-jobs banner and manual refresh button.
+- Add **Create & Delete Schedules** in the Schedules tab (with friendly cron presets and LibreNMS Eventlog audit logging).
+- Add a read-only **Project Info** tab displaying Semaphore repositories (Git URL/branch), inventories, and variable group names (never secrets).
+- Add an opt-in **Device Overview** status card (`SEMAPHORE_OVERVIEW_PANEL=true`) and an alert-template partial (`@includeIf('semaphore::alerts.device-action')`) to jump straight from LibreNMS alerts into a device's Automation tab.
+
 ## v0.2.0
 
 - Add Semaphore-style **Template Cards** on the device Automation tab with live search, vendor/OS matching badges, last-run status badges, and one-click **Quick dry run** (`--check --diff`).

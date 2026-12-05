@@ -36,9 +36,19 @@ Route::middleware(['web', 'auth'])->group(function (): void {
         ->whereNumber('task')
         ->name('semaphore.tasks.stop');
 
+    Route::get('/plugin/semaphore/history', [SemaphoreTaskController::class, 'history'])
+        ->name('semaphore.history');
+
+    Route::post('/plugin/semaphore/schedules', [SemaphoreTaskController::class, 'storeSchedule'])
+        ->name('semaphore.schedules.store');
+
     Route::post('/plugin/semaphore/schedules/{schedule}/toggle', [SemaphoreTaskController::class, 'toggleSchedule'])
         ->whereNumber('schedule')
         ->name('semaphore.schedules.toggle');
+
+    Route::delete('/plugin/semaphore/schedules/{schedule}', [SemaphoreTaskController::class, 'destroySchedule'])
+        ->whereNumber('schedule')
+        ->name('semaphore.schedules.destroy');
 });
 
 // Opt-in dynamic Ansible inventory feed using LibreNMS's API middleware (auth:sanctum).

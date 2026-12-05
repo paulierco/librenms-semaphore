@@ -45,6 +45,18 @@ final class AuditLogger
         self::write($text, null, $scheduleId);
     }
 
+    public static function recordScheduleCreate(string $username, int $scheduleId, string $name, string $cron): void
+    {
+        $text = "Semaphore schedule #{$scheduleId} '{$name}' ({$cron}) created by {$username}";
+        self::write($text, null, $scheduleId);
+    }
+
+    public static function recordScheduleDelete(string $username, int $scheduleId): void
+    {
+        $text = "Semaphore schedule #{$scheduleId} deleted by {$username}";
+        self::write($text, null, $scheduleId);
+    }
+
     private static function write(string $message, ?Device $device, int $taskId): void
     {
         try {
