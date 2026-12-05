@@ -13,6 +13,7 @@
     const scheduleUrlTpl = root.dataset.semScheduleUrlTemplate || '';
     const scheduleCreateUrl = root.dataset.semScheduleCreateUrl || '';
     const scheduleDeleteUrlTpl = root.dataset.semScheduleDeleteUrlTemplate || '';
+    const tplTasksUrlTpl = root.dataset.semTplTasksUrlTemplate || '';
     const historyUrl = root.dataset.semHistoryUrl || '';
     const groupRunUrlTpl = root.dataset.semGroupRunUrlTemplate || '';
     const canRun = root.dataset.semCanRun === '1';
@@ -60,6 +61,11 @@
     const templatesPayload = root.querySelector('[data-sem-templates-payload]');
     if (templatesPayload) {
         try { templatesData = JSON.parse(templatesPayload.textContent || '[]'); } catch (e) { templatesData = []; }
+    }
+    let projectInfoData = {};
+    const projectInfoPayload = root.querySelector('[data-sem-project-info-payload]');
+    if (projectInfoPayload) {
+        try { projectInfoData = JSON.parse(projectInfoPayload.textContent || '{}'); } catch (e) { projectInfoData = {}; }
     }
 
     function withProject(url) {
@@ -239,20 +245,141 @@
     if (dryRunBox) dryRunBox.addEventListener('change', syncFormState);
     syncFormState();
 
-    // Template card search + OS-match filter + Select / Quick Dry Run / Re-run buttons.
+    // Template card search + OS-match filter + Semaphore Views pills + Select / Quick Dry Run / Re-run / Inspect buttons.
     const tplSearch = root.querySelector('[data-sem-tpl-search]');
     const osOnlyBox = root.querySelector('[data-sem-os-only]');
+    const viewButtons = Array.from(root.querySelectorAll('[data-sem-view-filter]'));
+    let activeViewFilter = 'all';
     function filterTemplateCards() {
         const q = tplSearch ? tplSearch.value.trim().toLowerCase() : '';
         const osOnly = !!(osOnlyBox && osOnlyBox.checked);
         root.querySelectorAll('[data-sem-tpl-card]').forEach(card => {
             const matchText = q === '' || (card.dataset.semTplText || '').indexOf(q) !== -1;
             const matchOs = !osOnly || card.dataset.semTplOs === '1';
-            card.hidden = !(matchText && matchOs);
+            const matchView = activeViewFilter === 'all' || String(card.dataset.semTplView || '0') === activeViewFilter;
+            card.hidden = !(matchText && matchOs && matchView);
         });
     }
     if (tplSearch) tplSearch.addEventListener('input', filterTemplateCards);
     if (osOnlyBox) osOnlyBox.addEventListener('change', filterTemplateCards);
+    viewButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+            activeViewFilter = String(btn.dataset.semViewFilter || 'all');
+            viewButtons.forEach(b => b.setAttribute('aria-selected', String(b === btn)));
+            filterTemplateCards();
+        });
+    });
+
+    // Template Inspector (metadata + per-template recent runs).
+    const inspectorPanel = root.querySelector('[data-sem-inspector-panel]');
+    const inspectorTitle = root.querySelector('[data-sem-inspector-title]');
+    const inspectorMeta = root.querySelector('[data-sem-inspector-meta]');
+    const inspectorLinks = root.querySelector('[data-sem-inspector-links]');
+    const inspectorTbody = root.querySelector('[data-sem-inspector-tbody]');
+    const inspectorClose = root.querySelector('[data-sem-inspector-close]');
+    if (inspectorClose && inspectorPanel) {
+        inspectorClose.addEventListener('click', () => { inspectorPanel.hidden = true; });
+    }
+    function lookupName(list, id) {
+        if (!Array.isArray(list) || !id) return '';
+        const found = list.find(x => Number(x.id) === Number(id));
+        return found ? (found.name || ('#' + id)) : ('#' + id);
+    }
+    async function openTemplateInspector(tplId) {
+        if (!inspectorPanel || !tplId) return;
+        const tpl = templatesData.find(t => Number(t.id) === Number(tplId));
+        inspectorPanel.hidden = false;
+        if (inspectorTitle) inspectorTitle.textContent = tpl ? ('Template: ' + tpl.name) : ('Template #' + tplId);
+        if (inspectorMeta) inspectorMeta.textContent = tpl && tpl.playbook ? ('Playbook: ' + tpl.playbook) : '';
+        if (inspectorLinks) {
+            const parts = [];
+            if (tpl) {
+                if (tpl.repository_id) parts.push('Repository: ' + lookupName(projectInfoData.repositories, tpl.repository_id));
+                if (tpl.inventory_id) parts.push('Inventory: ' + lookupName(projectInfoData.inventories, tpl.inventory_id));
+                if (tpl.environment_id) parts.push('Variable group: ' + lookupName(projectInfoData.environments, tpl.environment_id));
+                if (Array.isArray(tpl.surveyVars) && tpl.surveyVars.length) {
+                    parts.push('Survey vars: ' + tpl.surveyVars.map(v => v.name).join(', '));
+                }
+            }
+            inspectorLinks.textContent = parts.length ? parts.join(' · ') : 'Loading template runs…';
+        }
+        if (inspectorTbody) {
+            inspectorTbody.textContent = '';
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = 6;
+            td.textContent = 'Loading recent runs for this template…';
+            tr.appendChild(td);
+            inspectorTbody.appendChild(tr);
+        }
+        if (!tplTasksUrlTpl) return;
+        try {
+            const url = withProject(tplTasksUrlTpl.replace('999999', String(tplId)));
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            const data = await res.json();
+            if (!inspectorTbody) return;
+            inspectorTbody.textContent = '';
+            const tasks = (res.ok && data.ok && Array.isArray(data.tasks)) ? data.tasks : [];
+            if (!tasks.length) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = 6;
+                td.textContent = res.ok ? 'No recent runs recorded for this template.' : (data.error || 'Failed to load template runs.');
+                tr.appendChild(td);
+                inspectorTbody.appendChild(tr);
+                return;
+            }
+            tasks.forEach(task => {
+                const tr = document.createElement('tr');
+                const tdId = document.createElement('td');
+                const codeId = document.createElement('code');
+                codeId.textContent = '#' + task.id;
+                tdId.appendChild(codeId);
+
+                const tdSt = document.createElement('td');
+                const badge = document.createElement('span');
+                badge.className = statusClass(task.status);
+                badge.textContent = task.status || 'unknown';
+                tdSt.appendChild(badge);
+
+                const tdLim = document.createElement('td');
+                const codeLim = document.createElement('code');
+                codeLim.textContent = task.limit || 'all';
+                tdLim.appendChild(codeLim);
+
+                const tdMsg = document.createElement('td');
+                tdMsg.textContent = task.message || '—';
+
+                const tdCr = document.createElement('td');
+                tdCr.className = 'text-nowrap';
+                tdCr.textContent = task.created ? String(task.created).slice(0, 19).replace('T', ' ') + ' UTC' : '—';
+
+                const tdAct = document.createElement('td');
+                const viewBtn = document.createElement('button');
+                viewBtn.type = 'button';
+                viewBtn.className = 'btn btn-default btn-xs';
+                viewBtn.textContent = 'View log';
+                viewBtn.addEventListener('click', () => openLog(task.id, '#' + task.id + ' · ' + (tpl ? tpl.name : ('Template #' + tplId))));
+                tdAct.appendChild(viewBtn);
+
+                tr.appendChild(tdId); tr.appendChild(tdSt); tr.appendChild(tdLim); tr.appendChild(tdMsg); tr.appendChild(tdCr); tr.appendChild(tdAct);
+                inspectorTbody.appendChild(tr);
+            });
+        } catch (err) {
+            if (inspectorTbody) {
+                inspectorTbody.textContent = '';
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = 6;
+                td.textContent = 'Error loading template runs: ' + String(err);
+                tr.appendChild(td);
+                inspectorTbody.appendChild(tr);
+            }
+        }
+    }
+    root.querySelectorAll('[data-sem-inspect-tpl]').forEach(btn => {
+        btn.addEventListener('click', () => openTemplateInspector(Number(btn.dataset.semInspectTpl || 0)));
+    });
 
     function selectTemplate(tplId, scrollToForm) {
         if (!tplSelect) return;
@@ -298,7 +425,7 @@
             const key = btn.dataset.semHistoryTab;
             historyTabs.forEach(b => b.setAttribute('aria-selected', String(b === btn)));
             historyPanes.forEach(p => { p.hidden = p.dataset.semHistoryPane !== key; });
-            if (historyFiltersBar) historyFiltersBar.hidden = (key === 'schedules' || key === 'project-info');
+            if (historyFiltersBar) historyFiltersBar.hidden = (key === 'schedules' || key === 'project-info' || key === 'events');
         });
     });
 

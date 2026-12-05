@@ -85,6 +85,17 @@ async function main() {
     const extLink = makeEl({ hidden: true });
     const schedBadge = makeEl({ textContent: 'Active' });
     const schedBtn = makeEl({ dataset: { semToggleSched: '11', semSchedActive: '1' }, textContent: 'Pause' });
+    const viewAllBtn = makeEl({ dataset: { semViewFilter: 'all' } });
+    const viewUpgradeBtn = makeEl({ dataset: { semViewFilter: '8' } });
+    const cardBackup = makeEl({ dataset: { semTplCard: '1', semTplText: 'backup config', semTplOs: '0', semTplView: '7' } });
+    const cardUpgrade = makeEl({ dataset: { semTplCard: '2', semTplText: 'upgrade switch os', semTplOs: '1', semTplView: '8' } });
+    const inspectBtn = makeEl({ dataset: { semInspectTpl: '2' } });
+    const inspectorPanel = makeEl({ hidden: true });
+    const inspectorTitle = makeEl();
+    const inspectorMeta = makeEl();
+    const inspectorLinks = makeEl();
+    const inspectorTbody = makeEl();
+    const inspectorClose = makeEl();
 
     const form = makeEl({
         querySelector: s => ({
@@ -101,8 +112,19 @@ async function main() {
         textContent: JSON.stringify([{
             id: 2,
             name: 'Upgrade Switch OS',
+            playbook: 'upgrade.yml',
+            repository_id: 1,
+            inventory_id: 2,
+            environment_id: 3,
             surveyVars: [{ name: 'target_version', title: 'Target version', type: 'string', required: true, values: [] }],
         }]),
+    };
+    const projectInfoPayload = {
+        textContent: JSON.stringify({
+            repositories: [{ id: 1, name: 'Net Playbooks' }],
+            inventories: [{ id: 2, name: 'LibreNMS Dynamic' }],
+            environments: [{ id: 3, name: 'Prod Switches' }],
+        }),
     };
 
     const elements = {
@@ -112,6 +134,13 @@ async function main() {
         '[data-sem-tpl-meta]': tplMeta,
         '[data-sem-survey-container]': surveyContainer,
         '[data-sem-templates-payload]': templatesPayload,
+        '[data-sem-project-info-payload]': projectInfoPayload,
+        '[data-sem-inspector-panel]': inspectorPanel,
+        '[data-sem-inspector-title]': inspectorTitle,
+        '[data-sem-inspector-meta]': inspectorMeta,
+        '[data-sem-inspector-links]': inspectorLinks,
+        '[data-sem-inspector-tbody]': inspectorTbody,
+        '[data-sem-inspector-close]': inspectorClose,
         '[data-sem-confirm-box]': confirmBox,
         '[data-sem-confirm-input]': confirmInput,
         '[data-sem-form-error]': formError,
@@ -140,10 +169,16 @@ async function main() {
             semDownloadUrlTemplate: '/plugin/semaphore/tasks/999999/download',
             semStopUrlTemplate: '/plugin/semaphore/tasks/999999/stop',
             semScheduleUrlTemplate: '/plugin/semaphore/schedules/999999/toggle',
+            semTplTasksUrlTemplate: '/plugin/semaphore/templates/999999/tasks',
             semCanRun: '1',
         },
         querySelector: s => elements[s] || null,
-        querySelectorAll: s => s === '[data-sem-toggle-sched]' ? [schedBtn] : [],
+        querySelectorAll: s => ({
+            '[data-sem-toggle-sched]': [schedBtn],
+            '[data-sem-view-filter]': [viewAllBtn, viewUpgradeBtn],
+            '[data-sem-tpl-card]': [cardBackup, cardUpgrade],
+            '[data-sem-inspect-tpl]': [inspectBtn],
+        })[s] || [],
     };
 
     const fetchCalls = [];
@@ -155,6 +190,15 @@ async function main() {
         }
         if (url.includes('/schedules/11/toggle')) {
             return { ok: true, json: async () => ({ ok: true, active: false }) };
+        }
+        if (url.includes('/templates/2/tasks')) {
+            return {
+                ok: true,
+                json: async () => ({
+                    ok: true,
+                    tasks: [{ id: 201, status: 'success', limit: 'sw1.lan', message: 'Pre-check', created: '2026-12-05T11:30:00Z' }],
+                }),
+            };
         }
         return {
             ok: true,
@@ -219,7 +263,22 @@ async function main() {
     assert.equal(schedBtn.textContent, 'Resume');
     assert.equal(schedBadge.textContent, 'Paused');
 
-    console.log('PASS Semaphore v0.2.0 task script: survey vars, advanced flags, ANSI color renderer, log search, download, and schedule toggle');
+    // Semaphore Views filter pills filter template cards by view_id.
+    viewUpgradeBtn.handlers.click();
+    assert.equal(cardBackup.hidden, true);
+    assert.equal(cardUpgrade.hidden, false);
+    viewAllBtn.handlers.click();
+    assert.equal(cardBackup.hidden, false);
+
+    // Template Inspector loads linked repo/inv/env names + per-template runs.
+    await inspectBtn.handlers.click();
+    await new Promise(r => setImmediate(r));
+    assert.equal(inspectorPanel.hidden, false);
+    assert.match(inspectorLinks.textContent, /Net Playbooks/);
+    assert.match(inspectorLinks.textContent, /LibreNMS Dynamic/);
+    assert.equal(inspectorTbody.children.length, 1);
+
+    console.log('PASS Semaphore v0.4.0 task script: survey vars, advanced flags, ANSI color renderer, log search, download, schedule toggle, view pills, and template inspector');
 }
 
 main().catch(err => { console.error(err); process.exitCode = 1; });

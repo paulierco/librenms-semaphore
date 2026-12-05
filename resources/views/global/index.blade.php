@@ -108,6 +108,9 @@
             </div>
         </div>
 
+        @if($apiReachable)
+            @include('semaphore::hooks.kpi-strip', ['stats' => $stats ?? []])
+        @endif
         @if(($runningCount ?? 0) > 0)
             <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
                 <i class="fa fa-spinner fa-spin"></i> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> in this project.
@@ -247,6 +250,7 @@
             <div class="sem-tabs" role="tablist">
                 <button type="button" role="tab" aria-selected="true" data-sem-history-tab="all">Recent jobs (<span data-sem-count-all>{{ count($recentTasks) }}</span>)</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="events">Activity ({{ count($events ?? []) }})</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="project-info">Project info</button>
                 <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history"><i class="fa fa-refresh"></i></button>
             </div>
@@ -313,7 +317,8 @@
         </div>
 
         @include('semaphore::hooks.schedules-pane', ['schedules' => $schedules, 'templates' => $templates, 'canRun' => $canRun])
-        @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo])
+        @include('semaphore::hooks.events-pane', ['events' => $events ?? []])
+        @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo, 'templates' => $templates, 'canRun' => $canRun, 'activeProjectId' => $activeProjectId])
     </div>
     @endif
 </div>

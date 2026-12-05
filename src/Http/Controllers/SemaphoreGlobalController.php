@@ -67,7 +67,10 @@ final class SemaphoreGlobalController
         $templates = [];
         $recentTasks = [];
         $schedules = [];
-        $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => []];
+        $views = [];
+        $events = [];
+        $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => [], 'keys' => [], 'integrations' => []];
+        $stats = TaskService::computeStats([], []);
         $runningCount = 0;
         $error = null;
         try {
@@ -76,12 +79,11 @@ final class SemaphoreGlobalController
             $templates = $service->templates($activeProjectId);
             $recentTasks = $service->recentTasks($templates, 40, $activeProjectId);
             $schedules = $service->schedules($templates, $activeProjectId);
+            $views = $service->views($activeProjectId);
+            $events = $service->events(40, $activeProjectId);
             $projectInfo = $service->projectInfo($activeProjectId);
-            foreach ($recentTasks as $t) {
-                if (in_array($t['status'] ?? '', ['running', 'waiting'], true)) {
-                    $runningCount++;
-                }
-            }
+            $stats = TaskService::computeStats($recentTasks, $schedules);
+            $runningCount = $stats['running'];
         } catch (\Throwable $e) {
             $error = $e->getMessage();
         }
@@ -94,7 +96,10 @@ final class SemaphoreGlobalController
             'templates' => $templates,
             'recentTasks' => $recentTasks,
             'schedules' => $schedules,
+            'views' => $views,
+            'events' => $events,
             'projectInfo' => $projectInfo,
+            'stats' => $stats,
             'runningCount' => $runningCount,
             'error' => $error,
             'apiReachable' => $error === null,

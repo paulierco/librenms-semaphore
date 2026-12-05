@@ -39,6 +39,13 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::get('/plugin/semaphore/history', [SemaphoreTaskController::class, 'history'])
         ->name('semaphore.history');
 
+    Route::get('/plugin/semaphore/templates/{template}/tasks', [SemaphoreTaskController::class, 'templateTasks'])
+        ->whereNumber('template')
+        ->name('semaphore.templates.tasks');
+
+    Route::get('/plugin/semaphore/backup', [SemaphoreTaskController::class, 'projectBackup'])
+        ->name('semaphore.backup');
+
     Route::post('/plugin/semaphore/schedules', [SemaphoreTaskController::class, 'storeSchedule'])
         ->name('semaphore.schedules.store');
 

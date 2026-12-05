@@ -50,13 +50,17 @@ final class FakeSemaphoreClient extends SemaphoreClient
                 ['id' => 9, 'name' => 'Unlisted'],
             ],
             'GET project/3/templates' => [
-                ['id' => 1, 'name' => 'Backup Config', 'description' => 'Save running config', 'playbook' => 'backup.yml', 'type' => '', 'last_task' => ['status' => 'success']],
+                ['id' => 1, 'name' => 'Backup Config', 'description' => 'Save running config', 'playbook' => 'backup.yml', 'type' => '', 'view_id' => 7, 'repository_id' => 1, 'inventory_id' => 2, 'environment_id' => 3, 'last_task' => ['status' => 'success']],
                 [
                     'id' => 2,
                     'name' => 'Upgrade Switch OS',
                     'description' => 'Firmware upgrade',
                     'playbook' => 'upgrade.yml',
                     'type' => 'deploy',
+                    'view_id' => 8,
+                    'repository_id' => 1,
+                    'inventory_id' => 2,
+                    'environment_id' => 3,
                     'allow_override_branch_in_task' => true,
                     'survey_vars' => [
                         ['name' => 'target_version', 'title' => 'Target version', 'type' => 'string', 'required' => true],
@@ -98,6 +102,19 @@ final class FakeSemaphoreClient extends SemaphoreClient
             'GET project/3/repositories' => [['id' => 1, 'name' => 'Network Playbooks', 'git_url' => 'https://git.example/net.git', 'git_branch' => 'main']],
             'GET project/3/inventory' => [['id' => 2, 'name' => 'LibreNMS Dynamic', 'type' => 'file']],
             'GET project/3/environment' => [['id' => 3, 'name' => 'Prod Switches', 'json' => '{"secret":"must-not-leak"}']],
+            'GET project/3/keys' => [['id' => 5, 'name' => 'Switch SSH Key', 'type' => 'ssh', 'ssh' => ['private_key' => 'SECRET-KEY']]],
+            'GET project/3/integrations' => [['id' => 6, 'name' => 'GitHub Webhook', 'template_id' => 1]],
+            'GET project/3/views' => [
+                ['id' => 8, 'title' => 'Upgrades', 'position' => 2],
+                ['id' => 7, 'title' => 'Backups', 'position' => 1],
+            ],
+            'GET project/3/events' => [
+                ['id' => 50, 'created' => '2026-12-05T12:10:00Z', 'username' => 'alice', 'object_type' => 'task', 'object_id' => 105, 'description' => 'Task #105 finished'],
+            ],
+            'GET project/3/templates/2/tasks' => [
+                ['id' => 201, 'template_id' => 2, 'status' => 'success', 'limit' => 'sw1.lan', 'message' => 'OK', 'created' => '2026-12-05T11:30:00Z'],
+            ],
+            'GET project/3/backup' => ['meta' => ['name' => 'Switches'], 'templates' => []],
             default => throw new RuntimeException("Unexpected call: {$method} {$path}"),
         };
     }
@@ -177,11 +194,50 @@ assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path
 $info = $service->projectInfo(3);
 assertOk(count($info['repositories']) === 1 && $info['repositories'][0]['git_branch'] === 'main'
     && count($info['inventories']) === 1 && $info['inventories'][0]['type'] === 'file'
-    && count($info['environments']) === 1 && ! array_key_exists('json', $info['environments'][0]),
-    'projectInfo() returns repos/inventories/env names without leaking secret payloads');
+    && count($info['environments']) === 1 && ! array_key_exists('json', $info['environments'][0])
+    && count($info['keys']) === 1 && $info['keys'][0]['type'] === 'ssh' && ! array_key_exists('ssh', $info['keys'][0])
+    && count($info['integrations']) === 1 && $info['integrations'][0]['template_id'] === 1,
+    'projectInfo() returns repos/inventories/env/keys/integrations without leaking secret payloads');
+
+$views = $service->views(3);
+assertOk(count($views) === 2 && $views[0]['title'] === 'Backups' && $views[1]['title'] === 'Upgrades',
+    'views() returns Semaphore Views sorted by position');
+
+$events = $service->events(40, 3);
+assertOk(count($events) === 1 && $events[0]['username'] === 'alice' && $events[0]['object_type'] === 'task',
+    'events() returns Semaphore project audit events');
+
+$tplTasks = $service->templateTasks(2, 15, 3);
+assertOk(count($tplTasks) === 1 && $tplTasks[0]['id'] === 201,
+    'templateTasks() returns recent tasks for allowlisted template');
+
+try {
+    $service->templateTasks(9, 15, 3);
+    assertOk(false, 'disallowed templateTasks() must be rejected');
+} catch (InvalidArgumentException) {
+    assertOk(true, 'disallowed templateTasks() rejected before API call');
+}
+
+$backup = $service->projectBackup(3);
+assertOk(($backup['meta']['name'] ?? '') === 'Switches',
+    'projectBackup() returns Semaphore project backup snapshot');
+
+$stats = TaskService::computeStats([
+    ['status' => 'success'],
+    ['status' => 'success'],
+    ['status' => 'error'],
+    ['status' => 'running'],
+], [
+    ['active' => true],
+    ['active' => false],
+]);
+assertOk($stats['total'] === 4 && $stats['success'] === 2 && $stats['failed'] === 1
+    && $stats['running'] === 1 && $stats['successRate'] === 66.7
+    && $stats['activeSchedules'] === 1 && $stats['totalSchedules'] === 2,
+    'computeStats() calculates recent runs, success rate, failed, running, and active schedules');
 
 $service->stopTask(105, 3);
 assertOk(end($client->calls)['path'] === 'project/3/tasks/105/stop',
     'stopTask() posts to Semaphore stop endpoint');
 
-echo "All TaskService v0.3.0 tests passed.\n";
+echo "All TaskService v0.4.0 tests passed.\n";

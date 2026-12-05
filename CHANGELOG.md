@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.0
+
+- Add **Semaphore Views as Template Filter Tabs** (`/api/project/{id}/views`) above the Template Cards so you can filter templates by your Semaphore UI Views alongside search and OS match.
+- Add **KPI Summary Strip** at the top of both the device Automation tab and the Group Runner showing **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules**.
+- Add **Per-Template Inspector & Run History** (`GET /plugin/semaphore/templates/{template}/tasks`): click **Inspect** on any Template Card to view its linked Repository, Inventory, Variable Group, Survey Variables, and recent runs for that template with one-click **View log**.
+- Add **Project Activity / Audit Events Tab** (`/api/project/{id}/events`) mirroring Semaphore's project Activity feed inside LibreNMS.
+- Expand **Project Info** with read-only **Key Store** (names & types only — never private keys or passwords), **Integrations** (webhook names & linked templates), and an admin-only **Download Project Backup (JSON)** button (`GET /plugin/semaphore/backup`, `Cache-Control: no-store`).
+
 ## v0.3.0
 
 - Add **Auto-Maintenance Mode** (`Silence alerts: 15m / 30m / 60m / 2h`) on both the device Automation tab and the Group Runner — automatically schedules native LibreNMS Maintenance Windows (`alert_schedule`) for the targeted switch(es) right before running Semaphore upgrades or reboots.

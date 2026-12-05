@@ -161,6 +161,10 @@ final class TaskService
                 'description' => trim((string) ($item['description'] ?? '')),
                 'playbook' => trim((string) ($item['playbook'] ?? '')),
                 'type' => trim((string) ($item['type'] ?? '')),
+                'view_id' => (int) ($item['view_id'] ?? 0),
+                'repository_id' => (int) ($item['repository_id'] ?? 0),
+                'inventory_id' => (int) ($item['inventory_id'] ?? 0),
+                'environment_id' => (int) ($item['environment_id'] ?? 0),
                 'requiresConfirm' => SemaphorePolicy::requiresTypedConfirmation($name),
                 'allowBranch' => ! empty($item['allow_override_branch_in_task']),
                 'surveyVars' => $surveyVars,
@@ -523,10 +527,153 @@ final class TaskService
             ];
         }
 
+        $keys = [];
+        foreach ($safeGet("project/{$proj}/keys") as $key) {
+            if (! is_array($key)) { continue; }
+            $keys[] = [
+                'id' => (int) ($key['id'] ?? 0),
+                'name' => trim((string) ($key['name'] ?? '')),
+                'type' => trim((string) ($key['type'] ?? '')),
+            ];
+        }
+
+        $integrations = [];
+        foreach ($safeGet("project/{$proj}/integrations") as $intg) {
+            if (! is_array($intg)) { continue; }
+            $integrations[] = [
+                'id' => (int) ($intg['id'] ?? 0),
+                'name' => trim((string) ($intg['name'] ?? '')),
+                'template_id' => (int) ($intg['template_id'] ?? 0),
+            ];
+        }
+
         return [
             'repositories' => $repos,
             'inventories' => $inventories,
             'environments' => $envs,
+            'keys' => $keys,
+            'integrations' => $integrations,
+        ];
+    }
+
+    /**
+     * Fetch Semaphore Views (template category tabs) for a project.
+     * @return list<array{id:int,title:string,position:int}>
+     */
+    public function views(?int $projectId = null): array
+    {
+        $proj = $this->resolveProjectId($projectId);
+        try {
+            $raw = $this->client->get("project/{$proj}/views");
+        } catch (\Throwable) {
+            return [];
+        }
+        $views = [];
+        foreach ($raw as $v) {
+            if (! is_array($v)) { continue; }
+            $id = (int) ($v['id'] ?? 0);
+            $title = trim((string) ($v['title'] ?? ''));
+            if ($id > 0 && $title !== '') {
+                $views[] = ['id' => $id, 'title' => $title, 'position' => (int) ($v['position'] ?? 0)];
+            }
+        }
+        usort($views, static fn (array $a, array $b): int => ($a['position'] <=> $b['position']) ?: strcasecmp($a['title'], $b['title']));
+
+        return $views;
+    }
+
+    /**
+     * Fetch Semaphore project audit/activity events.
+     * @return list<array{id:int,created:string,username:string,object_type:string,object_id:int,description:string}>
+     */
+    public function events(int $limit = 40, ?int $projectId = null): array
+    {
+        $proj = $this->resolveProjectId($projectId);
+        try {
+            $raw = $this->client->get("project/{$proj}/events");
+        } catch (\Throwable) {
+            return [];
+        }
+        $events = [];
+        foreach (array_slice($raw, 0, max(1, min(100, $limit))) as $ev) {
+            if (! is_array($ev)) { continue; }
+            $events[] = [
+                'id' => (int) ($ev['id'] ?? 0),
+                'created' => (string) ($ev['created'] ?? ''),
+                'username' => trim((string) ($ev['username'] ?? '')),
+                'object_type' => trim((string) ($ev['object_type'] ?? '')),
+                'object_id' => (int) ($ev['object_id'] ?? 0),
+                'description' => trim((string) ($ev['description'] ?? '')),
+            ];
+        }
+
+        return $events;
+    }
+
+    /**
+     * Fetch recent tasks for a single allowlisted template.
+     * @return list<array<string,mixed>>
+     */
+    public function templateTasks(int $templateId, int $limit = 15, ?int $projectId = null): array
+    {
+        if (! SemaphorePolicy::isTemplateAllowed($templateId)) {
+            throw new InvalidArgumentException('Selected template is not allowed.');
+        }
+        $proj = $this->resolveProjectId($projectId);
+        $raw = $this->client->get("project/{$proj}/templates/{$templateId}/tasks");
+        $tasks = [];
+        foreach (array_slice($raw, 0, max(1, min(50, $limit))) as $item) {
+            if (! is_array($item)) { continue; }
+            $tasks[] = $this->normalizeTask($item, [], $proj);
+        }
+
+        return $tasks;
+    }
+
+    /**
+     * Export a Semaphore project backup JSON snapshot (admin-only, never cached).
+     * @return array<string,mixed>
+     */
+    public function projectBackup(?int $projectId = null): array
+    {
+        $proj = $this->resolveProjectId($projectId);
+
+        return $this->client->get("project/{$proj}/backup");
+    }
+
+    /**
+     * Compute dashboard KPI stats from recent tasks and schedules.
+     * @param list<array<string,mixed>> $tasks
+     * @param list<array<string,mixed>> $schedules
+     * @return array{total:int,success:int,failed:int,running:int,successRate:?float,activeSchedules:int,totalSchedules:int}
+     */
+    public static function computeStats(array $tasks, array $schedules): array
+    {
+        $total = count($tasks);
+        $success = 0;
+        $failed = 0;
+        $running = 0;
+        foreach ($tasks as $t) {
+            $st = strtolower((string) ($t['status'] ?? ''));
+            if ($st === 'success') { $success++; }
+            elseif (in_array($st, ['error', 'failed', 'stopped'], true)) { $failed++; }
+            elseif (in_array($st, ['running', 'waiting'], true)) { $running++; }
+        }
+        $finished = $success + $failed;
+        $rate = $finished > 0 ? round(100.0 * $success / $finished, 1) : null;
+        $activeSched = 0;
+        foreach ($schedules as $s) {
+            if (! empty($s['active'])) { $activeSched++; }
+        }
+
+        return [
+            'total' => $total,
+            'success' => $success,
+            'failed' => $failed,
+            'running' => $running,
+            'successRate' => $rate,
+            'activeSchedules' => $activeSched,
+            'totalSchedules' => count($schedules),
         ];
     }
 

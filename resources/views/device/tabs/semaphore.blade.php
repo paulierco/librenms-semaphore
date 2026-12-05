@@ -12,7 +12,10 @@
     $deviceTasks = $data['deviceTasks'] ?? [];
     $allTasks = $data['allTasks'] ?? [];
     $schedules = $data['schedules'] ?? [];
-    $projectInfo = $data['projectInfo'] ?? ['repositories' => [], 'inventories' => [], 'environments' => []];
+    $views = $data['views'] ?? [];
+    $events = $data['events'] ?? [];
+    $projectInfo = $data['projectInfo'] ?? ['repositories' => [], 'inventories' => [], 'environments' => [], 'keys' => [], 'integrations' => []];
+    $stats = $data['stats'] ?? ['total' => 0, 'success' => 0, 'failed' => 0, 'running' => 0, 'successRate' => null, 'activeSchedules' => 0, 'totalSchedules' => 0];
     $runningCount = (int) ($data['runningCount'] ?? 0);
     $apiReachable = !empty($data['apiReachable']);
     $error = $data['error'] ?? null;
@@ -47,6 +50,7 @@
      data-sem-schedule-create-url="{{ route('semaphore.schedules.store') }}"
      data-sem-schedule-url-template="{{ route('semaphore.schedules.toggle', ['schedule' => 999999]) }}"
      data-sem-schedule-delete-url-template="{{ route('semaphore.schedules.destroy', ['schedule' => 999999]) }}"
+     data-sem-tpl-tasks-url-template="{{ route('semaphore.templates.tasks', ['template' => 999999]) }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
     <style>
@@ -140,6 +144,9 @@
                 </div>
             </div>
 
+            @if($apiReachable)
+                @include('semaphore::hooks.kpi-strip', ['stats' => $stats])
+            @endif
             @if($runningCount > 0)
                 <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
                     <i class="fa fa-spinner fa-spin"></i> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> on {{ $device->hostname }}.
@@ -151,6 +158,16 @@
                 @if(count($templates) === 0)
                     <div class="alert alert-info" style="margin-bottom:0">No allowlisted Semaphore templates were found in this project.</div>
                 @else
+                    {{-- Semaphore Views filter pills --}}
+                    @if(count($views) > 0)
+                        <div class="sem-tabs" style="margin-bottom:10px" role="group" aria-label="Filter templates by Semaphore view">
+                            <button type="button" aria-selected="true" data-sem-view-filter="all">All views</button>
+                            @foreach($views as $v)
+                                <button type="button" aria-selected="false" data-sem-view-filter="{{ $v['id'] }}">{{ $v['title'] }}</button>
+                            @endforeach
+                        </div>
+                    @endif
+
                     {{-- Semaphore-style Template Cards --}}
                     <div class="sem-tpl-toolbar">
                         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -178,7 +195,8 @@
                             <div class="sem-tpl-card"
                                  data-sem-tpl-card="{{ $tpl['id'] }}"
                                  data-sem-tpl-text="{{ strtolower($tpl['name'].' '.$tpl['description'].' '.$tpl['playbook']) }}"
-                                 data-sem-tpl-os="{{ !empty($tpl['matchesOs']) ? '1' : '0' }}">
+                                 data-sem-tpl-os="{{ !empty($tpl['matchesOs']) ? '1' : '0' }}"
+                                 data-sem-tpl-view="{{ (int) ($tpl['view_id'] ?? 0) }}">
                                 <div>
                                     <div class="sem-tpl-title">
                                         <span>{{ $tpl['name'] }}</span>
@@ -201,6 +219,7 @@
                                     @if(!$hasReqSurvey)
                                         <button type="button" class="btn btn-default btn-xs" data-sem-quick-dry="{{ $tpl['id'] }}" title="Immediately run with --check (dry run)">Quick dry run</button>
                                     @endif
+                                    <button type="button" class="btn btn-default btn-xs" data-sem-inspect-tpl="{{ $tpl['id'] }}" title="Inspect template details and recent runs">Inspect</button>
                                 </div>
                             </div>
                         @endforeach
@@ -281,12 +300,40 @@
                         <div class="alert alert-danger" data-sem-form-error hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                     </form>
                     <script type="application/json" data-sem-templates-payload>@json($templates)</script>
+                    <script type="application/json" data-sem-project-info-payload>@json($projectInfo)</script>
                 @endif
             @elseif(!$canRun)
                 <div class="alert alert-info" style="margin-bottom:0">You have read-only access to this device. You can inspect job history, schedules, and console logs below, but only read-write/admin users can trigger or stop Ansible jobs.</div>
             @else
                 <div class="alert alert-warning" style="margin-bottom:0">This device has no valid hostname or IP target for Ansible <code>--limit</code>.</div>
             @endif
+        </div>
+
+        {{-- Template Inspector & Per-Template History --}}
+        <div class="sem-card" data-sem-inspector-panel hidden>
+            <div class="sem-console-head">
+                <div>
+                    <strong data-sem-inspector-title>Template details</strong>
+                    <span class="sem-sub" data-sem-inspector-meta style="margin-left:8px"></span>
+                </div>
+                <button type="button" class="btn btn-default btn-xs" data-sem-inspector-close>Close</button>
+            </div>
+            <div class="sem-sub" data-sem-inspector-links style="margin-top:8px"></div>
+            <div class="table-responsive" style="margin-top:8px">
+                <table class="sem-table">
+                    <thead>
+                        <tr>
+                            <th>Task</th>
+                            <th>Status</th>
+                            <th>Limit</th>
+                            <th>Message</th>
+                            <th>Created</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody data-sem-inspector-tbody></tbody>
+                </table>
+            </div>
         </div>
 
         {{-- Live Colored Console Output Viewer --}}
@@ -329,6 +376,7 @@
                     <button type="button" role="tab" aria-selected="true" data-sem-history-tab="device">This device (<span data-sem-count-device>{{ count($deviceTasks) }}</span>)</button>
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="all">All recent jobs (<span data-sem-count-all>{{ count($allTasks) }}</span>)</button>
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
+                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="events">Activity ({{ count($events) }})</button>
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="project-info">Project info</button>
                     <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history"><i class="fa fa-refresh"></i></button>
                 </div>
@@ -400,7 +448,8 @@
             @endforeach
 
             @include('semaphore::hooks.schedules-pane', ['schedules' => $schedules, 'templates' => $templates, 'canRun' => $canRun])
-            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo])
+            @include('semaphore::hooks.events-pane', ['events' => $events])
+            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo, 'templates' => $templates, 'canRun' => $canRun, 'activeProjectId' => $activeProjectId])
         </div>
         @endif
     </div>

@@ -44,7 +44,10 @@ final class SemaphoreTab implements DeviceTab
         $deviceTasks = [];
         $allTasks = [];
         $schedules = [];
-        $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => []];
+        $views = [];
+        $events = [];
+        $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => [], 'keys' => [], 'integrations' => []];
+        $stats = TaskService::computeStats([], []);
         $runningCount = 0;
         $error = null;
 
@@ -56,12 +59,11 @@ final class SemaphoreTab implements DeviceTab
             $allTasks = $service->recentTasks($templates, 40, $activeProjectId);
             $deviceTasks = TaskService::tasksForDevice($device, $allTasks);
             $schedules = $service->schedules($templates, $activeProjectId);
+            $views = $service->views($activeProjectId);
+            $events = $service->events(40, $activeProjectId);
             $projectInfo = $service->projectInfo($activeProjectId);
-            foreach ($deviceTasks as $t) {
-                if (in_array($t['status'] ?? '', ['running', 'waiting'], true)) {
-                    $runningCount++;
-                }
-            }
+            $stats = TaskService::computeStats($deviceTasks, $schedules);
+            $runningCount = $stats['running'];
 
             // Annotate each template with OS match + latest device/project status and float OS matches first.
             $lastByTemplate = [];
@@ -93,7 +95,10 @@ final class SemaphoreTab implements DeviceTab
             'deviceTasks' => $deviceTasks,
             'allTasks' => $allTasks,
             'schedules' => $schedules,
+            'views' => $views,
+            'events' => $events,
             'projectInfo' => $projectInfo,
+            'stats' => $stats,
             'runningCount' => $runningCount,
             'error' => $error,
             'apiReachable' => $error === null,

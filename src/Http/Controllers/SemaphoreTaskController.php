@@ -342,6 +342,40 @@ final class SemaphoreTaskController
         }
     }
 
+    public function templateTasks(int $template, Request $request, TaskService $service): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('viewAny', Device::class);
+
+        try {
+            $tasks = $service->templateTasks($template, 15, $this->requestedProject($request));
+
+            return response()->json(['ok' => true, 'tasks' => $tasks]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+        }
+    }
+
+    public function projectBackup(Request $request, TaskService $service): Response
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        $proj = $service->resolveProjectId($this->requestedProject($request));
+        $backup = $service->projectBackup($proj);
+        $json = json_encode($backup, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $filename = 'semaphore-project-'.$proj.'-backup-'.gmdate('Ymd-His').'.json';
+
+        return response(is_string($json) ? $json."\n" : "{}\n", 200, [
+            'Content-Type' => 'application/json; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+            'Cache-Control' => 'no-store, private',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     private function requestedProject(Request $request): ?int
     {
         $raw = $request->input('project_id', $request->query('project'));
