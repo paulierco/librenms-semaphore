@@ -187,8 +187,10 @@ final class TaskService
         $proj = $this->resolveProjectId($projectId);
         $raw = $this->client->get("project/{$proj}/tasks/last");
         $templateMap = [];
+        $templateById = [];
         foreach ($templates as $tpl) {
             $templateMap[(int) $tpl['id']] = (string) $tpl['name'];
+            $templateById[(int) $tpl['id']] = $tpl;
         }
 
         $tasks = [];
@@ -196,7 +198,8 @@ final class TaskService
             if (! is_array($item)) {
                 continue;
             }
-            $tasks[] = $this->normalizeTask($item, $templateMap, $proj);
+            $tid = (int) ($item['template_id'] ?? 0);
+            $tasks[] = $this->normalizeTask($item, $templateMap, $proj, $templateById[$tid]['surveyVars'] ?? []);
         }
 
         return $tasks;
@@ -396,13 +399,18 @@ final class TaskService
             if ($id <= 0 || ! SemaphorePolicy::isTemplateAllowed($tplId)) {
                 continue;
             }
+            $cronExpr = trim((string) ($item['cron_format'] ?? ''));
+            $cronDesc = SemaphorePolicy::describeCron($cronExpr);
             $schedules[] = [
                 'id' => $id,
                 'project_id' => $proj,
                 'template_id' => $tplId,
                 'template_name' => $templateMap[$tplId] ?? "Template #{$tplId}",
                 'name' => trim((string) ($item['name'] ?? '')),
-                'cron' => trim((string) ($item['cron_format'] ?? '')),
+                'cron' => $cronExpr,
+                'cron_summary' => $cronDesc['summary'],
+                'next_run' => $cronDesc['nextRun'],
+                'next_in' => $cronDesc['nextIn'],
                 'active' => ! empty($item['active']),
             ];
         }
@@ -460,13 +468,19 @@ final class TaskService
             'active' => $active,
         ]);
 
+        $createdCron = trim((string) ($created['cron_format'] ?? $cleanCron));
+        $cronDesc = SemaphorePolicy::describeCron($createdCron);
+
         return [
             'id' => (int) ($created['id'] ?? 0),
             'project_id' => $proj,
             'template_id' => $templateId,
             'template_name' => $templateName,
             'name' => trim((string) ($created['name'] ?? $cleanName)),
-            'cron' => trim((string) ($created['cron_format'] ?? $cleanCron)),
+            'cron' => $createdCron,
+            'cron_summary' => $cronDesc['summary'],
+            'next_run' => $cronDesc['nextRun'],
+            'next_in' => $cronDesc['nextIn'],
             'active' => ! empty($created['active']),
         ];
     }
@@ -547,12 +561,32 @@ final class TaskService
             ];
         }
 
+        $runners = [];
+        foreach ($safeGet("project/{$proj}/runners") as $runner) {
+            if (! is_array($runner)) { continue; }
+            $runners[] = [
+                'id' => (int) ($runner['id'] ?? 0),
+                'name' => trim((string) ($runner['name'] ?? '')),
+                'active' => ! empty($runner['active']),
+                'state' => trim((string) ($runner['state'] ?? '')),
+                'tag' => trim((string) ($runner['tag'] ?? '')),
+            ];
+        }
+
+        $rawInfo = $safeGet('info');
+        $system = [
+            'version' => trim((string) ($rawInfo['version'] ?? '')),
+            'ansible' => trim((string) ($rawInfo['ansible'] ?? '')),
+        ];
+
         return [
             'repositories' => $repos,
             'inventories' => $inventories,
             'environments' => $envs,
             'keys' => $keys,
             'integrations' => $integrations,
+            'runners' => $runners,
+            'system' => $system,
         ];
     }
 
@@ -680,9 +714,10 @@ final class TaskService
     /**
      * @param array<string,mixed> $raw
      * @param array<int,string> $templateMap
+     * @param list<array<string,mixed>> $surveySchema
      * @return array<string,mixed>
      */
-    public function normalizeTask(array $raw, array $templateMap, ?int $projectId = null): array
+    public function normalizeTask(array $raw, array $templateMap, ?int $projectId = null, array $surveySchema = []): array
     {
         $id = (int) ($raw['id'] ?? 0);
         $templateId = (int) ($raw['template_id'] ?? 0);
@@ -707,6 +742,28 @@ final class TaskService
             }
         }
 
+        // Extract only non-secret survey variables that match the template schema for safe Re-run replay.
+        $surveyReplay = [];
+        $rawEnv = is_string($raw['environment'] ?? null) ? trim($raw['environment']) : '';
+        if ($rawEnv !== '' && $surveySchema !== []) {
+            $decodedEnv = json_decode($rawEnv, true);
+            if (is_array($decodedEnv)) {
+                $allowedKeys = [];
+                foreach ($surveySchema as $sv) {
+                    $svName = (string) ($sv['name'] ?? '');
+                    $svType = strtolower((string) ($sv['type'] ?? 'string'));
+                    if ($svName !== '' && $svType !== 'secret') {
+                        $allowedKeys[$svName] = true;
+                    }
+                }
+                foreach ($decodedEnv as $k => $v) {
+                    if (isset($allowedKeys[(string) $k]) && is_scalar($v)) {
+                        $surveyReplay[(string) $k] = (string) $v;
+                    }
+                }
+            }
+        }
+
         return [
             'id' => $id,
             'project_id' => $proj,
@@ -717,6 +774,10 @@ final class TaskService
             'dry_run' => ! empty($raw['dry_run']),
             'diff' => ! empty($raw['diff']),
             'debug' => ! empty($raw['debug']),
+            'tags' => trim((string) ($raw['tags'] ?? '')),
+            'skip_tags' => trim((string) ($raw['skip_tags'] ?? '')),
+            'git_branch' => trim((string) ($raw['git_branch'] ?? '')),
+            'survey' => $surveyReplay,
             'message' => trim((string) ($raw['message'] ?? '')),
             'created' => (string) ($raw['created'] ?? ''),
             'start' => $start ?? '',

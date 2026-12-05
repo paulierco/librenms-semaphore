@@ -4,6 +4,8 @@
     $envs = $projectInfo['environments'] ?? [];
     $keys = $projectInfo['keys'] ?? [];
     $integrations = $projectInfo['integrations'] ?? [];
+    $runners = $projectInfo['runners'] ?? [];
+    $sysInfo = $projectInfo['system'] ?? ['version' => '', 'ansible' => ''];
     $tplNames = [];
     foreach (($templates ?? []) as $t) {
         $tplNames[(int) ($t['id'] ?? 0)] = (string) ($t['name'] ?? '');
@@ -80,6 +82,26 @@
                 </div>
             @empty
                 <div class="sem-sub" style="margin-top:6px">No webhook integrations configured.</div>
+            @endforelse
+        </div>
+        <div style="border:1px solid var(--sem-border);border-radius:7px;padding:12px 14px;background:var(--sem-stripe)">
+            <strong style="font-size:12px">System &amp; Runners ({{ count($runners) }})</strong>
+            @if(($sysInfo['version'] ?? '') !== '' || ($sysInfo['ansible'] ?? '') !== '')
+                <div class="sem-sub" style="margin-top:4px">
+                    @if(($sysInfo['version'] ?? '') !== '')Semaphore <code>{{ $sysInfo['version'] }}</code>@endif
+                    @if(($sysInfo['ansible'] ?? '') !== '') · Ansible <code>{{ $sysInfo['ansible'] }}</code>@endif
+                </div>
+            @endif
+            @forelse($runners as $runner)
+                <div style="margin-top:6px;font-size:12px">
+                    <strong>{{ $runner['name'] ?: 'Runner #'.$runner['id'] }}</strong>
+                    <span class="sem-badge {{ !empty($runner['active']) ? 'sem-badge-ok' : 'sem-badge-warn' }}" style="margin-left:4px">
+                        {{ ($runner['state'] ?? '') !== '' ? $runner['state'] : (!empty($runner['active']) ? 'active' : 'inactive') }}
+                    </span>
+                    @if(($runner['tag'] ?? '') !== '')<span class="sem-badge sem-badge-muted" style="margin-left:4px">{{ $runner['tag'] }}</span>@endif
+                </div>
+            @empty
+                <div class="sem-sub" style="margin-top:6px">Built-in local Semaphore runner (no remote runners configured).</div>
             @endforelse
         </div>
     </div>

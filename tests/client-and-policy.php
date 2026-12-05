@@ -161,4 +161,16 @@ foreach (['0 2 * *', '0 2 * * * ; rm -rf /', 'every day'] as $badCron) {
 check(SemaphorePolicy::validateScheduleName("Nightly\nBackup") === 'Nightly Backup',
     'validateScheduleName strips control chars');
 
+// 8. v0.5.0 human-readable cron & next-run preview.
+$cronDaily = SemaphorePolicy::describeCron('0 2 * * *', strtotime('2026-12-05T00:30:00Z'));
+check($cronDaily['summary'] === 'Daily at 02:00 UTC'
+    && $cronDaily['nextRun'] === '2026-12-05 02:00 UTC'
+    && $cronDaily['nextIn'] === 'in 1h 30m',
+    'describeCron formats daily summary and exact next UTC run');
+
+$cronWeekly = SemaphorePolicy::describeCron('30 3 * * 0', strtotime('2026-12-05T00:00:00Z'));
+check($cronWeekly['summary'] === 'Weekly on Sun at 03:30 UTC'
+    && $cronWeekly['nextRun'] === '2026-12-06 03:30 UTC',
+    'describeCron formats weekly Sunday summary and next UTC run');
+
 echo "All client and policy tests passed.\n";

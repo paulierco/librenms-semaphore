@@ -62,6 +62,45 @@ final class SemaphoreGlobalController
             ];
         }
 
+        $adhocDevices = [];
+        $osSet = [];
+        $locSet = [];
+        if ($canRun) {
+            $rawDevices = Device::query()
+                ->hasAccess($user)
+                ->with(['location' => static fn ($q) => $q->select(['id', 'location'])])
+                ->orderBy('hostname')
+                ->limit(500)
+                ->get(['device_id', 'hostname', 'display', 'os', 'ip', 'location_id']);
+            foreach ($rawDevices as $dev) {
+                if (! Gate::forUser($user)->allows('update', $dev)) {
+                    continue;
+                }
+                $target = SemaphorePolicy::deviceTarget($dev);
+                if ($target === null) {
+                    continue;
+                }
+                $osName = (string) ($dev->os ?: 'unknown');
+                $locName = trim((string) ($dev->location->location ?? ''));
+                $osSet[$osName] = true;
+                if ($locName !== '') {
+                    $locSet[$locName] = true;
+                }
+                $adhocDevices[] = [
+                    'device_id' => (int) $dev->device_id,
+                    'hostname' => (string) $dev->hostname,
+                    'display' => (string) ($dev->display ?: $dev->hostname),
+                    'os' => $osName,
+                    'location' => $locName,
+                    'target' => $target,
+                ];
+            }
+        }
+        $osList = array_keys($osSet);
+        sort($osList, SORT_NATURAL | SORT_FLAG_CASE);
+        $locationList = array_keys($locSet);
+        sort($locationList, SORT_NATURAL | SORT_FLAG_CASE);
+
         $projects = [];
         $activeProjectId = 0;
         $templates = [];
@@ -69,7 +108,7 @@ final class SemaphoreGlobalController
         $schedules = [];
         $views = [];
         $events = [];
-        $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => [], 'keys' => [], 'integrations' => []];
+        $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => [], 'keys' => [], 'integrations' => [], 'runners' => [], 'system' => ['version' => '', 'ansible' => '']];
         $stats = TaskService::computeStats([], []);
         $runningCount = 0;
         $error = null;
@@ -93,6 +132,9 @@ final class SemaphoreGlobalController
             'projects' => $projects,
             'activeProjectId' => $activeProjectId,
             'groups' => $groups,
+            'adhocDevices' => $adhocDevices,
+            'osList' => $osList,
+            'locationList' => $locationList,
             'templates' => $templates,
             'recentTasks' => $recentTasks,
             'schedules' => $schedules,

@@ -20,9 +20,16 @@ Route::middleware(['web', 'auth'])->group(function (): void {
         ->whereNumber('device')
         ->name('semaphore.device.run');
 
+    Route::post('/plugin/semaphore/device/{device}/rediscover', [SemaphoreTaskController::class, 'rediscover'])
+        ->whereNumber('device')
+        ->name('semaphore.device.rediscover');
+
     Route::post('/plugin/semaphore/group/{group}/run', [SemaphoreTaskController::class, 'runGroup'])
         ->whereNumber('group')
         ->name('semaphore.group.run');
+
+    Route::post('/plugin/semaphore/adhoc/run', [SemaphoreTaskController::class, 'runAdhoc'])
+        ->name('semaphore.adhoc.run');
 
     Route::get('/plugin/semaphore/tasks/{task}', [SemaphoreTaskController::class, 'show'])
         ->whereNumber('task')

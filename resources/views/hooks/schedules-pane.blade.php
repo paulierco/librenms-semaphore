@@ -57,7 +57,12 @@
                     <tr data-sem-sched-row="{{ $sched['id'] }}">
                         <td><strong>{{ $sched['name'] !== '' ? $sched['name'] : 'Schedule #'.$sched['id'] }}</strong></td>
                         <td>{{ $sched['template_name'] }}</td>
-                        <td><code>{{ $sched['cron'] }}</code></td>
+                        <td>
+                            <code>{{ $sched['cron'] }}</code>
+                            @if(!empty($sched['cron_summary']))
+                                <div class="sem-sub">{{ $sched['cron_summary'] }}@if(!empty($sched['next_in'])) · next {{ $sched['next_in'] }}@endif</div>
+                            @endif
+                        </td>
                         <td>
                             <span class="sem-badge {{ !empty($sched['active']) ? 'sem-badge-ok' : 'sem-badge-warn' }}" data-sem-sched-badge="{{ $sched['id'] }}">
                                 {{ !empty($sched['active']) ? 'Active' : 'Paused' }}

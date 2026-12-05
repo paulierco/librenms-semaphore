@@ -18,6 +18,7 @@
      data-sem-mode="group"
      data-sem-project-id="{{ $activeProjectId }}"
      data-sem-group-run-url-template="{{ route('semaphore.group.run', ['group' => 999999]) }}"
+     data-sem-adhoc-run-url="{{ route('semaphore.adhoc.run') }}"
      data-sem-history-url="{{ route('semaphore.history') }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
      data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
@@ -119,14 +120,18 @@
         @if($error !== null)
             <div class="alert alert-warning" style="margin-bottom:0">{{ $error }}</div>
         @elseif($canRun)
-            @if(count($groups) === 0)
-                <div class="alert alert-info" style="margin-bottom:0">No LibreNMS Device Groups are accessible to your account. Create a Device Group in LibreNMS first, or run jobs from an individual device's <strong>Automation</strong> tab.</div>
+            @if(count($groups) === 0 && count($adhocDevices ?? []) === 0)
+                <div class="alert alert-info" style="margin-bottom:0">No LibreNMS Device Groups or authorized devices are accessible to your account.</div>
             @elseif(count($templates) === 0)
                 <div class="alert alert-info" style="margin-bottom:0">No allowlisted Semaphore templates were found in the configured project.</div>
             @else
+                <div class="sem-tabs" style="margin-bottom:10px" role="group" aria-label="Target selection mode">
+                    <button type="button" aria-selected="{{ count($groups) > 0 ? 'true' : 'false' }}" data-sem-target-mode="group" @if(count($groups) === 0) disabled @endif>LibreNMS Device Group ({{ count($groups) }})</button>
+                    <button type="button" aria-selected="{{ count($groups) === 0 ? 'true' : 'false' }}" data-sem-target-mode="adhoc">Ad-hoc Switches ({{ count($adhocDevices ?? []) }})</button>
+                </div>
                 <form data-sem-run-form>
                     <div class="sem-form-grid">
-                        <div class="form-group" style="margin-bottom:0;min-width:240px">
+                        <div class="form-group" style="margin-bottom:0;min-width:240px" data-sem-group-field @if(count($groups) === 0) hidden @endif>
                             <label for="sem-group" style="display:block;font-size:12px">LibreNMS Device Group</label>
                             <select id="sem-group" name="group_id" class="form-control input-sm" data-sem-group style="min-width:240px">
                                 @foreach($groups as $grp)
@@ -195,15 +200,38 @@
                             </div>
                         </div>
                     </details>
-                    <div class="sem-members-box" data-sem-group-preview></div>
+                    <div class="sem-members-box" data-sem-group-preview @if(count($groups) === 0) hidden @endif></div>
+                    <div class="sem-members-box" data-sem-adhoc-panel @if(count($groups) > 0) hidden @endif>
+                        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
+                            <select class="form-control input-sm" data-sem-adhoc-os style="width:160px" aria-label="Filter by OS">
+                                <option value="">All OS ({{ count($osList ?? []) }})</option>
+                                @foreach(($osList ?? []) as $osItem)
+                                    <option value="{{ $osItem }}">{{ $osItem }}</option>
+                                @endforeach
+                            </select>
+                            <select class="form-control input-sm" data-sem-adhoc-loc style="width:180px" aria-label="Filter by Location">
+                                <option value="">All Locations ({{ count($locationList ?? []) }})</option>
+                                @foreach(($locationList ?? []) as $locItem)
+                                    <option value="{{ $locItem }}">{{ $locItem }}</option>
+                                @endforeach
+                            </select>
+                            <input type="search" class="form-control input-sm" data-sem-adhoc-search placeholder="Search hostname…" style="width:180px">
+                            <button type="button" class="btn btn-default btn-xs" data-sem-adhoc-all>Select filtered</button>
+                            <button type="button" class="btn btn-default btn-xs" data-sem-adhoc-none>Clear</button>
+                            <button type="button" class="btn btn-default btn-xs" data-sem-adhoc-canary>Pick 1 canary</button>
+                            <span class="sem-sub" data-sem-adhoc-count style="margin-left:auto"></span>
+                        </div>
+                        <div data-sem-adhoc-list style="max-height:190px;overflow:auto"></div>
+                    </div>
                     <div class="sem-confirm-box" data-sem-confirm-box hidden>
-                        <strong>Safety confirmation:</strong> This template matches a disruptive/upgrade keyword. Type the group name <code data-sem-confirm-target></code> to confirm (or enable <em>Dry run</em>):
+                        <strong>Safety confirmation:</strong> This template matches a disruptive/upgrade keyword. Type <code data-sem-confirm-target></code> to confirm (or enable <em>Dry run</em>):
                         <input type="text" name="confirm_text" class="form-control input-sm" data-sem-confirm-input style="display:inline-block;width:220px;margin-left:8px">
                     </div>
                     <div class="alert alert-success" data-sem-form-notice hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                     <div class="alert alert-danger" data-sem-form-error hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                 </form>
                 <script type="application/json" data-sem-groups-payload>@json($groups)</script>
+                <script type="application/json" data-sem-adhoc-payload>@json($adhocDevices ?? [])</script>
                 <script type="application/json" data-sem-templates-payload>@json($templates)</script>
             @endif
         @else
@@ -229,6 +257,7 @@
                 <button type="button" class="btn btn-default btn-xs" data-sem-close-log>Close</button>
             </div>
         </div>
+        <div data-sem-recap-panel hidden style="margin-top:10px"></div>
         <div class="sem-console-tools">
             <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
             <span class="sem-sub" data-sem-log-matches></span>

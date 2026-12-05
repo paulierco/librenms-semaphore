@@ -16,6 +16,8 @@
     const tplTasksUrlTpl = root.dataset.semTplTasksUrlTemplate || '';
     const historyUrl = root.dataset.semHistoryUrl || '';
     const groupRunUrlTpl = root.dataset.semGroupRunUrlTemplate || '';
+    const adhocRunUrl = root.dataset.semAdhocRunUrl || '';
+    const rediscoverUrl = root.dataset.semRediscoverUrl || '';
     const canRun = root.dataset.semCanRun === '1';
 
     const form = root.querySelector('[data-sem-run-form]');
@@ -40,6 +42,8 @@
     const logSearch = root.querySelector('[data-sem-log-search]');
     const logMatches = root.querySelector('[data-sem-log-matches]');
     const autoScrollBox = root.querySelector('[data-sem-autoscroll]');
+    const recapPanel = root.querySelector('[data-sem-recap-panel]');
+    const rediscoverBtn = root.querySelector('[data-sem-rediscover]');
     const stopBtn = root.querySelector('[data-sem-stop]');
     const copyBtn = root.querySelector('[data-sem-copy-log]');
     const downloadLink = root.querySelector('[data-sem-download-log]');
@@ -57,6 +61,13 @@
     if (groupsPayload) {
         try { groupsData = JSON.parse(groupsPayload.textContent || '[]'); } catch (e) { groupsData = []; }
     }
+    let adhocDevicesData = [];
+    const adhocPayload = root.querySelector('[data-sem-adhoc-payload]');
+    if (adhocPayload) {
+        try { adhocDevicesData = JSON.parse(adhocPayload.textContent || '[]'); } catch (e) { adhocDevicesData = []; }
+    }
+    let targetMode = (mode === 'group' && groupsData.length === 0 && adhocDevicesData.length > 0) ? 'adhoc' : 'group';
+    const adhocSelected = new Set();
     let templatesData = [];
     const templatesPayload = root.querySelector('[data-sem-templates-payload]');
     if (templatesPayload) {
@@ -162,12 +173,17 @@
         if (confirmBox) confirmBox.hidden = !needsConfirm;
         if (confirmInput) confirmInput.required = needsConfirm;
 
-        if (mode === 'group' && groupSelect) {
-            const grpOpt = selectedOption(groupSelect);
-            const grpName = grpOpt ? (grpOpt.dataset.groupName || '') : '';
-            if (confirmTarget) confirmTarget.textContent = grpName;
-            if (confirmInput) confirmInput.placeholder = grpName;
-            renderGroupPreview(Number(groupSelect.value || 0));
+        if (mode === 'group') {
+            if (targetMode === 'adhoc') {
+                if (confirmTarget) confirmTarget.textContent = 'CONFIRM';
+                if (confirmInput) confirmInput.placeholder = 'CONFIRM';
+            } else if (groupSelect) {
+                const grpOpt = selectedOption(groupSelect);
+                const grpName = grpOpt ? (grpOpt.dataset.groupName || '') : '';
+                if (confirmTarget) confirmTarget.textContent = grpName;
+                if (confirmInput) confirmInput.placeholder = grpName;
+                renderGroupPreview(Number(groupSelect.value || 0));
+            }
         }
     }
 
@@ -244,6 +260,104 @@
     if (groupSelect) groupSelect.addEventListener('change', syncFormState);
     if (dryRunBox) dryRunBox.addEventListener('change', syncFormState);
     syncFormState();
+
+    // Ad-hoc Multi-Switch Picker (OS / Location / search filter) in Global Runner.
+    const targetModeBtns = Array.from(root.querySelectorAll('[data-sem-target-mode]'));
+    const groupFieldWrap = root.querySelector('[data-sem-group-field]');
+    const adhocPanel = root.querySelector('[data-sem-adhoc-panel]');
+    const adhocOs = root.querySelector('[data-sem-adhoc-os]');
+    const adhocLoc = root.querySelector('[data-sem-adhoc-loc]');
+    const adhocSearch = root.querySelector('[data-sem-adhoc-search]');
+    const adhocList = root.querySelector('[data-sem-adhoc-list]');
+    const adhocCount = root.querySelector('[data-sem-adhoc-count]');
+    const adhocAllBtn = root.querySelector('[data-sem-adhoc-all]');
+    const adhocNoneBtn = root.querySelector('[data-sem-adhoc-none]');
+    const adhocCanaryBtn = root.querySelector('[data-sem-adhoc-canary]');
+
+    function filteredAdhocDevices() {
+        const osVal = adhocOs ? adhocOs.value : '';
+        const locVal = adhocLoc ? adhocLoc.value : '';
+        const q = adhocSearch ? adhocSearch.value.trim().toLowerCase() : '';
+        return adhocDevicesData.filter(d => {
+            if (osVal && d.os !== osVal) return false;
+            if (locVal && d.location !== locVal) return false;
+            if (q && (String(d.hostname || '') + ' ' + String(d.display || '') + ' ' + String(d.os || '') + ' ' + String(d.location || '')).toLowerCase().indexOf(q) === -1) return false;
+            return true;
+        });
+    }
+    function renderAdhocList() {
+        if (!adhocList) return;
+        const list = filteredAdhocDevices();
+        adhocList.textContent = '';
+        if (adhocCount) {
+            adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
+        }
+        if (!list.length) {
+            const empty = document.createElement('span');
+            empty.className = 'text-muted';
+            empty.textContent = 'No switches match the current OS / Location filter.';
+            adhocList.appendChild(empty);
+            return;
+        }
+        list.forEach(d => {
+            const lbl = document.createElement('label');
+            lbl.className = 'sem-member-chip';
+            lbl.style.cursor = 'pointer';
+            lbl.style.fontWeight = '500';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = adhocSelected.has(Number(d.device_id));
+            cb.value = String(d.device_id);
+            cb.setAttribute('data-sem-adhoc-pick', String(d.device_id));
+            cb.style.marginRight = '5px';
+            cb.style.verticalAlign = 'middle';
+            cb.addEventListener('change', () => {
+                if (cb.checked) adhocSelected.add(Number(d.device_id));
+                else adhocSelected.delete(Number(d.device_id));
+                if (adhocCount) adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
+            });
+            lbl.appendChild(cb);
+            lbl.appendChild(document.createTextNode(d.hostname + ' (' + d.os + (d.location ? ' · ' + d.location : '') + ')'));
+            adhocList.appendChild(lbl);
+        });
+    }
+    if (adhocOs) adhocOs.addEventListener('change', renderAdhocList);
+    if (adhocLoc) adhocLoc.addEventListener('change', renderAdhocList);
+    if (adhocSearch) adhocSearch.addEventListener('input', renderAdhocList);
+    if (adhocAllBtn) {
+        adhocAllBtn.addEventListener('click', () => {
+            filteredAdhocDevices().forEach(d => adhocSelected.add(Number(d.device_id)));
+            renderAdhocList();
+        });
+    }
+    if (adhocNoneBtn) {
+        adhocNoneBtn.addEventListener('click', () => {
+            adhocSelected.clear();
+            renderAdhocList();
+        });
+    }
+    if (adhocCanaryBtn) {
+        adhocCanaryBtn.addEventListener('click', () => {
+            adhocSelected.clear();
+            const list = filteredAdhocDevices();
+            if (list.length) adhocSelected.add(Number(list[0].device_id));
+            renderAdhocList();
+        });
+    }
+    targetModeBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const nextMode = btn.dataset.semTargetMode === 'adhoc' ? 'adhoc' : 'group';
+            targetMode = nextMode;
+            targetModeBtns.forEach(b => b.setAttribute('aria-selected', String(b === btn)));
+            if (groupFieldWrap) groupFieldWrap.hidden = (nextMode === 'adhoc');
+            if (groupPreview) groupPreview.hidden = (nextMode === 'adhoc');
+            if (adhocPanel) adhocPanel.hidden = (nextMode !== 'adhoc');
+            if (submitBtn) submitBtn.textContent = nextMode === 'adhoc' ? 'Run on selected switches' : 'Run on group';
+            if (nextMode === 'adhoc') renderAdhocList();
+            syncFormState();
+        });
+    });
+    if (targetMode === 'adhoc') renderAdhocList();
 
     // Template card search + OS-match filter + Semaphore Views pills + Select / Quick Dry Run / Re-run / Inspect buttons.
     const tplSearch = root.querySelector('[data-sem-tpl-search]');
@@ -381,10 +495,36 @@
         btn.addEventListener('click', () => openTemplateInspector(Number(btn.dataset.semInspectTpl || 0)));
     });
 
-    function selectTemplate(tplId, scrollToForm) {
+    function selectTemplate(tplId, scrollToForm, replayParams) {
         if (!tplSelect) return;
         tplSelect.value = String(tplId);
+        if (replayParams && typeof replayParams === 'object') {
+            if (dryRunBox && replayParams.dry_run !== undefined) dryRunBox.checked = !!replayParams.dry_run;
+        }
         syncFormState();
+        if (replayParams && typeof replayParams === 'object' && form) {
+            const setChecked = (sel, val) => {
+                const el = form.querySelector(sel);
+                if (el && val !== undefined) el.checked = !!val;
+            };
+            const setVal = (sel, val) => {
+                const el = form.querySelector(sel);
+                if (el && val !== undefined) el.value = String(val);
+            };
+            setChecked('input[name="diff"]', replayParams.diff);
+            setChecked('input[name="debug"]', replayParams.debug);
+            setVal('input[name="tags"]', replayParams.tags || '');
+            setVal('input[name="skip_tags"]', replayParams.skip_tags || '');
+            setVal('input[name="git_branch"]', replayParams.git_branch || '');
+            if (replayParams.survey && typeof replayParams.survey === 'object' && surveyContainer) {
+                surveyContainer.querySelectorAll('[data-sem-survey-field]').forEach(el => {
+                    const key = el.getAttribute('data-sem-survey-field');
+                    if (key && el.type !== 'password' && Object.prototype.hasOwnProperty.call(replayParams.survey, key)) {
+                        el.value = String(replayParams.survey[key]);
+                    }
+                });
+            }
+        }
         if (scrollToForm && form && typeof form.scrollIntoView === 'function') {
             form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
@@ -393,7 +533,13 @@
         btn.addEventListener('click', () => selectTemplate(btn.dataset.semSelectTpl, true));
     });
     root.querySelectorAll('[data-sem-rerun-tpl]').forEach(btn => {
-        btn.addEventListener('click', () => selectTemplate(btn.dataset.semRerunTpl, true));
+        btn.addEventListener('click', () => {
+            let params = null;
+            if (btn.dataset.semRerunParams) {
+                try { params = JSON.parse(btn.dataset.semRerunParams); } catch (e) { params = null; }
+            }
+            selectTemplate(btn.dataset.semRerunTpl, true, params);
+        });
     });
     root.querySelectorAll('[data-sem-quick-dry]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -654,7 +800,16 @@
                 reBtn.className = 'btn btn-default btn-xs';
                 reBtn.style.marginLeft = '4px';
                 reBtn.textContent = 'Re-run';
-                reBtn.addEventListener('click', () => selectTemplate(task.template_id, true));
+                reBtn.addEventListener('click', () => selectTemplate(task.template_id, true, {
+                    template_id: task.template_id,
+                    dry_run: !!task.dry_run,
+                    diff: !!task.diff,
+                    debug: !!task.debug,
+                    tags: task.tags || '',
+                    skip_tags: task.skip_tags || '',
+                    git_branch: task.git_branch || '',
+                    survey: task.survey || {}
+                }));
                 tdAct.appendChild(reBtn);
             }
             if (task.url) {
@@ -746,6 +901,104 @@
         container.appendChild(div);
     }
 
+    // Ansible PLAY RECAP parser (per-host ok/changed/unreachable/failed/skipped summary).
+    function parsePlayRecap(lines) {
+        const rows = [];
+        let inRecap = false;
+        lines.forEach(item => {
+            const plain = String(item.output || '');
+            if (plain.indexOf('PLAY RECAP') !== -1) {
+                inRecap = true;
+                return;
+            }
+            if (!inRecap) return;
+            const m = plain.match(/^\s*([A-Za-z0-9._:@-]+)\s*:\s*(ok=\d+.*)$/);
+            if (!m) return;
+            const host = m[1];
+            const stats = m[2];
+            const pick = k => {
+                const km = stats.match(new RegExp('\\b' + k + '=(\\d+)'));
+                return km ? Number(km[1]) : 0;
+            };
+            rows.push({
+                host,
+                ok: pick('ok'),
+                changed: pick('changed'),
+                unreachable: pick('unreachable'),
+                failed: pick('failed'),
+                skipped: pick('skipped')
+            });
+        });
+        return rows;
+    }
+
+    function renderRecap(lines) {
+        if (!recapPanel) return;
+        const rows = parsePlayRecap(lines);
+        recapPanel.textContent = '';
+        if (!rows.length) {
+            recapPanel.hidden = true;
+            return;
+        }
+        recapPanel.hidden = false;
+        const title = document.createElement('div');
+        title.className = 'sem-sub';
+        title.style.marginBottom = '4px';
+        title.textContent = 'Ansible PLAY RECAP (click a host to filter console output):';
+        recapPanel.appendChild(title);
+
+        const tbl = document.createElement('table');
+        tbl.className = 'sem-table';
+        tbl.style.marginTop = '0';
+        const thead = document.createElement('thead');
+        const htr = document.createElement('tr');
+        ['Host', 'ok', 'changed', 'unreachable', 'failed', 'skipped'].forEach(h => {
+            const th = document.createElement('th');
+            th.textContent = h;
+            htr.appendChild(th);
+        });
+        thead.appendChild(htr);
+        tbl.appendChild(thead);
+
+        const tbody = document.createElement('tbody');
+        rows.forEach(r => {
+            const tr = document.createElement('tr');
+            const tdHost = document.createElement('td');
+            const hBtn = document.createElement('button');
+            hBtn.type = 'button';
+            hBtn.className = 'btn btn-link btn-xs';
+            hBtn.style.padding = '0';
+            hBtn.setAttribute('data-sem-recap-host', r.host);
+            hBtn.textContent = r.host;
+            hBtn.addEventListener('click', () => {
+                if (logSearch) {
+                    logSearch.value = r.host;
+                    renderConsole();
+                }
+            });
+            tdHost.appendChild(hBtn);
+            tr.appendChild(tdHost);
+
+            [
+                { val: r.ok, cls: 'sem-badge sem-badge-ok' },
+                { val: r.changed, cls: r.changed > 0 ? 'sem-badge sem-badge-warn' : 'sem-badge sem-badge-muted' },
+                { val: r.unreachable, cls: r.unreachable > 0 ? 'sem-badge sem-badge-err' : 'sem-badge sem-badge-muted' },
+                { val: r.failed, cls: r.failed > 0 ? 'sem-badge sem-badge-err' : 'sem-badge sem-badge-muted' },
+                { val: r.skipped, cls: 'sem-badge sem-badge-muted' }
+            ].forEach(c => {
+                const td = document.createElement('td');
+                const b = document.createElement('span');
+                b.className = c.cls;
+                b.textContent = String(c.val);
+                td.appendChild(b);
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+        tbl.appendChild(tbody);
+        recapPanel.appendChild(tbl);
+    }
+
     function renderConsole() {
         if (!consoleEl) return;
         const q = logSearch ? logSearch.value.trim().toLowerCase() : '';
@@ -822,6 +1075,10 @@
             if (stopBtn) {
                 stopBtn.hidden = !(canRun && !lastTerminal);
             }
+            if (rediscoverBtn) {
+                rediscoverBtn.hidden = !(canRun && rediscoverUrl && lastTerminal && String(task.status || '').toLowerCase() === 'success');
+            }
+            renderRecap(lastLines);
             renderConsole();
             if (lastTerminal) {
                 stopPolling();
@@ -840,6 +1097,8 @@
         lastTerminal = false;
         runStartedAt = Date.now();
         if (logPanel) logPanel.hidden = false;
+        if (recapPanel) { recapPanel.hidden = true; recapPanel.textContent = ''; }
+        if (rediscoverBtn) { rediscoverBtn.hidden = true; rediscoverBtn.disabled = false; rediscoverBtn.textContent = 'Force LibreNMS discovery'; }
         if (logTitle) logTitle.textContent = label || ('Task #' + activeTaskId);
         if (logStatus) { logStatus.className = 'sem-badge sem-badge-run'; logStatus.textContent = 'loading'; }
         if (consoleEl) consoleEl.textContent = 'Loading console output…';
@@ -876,6 +1135,34 @@
         });
     }
 
+    if (rediscoverBtn && rediscoverUrl) {
+        rediscoverBtn.addEventListener('click', async () => {
+            rediscoverBtn.disabled = true;
+            try {
+                const res = await fetch(rediscoverUrl, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    rediscoverBtn.textContent = 'Discovery scheduled';
+                    if (formNotice) {
+                        formNotice.textContent = data.message || 'Device scheduled for LibreNMS discovery.';
+                        formNotice.hidden = false;
+                    }
+                } else {
+                    rediscoverBtn.disabled = false;
+                    if (formError) {
+                        formError.textContent = data.error || 'Failed to schedule LibreNMS discovery.';
+                        formError.hidden = false;
+                    }
+                }
+            } catch (err) {
+                rediscoverBtn.disabled = false;
+            }
+        });
+    }
+
     if (stopBtn) {
         stopBtn.addEventListener('click', async () => {
             if (activeTaskId === null) return;
@@ -898,8 +1185,12 @@
         if (formError) { formError.hidden = true; formError.textContent = ''; }
         if (formNotice) { formNotice.hidden = true; formNotice.textContent = ''; }
         let runUrl = root.dataset.semRunUrl || '';
-        if (mode === 'group' && groupSelect) {
-            runUrl = groupRunUrlTpl.replace('999999', String(groupSelect.value));
+        if (mode === 'group') {
+            if (targetMode === 'adhoc' && adhocRunUrl) {
+                runUrl = adhocRunUrl;
+            } else if (groupSelect) {
+                runUrl = groupRunUrlTpl.replace('999999', String(groupSelect.value));
+            }
         }
         if (!runUrl) return;
 
@@ -963,13 +1254,22 @@
                 confirm_text: confirmInput ? confirmInput.value : '',
                 survey
             };
-            if (mode === 'group' && groupPreview) {
-                const picks = [];
-                groupPreview.querySelectorAll('input[data-sem-host-pick]').forEach(cb => {
-                    if (cb.checked) picks.push(Number(cb.value));
-                });
+            if (mode === 'group') {
+                let picks = [];
+                if (targetMode === 'adhoc') {
+                    picks = Array.from(adhocSelected);
+                } else if (groupPreview) {
+                    groupPreview.querySelectorAll('input[data-sem-host-pick]').forEach(cb => {
+                        if (cb.checked) picks.push(Number(cb.value));
+                    });
+                }
                 if (!picks.length) {
-                    if (formError) { formError.textContent = 'Select at least one host in the group before running.'; formError.hidden = false; }
+                    if (formError) {
+                        formError.textContent = targetMode === 'adhoc'
+                            ? 'Select at least one switch before running.'
+                            : 'Select at least one host in the group before running.';
+                        formError.hidden = false;
+                    }
                     return;
                 }
                 payload.selected_device_ids = picks;

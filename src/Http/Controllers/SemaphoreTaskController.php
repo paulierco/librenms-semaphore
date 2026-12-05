@@ -191,6 +191,125 @@ final class SemaphoreTaskController
         }
     }
 
+    public function runAdhoc(Request $request, TaskService $service, MaintenanceService $maintenance): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        $user = $request->user();
+        $projectId = $this->requestedProject($request);
+        $templateId = (int) $request->input('template_id', 0);
+        $dryRun = (bool) $request->boolean('dry_run', false);
+        $diff = (bool) $request->boolean('diff', false);
+        $debug = (bool) $request->boolean('debug', false);
+        $note = is_string($request->input('note')) ? $request->input('note') : null;
+        $tags = is_string($request->input('tags')) ? $request->input('tags') : null;
+        $skipTags = is_string($request->input('skip_tags')) ? $request->input('skip_tags') : null;
+        $gitBranch = is_string($request->input('git_branch')) ? $request->input('git_branch') : null;
+        $survey = is_array($request->input('survey')) ? $request->input('survey') : [];
+        $confirmText = is_string($request->input('confirm_text')) ? trim($request->input('confirm_text')) : '';
+        $maintMinutes = $dryRun ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+
+        $selectedIdsRaw = $request->input('selected_device_ids');
+        $ids = [];
+        if (is_array($selectedIdsRaw)) {
+            foreach ($selectedIdsRaw as $rawId) {
+                if (is_scalar($rawId) && ctype_digit((string) $rawId) && (int) $rawId > 0) {
+                    $ids[(int) $rawId] = true;
+                }
+            }
+        }
+        $ids = array_keys($ids);
+        if ($ids === []) {
+            return response()->json(['ok' => false, 'error' => 'Select at least one target switch for an ad-hoc run.'], 422);
+        }
+
+        $targets = [];
+        $targetDeviceIds = [];
+        $devices = Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname', 'ip']);
+        foreach ($devices as $dev) {
+            if (! Gate::forUser($user)->allows('update', $dev)) {
+                continue;
+            }
+            $target = SemaphorePolicy::deviceTarget($dev);
+            if ($target !== null) {
+                $targets[] = $target;
+                $targetDeviceIds[] = (int) $dev->device_id;
+            }
+        }
+        $targets = array_values(array_unique($targets));
+        $targetDeviceIds = array_values(array_unique($targetDeviceIds));
+        if ($targets === []) {
+            return response()->json(['ok' => false, 'error' => 'No authorized target devices selected.'], 422);
+        }
+
+        try {
+            $resolvedProject = $service->resolveProjectId($projectId);
+            $template = $this->findTemplate($service, $templateId, $resolvedProject);
+            if ($template['requiresConfirm'] && ! $dryRun && strcasecmp($confirmText, 'CONFIRM') !== 0) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => "Confirmation required: type 'CONFIRM' to run '{$template['name']}' on {$this->pluralHosts(count($targets))}.",
+                ], 422);
+            }
+
+            $username = (string) ($user?->username ?: 'user');
+            $maintId = $maintMinutes > 0
+                ? $maintenance->scheduleForDevices($targetDeviceIds, $maintMinutes, $template['name'], $username)
+                : null;
+
+            $task = $service->trigger(
+                $templateId,
+                $targets,
+                $username,
+                $dryRun,
+                $debug,
+                $note,
+                "ad-hoc ({$this->pluralHosts(count($targets))})",
+                $resolvedProject,
+                $diff,
+                $tags,
+                $skipTags,
+                $gitBranch,
+                $survey
+            );
+
+            AuditLogger::recordTrigger($username, $template['name'], (int) $task['id'], $dryRun, null, 'ad-hoc selection', count($targets));
+
+            return response()->json([
+                'ok' => true,
+                'task' => $task,
+                'hostCount' => count($targets),
+                'maintenance_schedule_id' => $maintId,
+                'maintenance_minutes' => $maintId !== null ? $maintMinutes : 0,
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+        }
+    }
+
+    public function rediscover(Device $device, Request $request): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', $device);
+
+        $device->last_discovered = null;
+        $saved = $device->save();
+        if ($saved) {
+            $username = (string) ($request->user()?->username ?: 'user');
+            AuditLogger::recordRediscover($username, $device);
+        }
+
+        return response()->json([
+            'ok' => $saved,
+            'message' => $saved
+                ? "Scheduled LibreNMS discovery for {$device->hostname}. OS/firmware details will refresh on the next discovery cycle."
+                : 'Failed to schedule LibreNMS discovery.',
+        ], $saved ? 200 : 500);
+    }
+
     public function history(Request $request, TaskService $service): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);

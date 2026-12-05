@@ -43,6 +43,7 @@
      data-sem-project-id="{{ $activeProjectId }}"
      data-sem-target-name="{{ $device->hostname }}"
      data-sem-run-url="{{ route('semaphore.device.run', ['device' => $device->device_id]) }}"
+     data-sem-rediscover-url="{{ route('semaphore.device.rediscover', ['device' => $device->device_id]) }}"
      data-sem-history-url="{{ route('semaphore.history', ['device' => $device->device_id]) }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
      data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
@@ -346,6 +347,7 @@
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                     @if($canRun)
+                        <button type="button" class="btn btn-success btn-xs" data-sem-rediscover hidden title="Schedule LibreNMS discovery now to refresh OS/firmware details"><i class="fa fa-refresh"></i> Force LibreNMS discovery</button>
                         <button type="button" class="btn btn-danger btn-xs" data-sem-stop hidden><i class="fa fa-stop"></i> Stop task</button>
                     @endif
                     <button type="button" class="btn btn-default btn-xs" data-sem-copy-log>Copy log</button>
@@ -354,6 +356,7 @@
                     <button type="button" class="btn btn-default btn-xs" data-sem-close-log>Close</button>
                 </div>
             </div>
+            <div data-sem-recap-panel hidden style="margin-top:10px"></div>
             <div class="sem-console-tools">
                 <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
                 <span class="sem-sub" data-sem-log-matches></span>
@@ -432,7 +435,19 @@
                                             <td>
                                                 <button type="button" class="btn btn-default btn-xs" data-sem-view-task="{{ $task['id'] }}" data-sem-task-label="#{{ $task['id'] }} · {{ $task['template_name'] }}">View log</button>
                                                 @if($canRun && (int) $task['template_id'] > 0)
-                                                    <button type="button" class="btn btn-default btn-xs" data-sem-rerun-tpl="{{ $task['template_id'] }}" title="Load this template into the runner above">Re-run</button>
+                                                    @php
+                                                        $replayJson = json_encode([
+                                                            'template_id' => (int) $task['template_id'],
+                                                            'dry_run' => !empty($task['dry_run']),
+                                                            'diff' => !empty($task['diff']),
+                                                            'debug' => !empty($task['debug']),
+                                                            'tags' => (string) ($task['tags'] ?? ''),
+                                                            'skip_tags' => (string) ($task['skip_tags'] ?? ''),
+                                                            'git_branch' => (string) ($task['git_branch'] ?? ''),
+                                                            'survey' => is_array($task['survey'] ?? null) ? $task['survey'] : [],
+                                                        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                                                    @endphp
+                                                    <button type="button" class="btn btn-default btn-xs" data-sem-rerun-tpl="{{ $task['template_id'] }}" data-sem-rerun-params="{{ $replayJson }}" title="Load this template and its run parameters into the runner above">Re-run</button>
                                                 @endif
                                                 @if(!empty($task['url']))
                                                     <a href="{{ $task['url'] }}" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs">Semaphore</a>

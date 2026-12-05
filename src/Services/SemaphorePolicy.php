@@ -389,4 +389,140 @@ final class SemaphorePolicy
 
         return $name;
     }
+
+    /**
+     * Produce a human-readable summary and next UTC run preview for a 5-field cron expression.
+     *
+     * @return array{summary:string,nextRun:?string,nextIn:?string}
+     */
+    public static function describeCron(string $cron, ?int $nowTs = null): array
+    {
+        $expr = trim((string) preg_replace('/\s+/', ' ', $cron));
+        $parts = explode(' ', $expr);
+        if (count($parts) !== 5) {
+            return ['summary' => $expr !== '' ? $expr : 'Invalid cron', 'nextRun' => null, 'nextIn' => null];
+        }
+        [$min, $hour, $dom, $mon, $dow] = $parts;
+
+        $dowNames = [0 => 'Sun', 1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat', 7 => 'Sun'];
+        $summary = "Cron: {$expr}";
+        if (preg_match('/\A\*\/(\d+)\z/', $min, $m) && $hour === '*' && $dom === '*' && $mon === '*' && $dow === '*') {
+            $summary = "Every {$m[1]} minutes";
+        } elseif ($min === '0' && preg_match('/\A\*\/(\d+)\z/', $hour, $m) && $dom === '*' && $mon === '*' && $dow === '*') {
+            $summary = "Every {$m[1]} hours";
+        } elseif (ctype_digit($min) && $hour === '*' && $dom === '*' && $mon === '*' && $dow === '*') {
+            $summary = sprintf('Hourly at :%02d UTC', (int) $min);
+        } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && $dow === '*') {
+            $summary = sprintf('Daily at %02d:%02d UTC', (int) $hour, (int) $min);
+        } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && $dow === '1-5') {
+            $summary = sprintf('Weekdays at %02d:%02d UTC', (int) $hour, (int) $min);
+        } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && ctype_digit($dow) && isset($dowNames[(int) $dow])) {
+            $summary = sprintf('Weekly on %s at %02d:%02d UTC', $dowNames[(int) $dow], (int) $hour, (int) $min);
+        } elseif (ctype_digit($min) && ctype_digit($hour) && ctype_digit($dom) && $mon === '*' && $dow === '*') {
+            $summary = sprintf('Monthly on day %d at %02d:%02d UTC', (int) $dom, (int) $hour, (int) $min);
+        }
+
+        $minSet = self::expandCronField($min, 0, 59);
+        $hourSet = self::expandCronField($hour, 0, 23);
+        $domSet = self::expandCronField($dom, 1, 31);
+        $monSet = self::expandCronField($mon, 1, 12);
+        $dowSet = self::expandCronField($dow, 0, 7);
+        if ($dowSet !== null && isset($dowSet[7])) {
+            $dowSet[0] = true;
+            unset($dowSet[7]);
+        }
+        if ($minSet === null || $hourSet === null || $domSet === null || $monSet === null || $dowSet === null) {
+            return ['summary' => $summary, 'nextRun' => null, 'nextIn' => null];
+        }
+
+        $now = $nowTs ?? time();
+        $cursor = ((int) floor($now / 60) + 1) * 60;
+        $limit = $cursor + (31 * 86400);
+        while ($cursor <= $limit) {
+            $mo = (int) gmdate('n', $cursor);
+            if (! isset($monSet[$mo])) {
+                $cursor += 86400;
+                $cursor -= $cursor % 86400;
+                continue;
+            }
+            $d = (int) gmdate('j', $cursor);
+            $w = (int) gmdate('w', $cursor);
+            if (! isset($domSet[$d]) || ! isset($dowSet[$w])) {
+                $cursor += 86400;
+                $cursor -= $cursor % 86400;
+                continue;
+            }
+            $h = (int) gmdate('G', $cursor);
+            if (! isset($hourSet[$h])) {
+                $cursor += 3600;
+                $cursor -= $cursor % 3600;
+                continue;
+            }
+            $mi = (int) gmdate('i', $cursor);
+            if (isset($minSet[$mi])) {
+                $diff = max(60, $cursor - $now);
+                $days = intdiv($diff, 86400);
+                $hrs = intdiv($diff % 86400, 3600);
+                $mins = intdiv($diff % 3600, 60);
+                $in = $days > 0
+                    ? "in {$days}d {$hrs}h"
+                    : ($hrs > 0 ? "in {$hrs}h {$mins}m" : "in {$mins}m");
+
+                return [
+                    'summary' => $summary,
+                    'nextRun' => gmdate('Y-m-d H:i', $cursor).' UTC',
+                    'nextIn' => $in,
+                ];
+            }
+            $cursor += 60;
+        }
+
+        return ['summary' => $summary, 'nextRun' => null, 'nextIn' => null];
+    }
+
+    /** @return ?array<int,true> */
+    private static function expandCronField(string $field, int $min, int $max): ?array
+    {
+        $set = [];
+        foreach (explode(',', $field) as $part) {
+            $part = trim($part);
+            if ($part === '') {
+                return null;
+            }
+            $step = 1;
+            if (str_contains($part, '/')) {
+                [$range, $stepStr] = explode('/', $part, 2);
+                if (! ctype_digit($stepStr) || (int) $stepStr <= 0) {
+                    return null;
+                }
+                $step = (int) $stepStr;
+            } else {
+                $range = $part;
+            }
+            if ($range === '*') {
+                $start = $min;
+                $end = $max;
+            } elseif (str_contains($range, '-')) {
+                [$s, $e] = explode('-', $range, 2);
+                if (! ctype_digit($s) || ! ctype_digit($e)) {
+                    return null;
+                }
+                $start = (int) $s;
+                $end = (int) $e;
+            } elseif (ctype_digit($range)) {
+                $start = (int) $range;
+                $end = str_contains($part, '/') ? $max : $start;
+            } else {
+                return null;
+            }
+            if ($start < $min || $end > $max || $start > $end) {
+                return null;
+            }
+            for ($v = $start; $v <= $end; $v += $step) {
+                $set[$v] = true;
+            }
+        }
+
+        return $set !== [] ? $set : null;
+    }
 }

@@ -4,11 +4,11 @@ A LibreNMS plugin that integrates **Ansible** via **Semaphore UI**—letting you
 
 ## Features
 
-- **Device `Automation` tab:** KPI summary strip (**Recent runs**, **Success rate**, **Failed**, **Running now**, **Active schedules**), **Semaphore Views** filter pills, Semaphore-style template cards with live search, OS matching, **Template Inspector** (linked repo/inventory/env + per-template history), dynamic **Survey Variables (`survey_vars`)**, **Dry run (`--check`)**, **Diff (`--diff`)**, **Tags / Skip tags**, **Git branch override**, colored ANSI live console logs with search & `.log` download, one-click **Re-run**, **Activity** audit events tab, and **Schedules** management.
+- **Device `Automation` tab:** KPI summary strip (**Recent runs**, **Success rate**, **Failed**, **Running now**, **Active schedules**), **Semaphore Views** filter pills, Semaphore-style template cards with live search, OS matching, **Template Inspector** (linked repo/inventory/env + per-template history), dynamic **Survey Variables (`survey_vars`)**, **Dry run (`--check`)**, **Diff (`--diff`)**, **Tags / Skip tags**, **Git branch override**, colored ANSI live console logs with **Ansible `PLAY RECAP` per-host summary table**, search & `.log` download, one-click **Force LibreNMS discovery** after successful upgrades, **Full Parameter Replay** on Re-run, **Activity** audit events tab, and **Schedules** management with human-readable cron & next-run countdowns.
 - **Multi-project support:** Configure a single project (`SEMAPHORE_PROJECT_ID=1`), multiple projects (`1,2,3`), or `auto` to switch projects right from LibreNMS.
 - **Auto-Maintenance Mode (Silence Alerts):** Pick `15m`, `30m`, `60m`, or `2h` right on the Run form to automatically schedule a native LibreNMS Maintenance Window (`alert_schedule`) for the targeted switch or group before launching an upgrade or reboot.
-- **LibreNMS Device Group runner (`Plugins → Semaphore Automation`):** Pick any authorized LibreNMS Device Group, use the **Selective / Canary Host Picker** (*Select all / None / Pick 1 canary*) to choose exact targets, and trigger a playbook across those switches.
-- **Schedules, Activity & Project Info:** Create, pause/resume, and delete Semaphore cron schedules right from LibreNMS, browse project **Activity** audit events, inspect project repositories/inventories/variable group names/key store types/webhook integrations (never secrets), download admin-only **Project Backup JSON** snapshots, and auto-refresh job history when tasks finish.
+- **LibreNMS Device Group & Ad-Hoc Switch Runner (`Plugins → Semaphore Automation`):** Pick any authorized LibreNMS Device Group with the **Selective / Canary Host Picker** (*Select all / None / Pick 1 canary*), or switch to **Ad-hoc Switches** to filter switches by **OS**, **Location**, or search and run a playbook on any ad-hoc selection.
+- **Schedules, Activity & Project Info:** Create, pause/resume, and delete Semaphore cron schedules with human-readable next-run previews, browse project **Activity** audit events, inspect repositories/inventories/variable group names/key store types/webhook integrations/Semaphore version & runner health (never secrets), download admin-only **Project Backup JSON** snapshots, and auto-refresh job history when tasks finish.
 - **Opt-in Overview Card & Alert Template Link:** Enable `SEMAPHORE_OVERVIEW_PANEL=true` for a compact last-job status card on the device Overview page, or include `@includeIf('semaphore::alerts.device-action', ['alert' => $alert, 'html' => true])` in LibreNMS alert templates.
 - **Role-based access control (RBAC):**
   - **Read-write / admin** users (`update` permission on the device/group) can trigger and stop Ansible jobs.
@@ -54,7 +54,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.4.0
+./lnms plugin:add community/librenms-semaphore 0.5.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear

@@ -57,6 +57,12 @@ final class AuditLogger
         self::write($text, null, $scheduleId);
     }
 
+    public static function recordRediscover(string $username, Device $device): void
+    {
+        $text = "Semaphore: LibreNMS rediscovery scheduled for {$device->hostname} by {$username}";
+        self::write($text, $device, (int) $device->device_id);
+    }
+
     private static function write(string $message, ?Device $device, int $taskId): void
     {
         try {

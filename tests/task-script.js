@@ -80,6 +80,9 @@ async function main() {
     const logSearch = makeEl();
     const logMatches = makeEl();
     const autoScrollBox = makeEl({ checked: true });
+    const recapPanel = makeEl({ hidden: true });
+    const rediscoverBtn = makeEl({ hidden: true });
+    const formNotice = makeEl({ hidden: true });
     const stopBtn = makeEl({ hidden: true });
     const downloadLink = makeEl({ hidden: true });
     const extLink = makeEl({ hidden: true });
@@ -90,6 +93,16 @@ async function main() {
     const cardBackup = makeEl({ dataset: { semTplCard: '1', semTplText: 'backup config', semTplOs: '0', semTplView: '7' } });
     const cardUpgrade = makeEl({ dataset: { semTplCard: '2', semTplText: 'upgrade switch os', semTplOs: '1', semTplView: '8' } });
     const inspectBtn = makeEl({ dataset: { semInspectTpl: '2' } });
+    const rerunBtn = makeEl({
+        dataset: {
+            semRerunTpl: '2',
+            semRerunParams: JSON.stringify({
+                template_id: 2, dry_run: true, diff: false, debug: true,
+                tags: 'backup', skip_tags: 'reboot', git_branch: 'dev',
+                survey: { target_version: '7.18' },
+            }),
+        },
+    });
     const inspectorPanel = makeEl({ hidden: true });
     const inspectorTitle = makeEl();
     const inspectorMeta = makeEl();
@@ -144,6 +157,7 @@ async function main() {
         '[data-sem-confirm-box]': confirmBox,
         '[data-sem-confirm-input]': confirmInput,
         '[data-sem-form-error]': formError,
+        '[data-sem-form-notice]': formNotice,
         '[data-sem-submit]': submitBtn,
         '[data-sem-log-panel]': logPanel,
         '[data-sem-log-title]': logTitle,
@@ -153,6 +167,8 @@ async function main() {
         '[data-sem-log-search]': logSearch,
         '[data-sem-log-matches]': logMatches,
         '[data-sem-autoscroll]': autoScrollBox,
+        '[data-sem-recap-panel]': recapPanel,
+        '[data-sem-rediscover]': rediscoverBtn,
         '[data-sem-stop]': stopBtn,
         '[data-sem-download-log]': downloadLink,
         '[data-sem-external]': extLink,
@@ -165,6 +181,7 @@ async function main() {
             semMode: 'device',
             semProjectId: '3',
             semRunUrl: '/plugin/semaphore/device/12/run',
+            semRediscoverUrl: '/plugin/semaphore/device/12/rediscover',
             semTaskUrlTemplate: '/plugin/semaphore/tasks/999999',
             semDownloadUrlTemplate: '/plugin/semaphore/tasks/999999/download',
             semStopUrlTemplate: '/plugin/semaphore/tasks/999999/stop',
@@ -178,6 +195,7 @@ async function main() {
             '[data-sem-view-filter]': [viewAllBtn, viewUpgradeBtn],
             '[data-sem-tpl-card]': [cardBackup, cardUpgrade],
             '[data-sem-inspect-tpl]': [inspectBtn],
+            '[data-sem-rerun-tpl]': [rerunBtn],
         })[s] || [],
     };
 
@@ -200,6 +218,9 @@ async function main() {
                 }),
             };
         }
+        if (url.endsWith('/rediscover')) {
+            return { ok: true, json: async () => ({ ok: true, message: 'Scheduled LibreNMS discovery for sw1.lan.' }) };
+        }
         return {
             ok: true,
             json: async () => ({
@@ -209,6 +230,8 @@ async function main() {
                 lines: [
                     { raw: '\x1B[32mok: [sw1.lan]\x1B[0m', output: 'ok: [sw1.lan]' },
                     { raw: '\x1B[33mchanged: [sw1.lan]\x1B[0m', output: 'changed: [sw1.lan]' },
+                    { raw: 'PLAY RECAP *****', output: 'PLAY RECAP *****' },
+                    { raw: 'sw1.lan : ok=2 changed=1 unreachable=0 failed=0 skipped=0', output: 'sw1.lan : ok=2 changed=1 unreachable=0 failed=0 skipped=0' },
                 ],
             }),
         };
@@ -245,15 +268,22 @@ async function main() {
     assert.equal(sentBody.git_branch, 'main');
     assert.deepEqual(sentBody.survey, { target_version: '7.17' });
 
-    // Colored ANSI spans rendered safely + download link populated.
+    // Colored ANSI spans rendered safely + download link + PLAY RECAP + Force discovery button.
     assert.equal(logPanel.hidden, false);
-    assert.equal(consoleEl.children.length, 2);
+    assert.equal(consoleEl.children.length, 4);
     assert.match(consoleEl.children[0].children[0].className, /sem-ansi-green/);
     assert.match(downloadLink.href, /\/tasks\/77\/download\?project=3/);
+    assert.equal(recapPanel.hidden, false);
+    assert.equal(rediscoverBtn.hidden, false);
     assert.equal(cleared, true);
 
+    // Force LibreNMS discovery button triggers rediscover endpoint.
+    await rediscoverBtn.handlers.click();
+    assert.equal(rediscoverBtn.textContent, 'Discovery scheduled');
+    assert.equal(formNotice.hidden, false);
+
     // In-log search filters console output.
-    logSearch.value = 'changed';
+    logSearch.value = 'changed:';
     logSearch.handlers.input();
     assert.equal(consoleEl.children.length, 1);
     assert.equal(logMatches.textContent, '1 matching line');
@@ -278,7 +308,16 @@ async function main() {
     assert.match(inspectorLinks.textContent, /LibreNMS Dynamic/);
     assert.equal(inspectorTbody.children.length, 1);
 
-    console.log('PASS Semaphore v0.4.0 task script: survey vars, advanced flags, ANSI color renderer, log search, download, schedule toggle, view pills, and template inspector');
+    // Full Re-run parameter replay restores flags, tags, branch, and non-secret survey vars.
+    rerunBtn.handlers.click();
+    assert.equal(dryRunBox.checked, true);
+    assert.equal(diffBox.checked, false);
+    assert.equal(debugBox.checked, true);
+    assert.equal(tagsInput.value, 'backup');
+    assert.equal(branchInput.value, 'dev');
+    assert.equal(surveyContainer.querySelectorAll('[data-sem-survey-field]')[0].value, '7.18');
+
+    console.log('PASS Semaphore v0.5.0 task script: survey vars, advanced flags, ANSI color renderer, PLAY RECAP, rediscover, log search, download, schedule toggle, view pills, template inspector, and full parameter replay');
 }
 
 main().catch(err => { console.error(err); process.exitCode = 1; });

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.5.0
+
+- Add **Ansible `PLAY RECAP` Per-Host Summary Table** above the live console viewer (`Host · ok · changed · unreachable · failed · skipped`); clicking any host filters the console output to that switch.
+- Upgrade **Re-run** to perform **Full Parameter Replay** — prefilling `dry_run`, `diff`, `debug`, `--tags`, `--skip-tags`, `git_branch`, and non-secret `survey_vars` back into the runner form (secret survey fields are never echoed).
+- Add **Human-Readable Cron & Next-Run Countdown** in the Schedules tab (e.g. `Daily at 02:00 UTC · next in 4h 12m`).
+- Add **Ad-Hoc Multi-Switch Picker** (`POST /plugin/semaphore/adhoc/run`) to the Global Runner so you can filter authorized switches by **OS**, **Location**, or search and run playbooks on an ad-hoc selection without creating a LibreNMS Device Group first.
+- Add **Semaphore System Info & Runners Health** (`/api/info`, `/api/project/{id}/runners`) to **Project Info** showing Semaphore/Ansible versions and runner online/offline status (without exposing runner tokens).
+- Add one-click **Force LibreNMS Discovery** (`POST /plugin/semaphore/device/{device}/rediscover`) right on completed successful device tasks so LibreNMS refreshes OS/firmware details immediately after an upgrade.
+
 ## v0.4.0
 
 - Add **Semaphore Views as Template Filter Tabs** (`/api/project/{id}/views`) above the Template Cards so you can filter templates by your Semaphore UI Views alongside search and OS match.

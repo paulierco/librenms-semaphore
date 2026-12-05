@@ -64,13 +64,14 @@ final class FakeSemaphoreClient extends SemaphoreClient
                     'allow_override_branch_in_task' => true,
                     'survey_vars' => [
                         ['name' => 'target_version', 'title' => 'Target version', 'type' => 'string', 'required' => true],
+                        ['name' => 'api_secret', 'title' => 'API secret', 'type' => 'secret', 'required' => false],
                     ],
                 ],
                 ['id' => 9, 'name' => 'Unlisted Secret Job', 'description' => '', 'playbook' => 'secret.yml', 'type' => ''],
             ],
             'GET project/3/tasks/last' => [
                 ['id' => 101, 'template_id' => 1, 'status' => 'success', 'limit' => 'sw1.lan,sw2.lan', 'dry_run' => false, 'message' => '[LibreNMS:alice] group Core', 'created' => '2026-12-05T10:00:00Z'],
-                ['id' => 102, 'template_id' => 2, 'status' => 'running', 'limit' => 'sw9.lan', 'dry_run' => true, 'message' => '[LibreNMS:bob] device sw9.lan', 'created' => '2026-12-05T11:00:00Z'],
+                ['id' => 102, 'template_id' => 2, 'status' => 'running', 'limit' => 'sw9.lan', 'dry_run' => true, 'diff' => true, 'tags' => 'upgrade', 'skip_tags' => 'reboot', 'git_branch' => 'release', 'environment' => '{"target_version":"7.17","api_secret":"TOPSECRET"}', 'message' => '[LibreNMS:bob] device sw9.lan', 'created' => '2026-12-05T11:00:00Z'],
             ],
             'POST project/3/tasks' => [
                 'id' => 105,
@@ -104,6 +105,8 @@ final class FakeSemaphoreClient extends SemaphoreClient
             'GET project/3/environment' => [['id' => 3, 'name' => 'Prod Switches', 'json' => '{"secret":"must-not-leak"}']],
             'GET project/3/keys' => [['id' => 5, 'name' => 'Switch SSH Key', 'type' => 'ssh', 'ssh' => ['private_key' => 'SECRET-KEY']]],
             'GET project/3/integrations' => [['id' => 6, 'name' => 'GitHub Webhook', 'template_id' => 1]],
+            'GET project/3/runners' => [['id' => 7, 'name' => 'dc1-runner', 'active' => true, 'state' => 'online', 'tag' => 'dc1', 'token' => 'MUST-NOT-LEAK']],
+            'GET info' => ['version' => 'v2.12.14', 'ansible' => '2.17.5'],
             'GET project/3/views' => [
                 ['id' => 8, 'title' => 'Upgrades', 'position' => 2],
                 ['id' => 7, 'title' => 'Backups', 'position' => 1],
@@ -129,13 +132,15 @@ assertOk(count($projects) === 2 && $projects[0]['name'] === 'Switches' && $proje
 
 $templates = $service->templates(3);
 assertOk(count($templates) === 2 && $templates[0]['lastStatus'] === 'success'
-    && count($templates[1]['surveyVars']) === 1 && $templates[1]['surveyVars'][0]['name'] === 'target_version',
+    && count($templates[1]['surveyVars']) === 2 && $templates[1]['surveyVars'][0]['name'] === 'target_version',
     'templates() enforces allowlist and preserves survey_vars + lastStatus');
 
 $recent = $service->recentTasks($templates, 40, 3);
 assertOk(count($recent) === 2 && $recent[0]['template_name'] === 'Backup Config'
-    && $recent[0]['url'] === 'https://semaphore.example.test/project/3/history?t=101',
-    'recentTasks() resolves template names and Semaphore deep links');
+    && $recent[0]['url'] === 'https://semaphore.example.test/project/3/history?t=101'
+    && $recent[1]['tags'] === 'upgrade' && $recent[1]['git_branch'] === 'release'
+    && $recent[1]['survey'] === ['target_version' => '7.17'],
+    'recentTasks() resolves template names, replay params, and omits secret survey vars');
 
 $forSw1 = TaskService::tasksForDevice((object) ['hostname' => 'sw1.lan', 'ip' => '192.0.2.1'], $recent);
 assertOk(count($forSw1) === 1 && $forSw1[0]['id'] === 101,
@@ -176,8 +181,9 @@ assertOk($log['terminal'] === true && $log['task']['durationSeconds'] === 45
     'taskWithOutput() returns both ANSI-preserved raw and plain output');
 
 $schedules = $service->schedules($templates, 3);
-assertOk(count($schedules) === 1 && $schedules[0]['name'] === 'Nightly backup' && $schedules[0]['cron'] === '0 2 * * *',
-    'schedules() filters to allowlisted templates and formats cron entries');
+assertOk(count($schedules) === 1 && $schedules[0]['name'] === 'Nightly backup'
+    && $schedules[0]['cron'] === '0 2 * * *' && $schedules[0]['cron_summary'] === 'Daily at 02:00 UTC',
+    'schedules() filters to allowlisted templates and computes human-readable cron summaries');
 
 $service->setScheduleActive(11, false, 3);
 assertOk(end($client->calls)['path'] === 'project/3/schedules/11/active' && end($client->calls)['payload'] === ['active' => false],
@@ -196,8 +202,10 @@ assertOk(count($info['repositories']) === 1 && $info['repositories'][0]['git_bra
     && count($info['inventories']) === 1 && $info['inventories'][0]['type'] === 'file'
     && count($info['environments']) === 1 && ! array_key_exists('json', $info['environments'][0])
     && count($info['keys']) === 1 && $info['keys'][0]['type'] === 'ssh' && ! array_key_exists('ssh', $info['keys'][0])
-    && count($info['integrations']) === 1 && $info['integrations'][0]['template_id'] === 1,
-    'projectInfo() returns repos/inventories/env/keys/integrations without leaking secret payloads');
+    && count($info['integrations']) === 1 && $info['integrations'][0]['template_id'] === 1
+    && count($info['runners']) === 1 && $info['runners'][0]['state'] === 'online' && ! array_key_exists('token', $info['runners'][0])
+    && ($info['system']['version'] ?? '') === 'v2.12.14',
+    'projectInfo() returns repos/inventories/env/keys/integrations/runners/system without leaking secret payloads');
 
 $views = $service->views(3);
 assertOk(count($views) === 2 && $views[0]['title'] === 'Backups' && $views[1]['title'] === 'Upgrades',
@@ -240,4 +248,4 @@ $service->stopTask(105, 3);
 assertOk(end($client->calls)['path'] === 'project/3/tasks/105/stop',
     'stopTask() posts to Semaphore stop endpoint');
 
-echo "All TaskService v0.4.0 tests passed.\n";
+echo "All TaskService v0.5.0 tests passed.\n";
