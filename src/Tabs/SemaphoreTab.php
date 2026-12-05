@@ -34,16 +34,43 @@ final class SemaphoreTab implements DeviceTab
 
         $canRun = Gate::allows('update', $device);
         $targetHost = SemaphorePolicy::deviceTarget($device);
+        $deviceOs = (string) ($device->os ?? '');
+        $requestedProject = $request->query('project');
+        $requestedProjectId = is_scalar($requestedProject) && ctype_digit((string) $requestedProject) ? (int) $requestedProject : null;
+
+        $projects = [];
+        $activeProjectId = 0;
         $templates = [];
         $deviceTasks = [];
         $allTasks = [];
+        $schedules = [];
         $error = null;
 
         try {
             $service = app(TaskService::class);
-            $templates = $service->templates();
-            $allTasks = $service->recentTasks($templates, 40);
+            $projects = $service->projects();
+            $activeProjectId = $service->resolveProjectId($requestedProjectId);
+            $templates = $service->templates($activeProjectId);
+            $allTasks = $service->recentTasks($templates, 40, $activeProjectId);
             $deviceTasks = TaskService::tasksForDevice($device, $allTasks);
+            $schedules = $service->schedules($templates, $activeProjectId);
+
+            // Annotate each template with OS match + latest device/project status and float OS matches first.
+            $lastByTemplate = [];
+            foreach ($deviceTasks as $t) {
+                $tid = (int) ($t['template_id'] ?? 0);
+                if ($tid > 0 && ! isset($lastByTemplate[$tid])) {
+                    $lastByTemplate[$tid] = $t['status'];
+                }
+            }
+            foreach ($templates as $idx => $tpl) {
+                $templates[$idx]['matchesOs'] = SemaphorePolicy::templateMatchesOs($tpl, $deviceOs);
+                $templates[$idx]['deviceLastStatus'] = $lastByTemplate[$tpl['id']] ?? $tpl['lastStatus'];
+            }
+            usort($templates, static function (array $a, array $b): int {
+                return ((int) !empty($b['matchesOs']) <=> (int) !empty($a['matchesOs']))
+                    ?: strcasecmp((string) $a['name'], (string) $b['name']);
+            });
         } catch (\Throwable $e) {
             $error = $e->getMessage();
         }
@@ -51,9 +78,13 @@ final class SemaphoreTab implements DeviceTab
         return [
             'canRun' => $canRun,
             'targetHost' => $targetHost,
+            'deviceOs' => $deviceOs,
+            'projects' => $projects,
+            'activeProjectId' => $activeProjectId,
             'templates' => $templates,
             'deviceTasks' => $deviceTasks,
             'allTasks' => $allTasks,
+            'schedules' => $schedules,
             'error' => $error,
             'apiReachable' => $error === null,
         ];

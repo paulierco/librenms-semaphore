@@ -62,6 +62,15 @@ class SemaphoreClient
      * @param array<string,mixed> $payload
      * @return array<string,mixed>|list<mixed>
      */
+    public function put(string $path, array $payload = []): array
+    {
+        return $this->request('PUT', $path, $payload);
+    }
+
+    /**
+     * @param array<string,mixed> $payload
+     * @return array<string,mixed>|list<mixed>
+     */
     protected function request(string $method, string $path, array $payload = []): array
     {
         $token = trim((string) config('semaphore.token', ''));
@@ -81,9 +90,11 @@ class SemaphoreClient
             ->timeout($timeout)
             ->connectTimeout(min(5, $timeout));
 
-        $response = $method === 'POST'
-            ? $http->post($endpoint, $payload)
-            : $http->get($endpoint);
+        $response = match ($method) {
+            'POST' => $http->post($endpoint, $payload),
+            'PUT' => $http->put($endpoint, $payload),
+            default => $http->get($endpoint),
+        };
 
         if (! $response->successful()) {
             $status = $response->status();

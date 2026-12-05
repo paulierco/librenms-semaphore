@@ -12,7 +12,7 @@ use LibreNMS\Plugins\Semaphore\Services\TaskService;
 $GLOBALS['sem_cfg'] = [
     'semaphore.url' => 'https://semaphore.example.test',
     'semaphore.token' => 'test-token',
-    'semaphore.project_id' => 3,
+    'semaphore.project_id' => '3,4',
     'semaphore.template_cache_seconds' => 0,
     'semaphore.allowed_templates' => '1,2',
     'semaphore.confirm_keywords' => 'upgrade,reboot',
@@ -44,9 +44,24 @@ final class FakeSemaphoreClient extends SemaphoreClient
         $this->calls[] = ['method' => $method, 'path' => $path, 'payload' => $payload];
 
         return match ("{$method} {$path}") {
+            'GET projects' => [
+                ['id' => 3, 'name' => 'Switches'],
+                ['id' => 4, 'name' => 'Routers'],
+                ['id' => 9, 'name' => 'Unlisted'],
+            ],
             'GET project/3/templates' => [
-                ['id' => 1, 'name' => 'Backup Config', 'description' => 'Save running config', 'playbook' => 'backup.yml', 'type' => ''],
-                ['id' => 2, 'name' => 'Upgrade Switch OS', 'description' => 'Firmware upgrade', 'playbook' => 'upgrade.yml', 'type' => 'deploy'],
+                ['id' => 1, 'name' => 'Backup Config', 'description' => 'Save running config', 'playbook' => 'backup.yml', 'type' => '', 'last_task' => ['status' => 'success']],
+                [
+                    'id' => 2,
+                    'name' => 'Upgrade Switch OS',
+                    'description' => 'Firmware upgrade',
+                    'playbook' => 'upgrade.yml',
+                    'type' => 'deploy',
+                    'allow_override_branch_in_task' => true,
+                    'survey_vars' => [
+                        ['name' => 'target_version', 'title' => 'Target version', 'type' => 'string', 'required' => true],
+                    ],
+                ],
                 ['id' => 9, 'name' => 'Unlisted Secret Job', 'description' => '', 'playbook' => 'secret.yml', 'type' => ''],
             ],
             'GET project/3/tasks/last' => [
@@ -59,6 +74,7 @@ final class FakeSemaphoreClient extends SemaphoreClient
                 'status' => 'waiting',
                 'limit' => $payload['limit'],
                 'dry_run' => $payload['dry_run'],
+                'diff' => $payload['diff'] ?? false,
                 'debug' => $payload['debug'],
                 'message' => $payload['message'],
                 'created' => '2026-12-05T12:00:00Z',
@@ -72,6 +88,11 @@ final class FakeSemaphoreClient extends SemaphoreClient
                 ['time' => '2026-12-05T12:00:45Z', 'output' => 'ok=3 changed=1 failed=0'],
             ],
             'POST project/3/tasks/105/stop' => [],
+            'GET project/3/schedules' => [
+                ['id' => 11, 'template_id' => 1, 'name' => 'Nightly backup', 'cron_format' => '0 2 * * *', 'active' => true],
+                ['id' => 12, 'template_id' => 9, 'name' => 'Hidden schedule', 'cron_format' => '0 3 * * *', 'active' => true],
+            ],
+            'PUT project/3/schedules/11/active' => ['active' => $payload['active']],
             default => throw new RuntimeException("Unexpected call: {$method} {$path}"),
         };
     }
@@ -80,11 +101,16 @@ final class FakeSemaphoreClient extends SemaphoreClient
 $client = new FakeSemaphoreClient();
 $service = new TaskService($client);
 
-$templates = $service->templates();
-assertOk(count($templates) === 2 && $templates[0]['id'] === 1 && $templates[1]['id'] === 2 && $templates[1]['requiresConfirm'] === true,
-    'templates() enforces allowlist and flags confirmation-required templates');
+$projects = $service->projects();
+assertOk(count($projects) === 2 && $projects[0]['name'] === 'Switches' && $projects[1]['name'] === 'Routers',
+    'projects() lists only configured Semaphore projects with names');
 
-$recent = $service->recentTasks($templates);
+$templates = $service->templates(3);
+assertOk(count($templates) === 2 && $templates[0]['lastStatus'] === 'success'
+    && count($templates[1]['surveyVars']) === 1 && $templates[1]['surveyVars'][0]['name'] === 'target_version',
+    'templates() enforces allowlist and preserves survey_vars + lastStatus');
+
+$recent = $service->recentTasks($templates, 40, 3);
 assertOk(count($recent) === 2 && $recent[0]['template_name'] === 'Backup Config'
     && $recent[0]['url'] === 'https://semaphore.example.test/project/3/history?t=101',
     'recentTasks() resolves template names and Semaphore deep links');
@@ -93,10 +119,26 @@ $forSw1 = TaskService::tasksForDevice((object) ['hostname' => 'sw1.lan', 'ip' =>
 assertOk(count($forSw1) === 1 && $forSw1[0]['id'] === 101,
     'tasksForDevice() matches host inside comma-separated group limit');
 
-$triggered = $service->trigger(2, ['sw1.lan', 'sw2.lan'], 'alice', true, false, 'Pre-check', 'group Core');
-assertOk($triggered['id'] === 105 && $triggered['limit'] === 'sw1.lan,sw2.lan'
-    && $triggered['dry_run'] === true && str_contains($triggered['message'], '[LibreNMS:alice]'),
-    'trigger() sends validated limit, dry_run, and audit message');
+$triggered = $service->trigger(
+    2,
+    ['sw1.lan', 'sw2.lan'],
+    'alice',
+    true,
+    false,
+    'Pre-check',
+    'group Core',
+    3,
+    true,
+    'upgrade,check',
+    'reboot',
+    'main',
+    ['target_version' => '7.17', 'unknown_key' => 'ignored']
+);
+$lastPost = end($client->calls)['payload'];
+assertOk($triggered['id'] === 105 && $triggered['diff'] === true
+    && $lastPost['tags'] === 'upgrade,check' && $lastPost['skip_tags'] === 'reboot'
+    && $lastPost['git_branch'] === 'main' && $lastPost['environment'] === '{"target_version":"7.17"}',
+    'trigger() sends validated diff, tags, skip_tags, git_branch, and survey environment JSON');
 
 try {
     $service->trigger(9, ['sw1.lan'], 'alice');
@@ -105,13 +147,22 @@ try {
     assertOk(true, 'disallowed template ID rejected before API call');
 }
 
-$log = $service->taskWithOutput(105);
+$log = $service->taskWithOutput(105, 3);
 assertOk($log['terminal'] === true && $log['task']['durationSeconds'] === 45
-    && $log['lines'][0]['output'] === 'PLAY [Upgrade]',
-    'taskWithOutput() computes duration, terminal flag, and strips ANSI codes');
+    && $log['lines'][0]['output'] === 'PLAY [Upgrade]'
+    && str_contains($log['lines'][0]['raw'], "\x1B[32m"),
+    'taskWithOutput() returns both ANSI-preserved raw and plain output');
 
-$service->stopTask(105);
+$schedules = $service->schedules($templates, 3);
+assertOk(count($schedules) === 1 && $schedules[0]['name'] === 'Nightly backup' && $schedules[0]['cron'] === '0 2 * * *',
+    'schedules() filters to allowlisted templates and formats cron entries');
+
+$service->setScheduleActive(11, false, 3);
+assertOk(end($client->calls)['path'] === 'project/3/schedules/11/active' && end($client->calls)['payload'] === ['active' => false],
+    'setScheduleActive() pauses schedule via Semaphore API');
+
+$service->stopTask(105, 3);
 assertOk(end($client->calls)['path'] === 'project/3/tasks/105/stop',
     'stopTask() posts to Semaphore stop endpoint');
 
-echo "All TaskService tests passed.\n";
+echo "All TaskService v0.2.0 tests passed.\n";

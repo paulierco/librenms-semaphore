@@ -16,9 +16,12 @@
      style="max-width:1400px;margin:22px auto"
      data-sem-root
      data-sem-mode="group"
+     data-sem-project-id="{{ $activeProjectId }}"
      data-sem-group-run-url-template="{{ route('semaphore.group.run', ['group' => 999999]) }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
+     data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
      data-sem-stop-url-template="{{ route('semaphore.tasks.stop', ['task' => 999999]) }}"
+     data-sem-schedule-url-template="{{ route('semaphore.schedules.toggle', ['schedule' => 999999]) }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
     <style>
@@ -32,6 +35,9 @@
         .dark .sem-pill-ok { background:#353a41; color:#62c462; }
         .sem-pill-err { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#fdecea; color:#b42318; }
         .sem-form-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; }
+        .sem-survey-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin-top:10px; padding:10px 12px; border-radius:7px; background:var(--sem-stripe); border:1px solid var(--sem-border); }
+        .sem-adv-drawer { margin-top:10px; border:1px solid var(--sem-border); border-radius:7px; padding:6px 12px; }
+        .sem-adv-drawer > summary { cursor:pointer; font-size:12px; font-weight:600; user-select:none; }
         .sem-confirm-box { margin-top:10px; padding:10px 12px; border-radius:6px; border:1px solid #f0ad4e; background:rgba(240,173,78,.12); font-size:12px; }
         .sem-members-box { margin-top:10px; padding:10px 12px; border-radius:7px; background:var(--sem-stripe); font-size:12px; }
         .sem-member-chip { display:inline-block; margin:3px 4px 3px 0; padding:2px 8px; border-radius:12px; background:var(--sem-chip-bg); color:var(--sem-chip-ink); font-size:11px; text-decoration:none!important; }
@@ -52,8 +58,23 @@
         .dark .sem-badge-run { background:#23384d; color:#7cc0ff; }
         .dark .sem-badge-err { background:#452325; color:#f98e8b; }
         .dark .sem-badge-warn { background:#42341e; color:#f6c478; }
-        .sem-console { background:#11161d; color:#e5ecf4; border-radius:7px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12px; line-height:1.5; max-height:440px; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-top:10px; }
+        .sem-console-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+        .sem-console { background:#11161d; color:#e5ecf4; border-radius:7px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12px; line-height:1.5; max-height:440px; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-top:8px; }
+        .sem-console-line { min-height:1.4em; }
+        .sem-console-line.is-match { background:rgba(246,196,120,.2); border-radius:3px; }
+        .sem-ansi-red { color:#ff7b72; }
+        .sem-ansi-green { color:#7ee787; }
+        .sem-ansi-yellow { color:#f2cc60; }
+        .sem-ansi-blue { color:#79c0ff; }
+        .sem-ansi-magenta { color:#d2a8ff; }
+        .sem-ansi-cyan { color:#56d4dd; }
+        .sem-ansi-gray { color:#8b949e; }
+        .sem-ansi-bold { font-weight:700; }
         .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+        .sem-tabs { display:flex; gap:6px; flex-wrap:wrap; }
+        .sem-tabs button { padding:5px 11px; border-radius:6px; border:1px solid var(--sem-border); background:var(--sem-card); color:var(--sem-ink); font-size:12px; font-weight:600; cursor:pointer; }
+        .sem-tabs button[aria-selected="true"] { background:var(--sem-chip-bg); color:var(--sem-chip-ink); border-color:#84baf2; }
+        .sem-filter-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
     </style>
 
     <div class="sem-card">
@@ -65,7 +86,17 @@
                     @if($inventoryEnabled) · Dynamic inventory feed enabled at <code>/plugin/semaphore/inventory</code> @endif
                 </div>
             </div>
-            <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                @if(count($projects) > 1)
+                    <form method="GET" action="{{ route('semaphore.global') }}" class="form-inline" style="display:inline-flex;align-items:center;gap:6px">
+                        <label for="sem-project-select" class="sr-only">Semaphore project</label>
+                        <select id="sem-project-select" name="project" class="form-control input-sm" onchange="this.form.submit()" title="Switch Semaphore project">
+                            @foreach($projects as $proj)
+                                <option value="{{ $proj['id'] }}" @selected($proj['id'] === $activeProjectId)>Project: {{ $proj['name'] }}</option>
+                            @endforeach
+                        </select>
+                    </form>
+                @endif
                 @if($apiReachable)
                     <span class="sem-pill-ok">● Semaphore API reachable</span>
                 @else
@@ -115,6 +146,9 @@
                             <label style="font-size:12px"><input type="checkbox" name="dry_run" value="1" data-sem-dry-run> Dry run (<code>--check</code>)</label>
                         </div>
                         <div class="checkbox" style="margin:0 4px 5px">
+                            <label style="font-size:12px"><input type="checkbox" name="diff" value="1"> Diff (<code>--diff</code>)</label>
+                        </div>
+                        <div class="checkbox" style="margin:0 4px 5px">
                             <label style="font-size:12px"><input type="checkbox" name="debug" value="1"> Verbose</label>
                         </div>
                         <button type="submit" class="btn btn-primary btn-sm" data-sem-submit>
@@ -122,6 +156,24 @@
                         </button>
                     </div>
                     <div class="sem-sub" data-sem-tpl-meta style="margin-top:6px"></div>
+                    <div class="sem-survey-grid" data-sem-survey-container hidden></div>
+                    <details class="sem-adv-drawer">
+                        <summary>Advanced run options (tags, skip-tags, Git branch)</summary>
+                        <div class="sem-form-grid" style="margin-top:8px;padding-bottom:4px">
+                            <div class="form-group" style="margin-bottom:0">
+                                <label for="sem-tags" style="display:block;font-size:11px">Ansible tags (<code>--tags</code>)</label>
+                                <input id="sem-tags" name="tags" type="text" maxlength="200" class="form-control input-sm" placeholder="e.g. backup,ntp" style="width:185px">
+                            </div>
+                            <div class="form-group" style="margin-bottom:0">
+                                <label for="sem-skip-tags" style="display:block;font-size:11px">Skip tags (<code>--skip-tags</code>)</label>
+                                <input id="sem-skip-tags" name="skip_tags" type="text" maxlength="200" class="form-control input-sm" placeholder="e.g. reboot" style="width:185px">
+                            </div>
+                            <div class="form-group" style="margin-bottom:0">
+                                <label for="sem-branch" style="display:block;font-size:11px">Git branch override</label>
+                                <input id="sem-branch" name="git_branch" type="text" maxlength="120" class="form-control input-sm" placeholder="Template default" style="width:170px">
+                            </div>
+                        </div>
+                    </details>
                     <div class="sem-members-box" data-sem-group-preview></div>
                     <div class="sem-confirm-box" data-sem-confirm-box hidden>
                         <strong>Safety confirmation:</strong> This template matches a disruptive/upgrade keyword. Type the group name <code data-sem-confirm-target></code> to confirm (or enable <em>Dry run</em>):
@@ -130,13 +182,14 @@
                     <div class="alert alert-danger" data-sem-form-error hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                 </form>
                 <script type="application/json" data-sem-groups-payload>@json($groups)</script>
+                <script type="application/json" data-sem-templates-payload>@json($templates)</script>
             @endif
         @else
-            <div class="alert alert-info" style="margin-bottom:0">Read-only access: you can view recent automation jobs and console logs below, but only read-write/admin users can trigger or stop jobs.</div>
+            <div class="alert alert-info" style="margin-bottom:0">Read-only access: you can view recent automation jobs, schedules, and console logs below, but only read-write/admin users can trigger or stop jobs.</div>
         @endif
     </div>
 
-    {{-- Live Console Output Viewer --}}
+    {{-- Live Colored Console Output Viewer --}}
     <div class="sem-card" data-sem-log-panel hidden>
         <div class="sem-console-head">
             <div>
@@ -144,67 +197,144 @@
                 <span class="sem-badge sem-badge-muted" data-sem-log-status style="margin-left:6px">loading</span>
                 <span class="sem-sub" data-sem-log-meta style="margin-left:8px"></span>
             </div>
-            <div style="display:flex;gap:6px;align-items:center">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                 @if($canRun)
                     <button type="button" class="btn btn-danger btn-xs" data-sem-stop hidden><i class="fa fa-stop"></i> Stop task</button>
                 @endif
                 <button type="button" class="btn btn-default btn-xs" data-sem-copy-log>Copy log</button>
+                <a href="#" class="btn btn-default btn-xs" data-sem-download-log hidden><i class="fa fa-download"></i> Download .log</a>
                 <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs" data-sem-external hidden>Open in Semaphore</a>
                 <button type="button" class="btn btn-default btn-xs" data-sem-close-log>Close</button>
             </div>
         </div>
-        <pre class="sem-console" data-sem-console>Waiting for output…</pre>
+        <div class="sem-console-tools">
+            <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
+            <span class="sem-sub" data-sem-log-matches></span>
+            <label style="font-size:12px;font-weight:normal;margin:0 0 0 auto;cursor:pointer">
+                <input type="checkbox" data-sem-autoscroll checked> Auto-scroll
+            </label>
+        </div>
+        <div class="sem-console" data-sem-console role="log" aria-live="polite">Waiting for output…</div>
     </div>
 
-    {{-- Recent Project Jobs --}}
+    {{-- Recent Jobs & Schedules --}}
     @if($apiReachable)
     <div class="sem-card">
         <div class="sem-head" style="margin-bottom:4px">
             <div>
-                <h4 style="margin:0;font-size:14px;font-weight:650">Recent Semaphore jobs</h4>
-                <div class="sem-sub">Latest tasks from the configured Semaphore project · click <strong>View log</strong> to inspect output</div>
+                <h4 style="margin:0;font-size:14px;font-weight:650">Project Jobs &amp; Schedules</h4>
+                <div class="sem-sub">Latest Semaphore tasks and cron schedules for this project</div>
+            </div>
+            <div class="sem-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-sem-history-tab="all">Recent jobs ({{ count($recentTasks) }})</button>
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
             </div>
         </div>
-        @if(count($recentTasks) === 0)
-            <p class="text-muted" style="margin:10px 0 0">No recent tasks reported by Semaphore.</p>
-        @else
-            <div class="table-responsive">
-                <table class="sem-table">
-                    <thead>
-                        <tr>
-                            <th>Task</th>
-                            <th>Template</th>
-                            <th>Status</th>
-                            <th>Limit</th>
-                            <th>Message</th>
-                            <th>Created</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach($recentTasks as $task)
-                            <tr>
-                                <td><code>#{{ $task['id'] }}</code></td>
-                                <td>
-                                    <strong>{{ $task['template_name'] }}</strong>
-                                    @if(!empty($task['dry_run']))<span class="sem-badge sem-badge-warn" style="margin-left:4px">dry-run</span>@endif
-                                </td>
-                                <td><span class="sem-badge {{ $statusBadge((string) $task['status']) }}">{{ $task['status'] }}</span></td>
-                                <td><code>{{ $task['limit'] !== '' ? $task['limit'] : 'all' }}</code></td>
-                                <td>{{ $task['message'] !== '' ? $task['message'] : '—' }}</td>
-                                <td class="text-nowrap">{{ $task['created'] !== '' ? str_replace(['T', 'Z'], [' ', ' UTC'], substr($task['created'], 0, 19)) : '—' }}</td>
-                                <td>
-                                    <button type="button" class="btn btn-default btn-xs" data-sem-view-task="{{ $task['id'] }}" data-sem-task-label="#{{ $task['id'] }} · {{ $task['template_name'] }}">View log</button>
-                                    @if(!empty($task['url']))
-                                        <a href="{{ $task['url'] }}" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs">Semaphore</a>
-                                    @endif
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
+
+        <div class="sem-filter-bar" data-sem-history-filters>
+            <div class="btn-group btn-group-xs" role="group" aria-label="Filter jobs by status">
+                <button type="button" class="btn btn-primary" data-sem-status-filter="all">All</button>
+                <button type="button" class="btn btn-default" data-sem-status-filter="running">Running</button>
+                <button type="button" class="btn btn-default" data-sem-status-filter="success">Success</button>
+                <button type="button" class="btn btn-default" data-sem-status-filter="failed">Failed</button>
             </div>
-        @endif
+            <input type="search" class="form-control input-sm" data-sem-history-search placeholder="Filter jobs by template, limit, or message…" style="width:260px">
+        </div>
+
+        <div data-sem-history-pane="all">
+            @if(count($recentTasks) === 0)
+                <p class="text-muted" style="margin:10px 0 0">No recent tasks reported by Semaphore.</p>
+            @else
+                <div class="table-responsive">
+                    <table class="sem-table">
+                        <thead>
+                            <tr>
+                                <th>Task</th>
+                                <th>Template</th>
+                                <th>Status</th>
+                                <th>Limit</th>
+                                <th>Message</th>
+                                <th>Created</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($recentTasks as $task)
+                                @php
+                                    $st = (string) $task['status'];
+                                    $stBucket = in_array($st, ['running', 'waiting'], true) ? 'running' : ($st === 'success' ? 'success' : (in_array($st, ['error', 'failed', 'stopped'], true) ? 'failed' : 'other'));
+                                @endphp
+                                <tr data-sem-job-row
+                                    data-sem-job-status="{{ $stBucket }}"
+                                    data-sem-job-text="{{ strtolower('#'.$task['id'].' '.$task['template_name'].' '.$task['limit'].' '.$task['message']) }}">
+                                    <td><code>#{{ $task['id'] }}</code></td>
+                                    <td>
+                                        <strong>{{ $task['template_name'] }}</strong>
+                                        @if(!empty($task['dry_run']))<span class="sem-badge sem-badge-warn" style="margin-left:4px">dry-run</span>@endif
+                                        @if(!empty($task['diff']))<span class="sem-badge sem-badge-muted" style="margin-left:4px">diff</span>@endif
+                                    </td>
+                                    <td><span class="sem-badge {{ $statusBadge($st) }}">{{ $st }}</span></td>
+                                    <td><code>{{ $task['limit'] !== '' ? $task['limit'] : 'all' }}</code></td>
+                                    <td>{{ $task['message'] !== '' ? $task['message'] : '—' }}</td>
+                                    <td class="text-nowrap">{{ $task['created'] !== '' ? str_replace(['T', 'Z'], [' ', ' UTC'], substr($task['created'], 0, 19)) : '—' }}</td>
+                                    <td>
+                                        <button type="button" class="btn btn-default btn-xs" data-sem-view-task="{{ $task['id'] }}" data-sem-task-label="#{{ $task['id'] }} · {{ $task['template_name'] }}">View log</button>
+                                        @if(!empty($task['url']))
+                                            <a href="{{ $task['url'] }}" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs">Semaphore</a>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        </div>
+
+        <div data-sem-history-pane="schedules" hidden>
+            @if(count($schedules) === 0)
+                <p class="text-muted" style="margin:12px 0 2px">No Semaphore schedules configured for allowlisted templates in this project.</p>
+            @else
+                <div class="table-responsive">
+                    <table class="sem-table">
+                        <thead>
+                            <tr>
+                                <th>Schedule</th>
+                                <th>Template</th>
+                                <th>Cron</th>
+                                <th>State</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($schedules as $sched)
+                                <tr>
+                                    <td><strong>{{ $sched['name'] !== '' ? $sched['name'] : 'Schedule #'.$sched['id'] }}</strong></td>
+                                    <td>{{ $sched['template_name'] }}</td>
+                                    <td><code>{{ $sched['cron'] }}</code></td>
+                                    <td>
+                                        <span class="sem-badge {{ !empty($sched['active']) ? 'sem-badge-ok' : 'sem-badge-warn' }}" data-sem-sched-badge="{{ $sched['id'] }}">
+                                            {{ !empty($sched['active']) ? 'Active' : 'Paused' }}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        @if($canRun)
+                                            <button type="button" class="btn btn-default btn-xs"
+                                                    data-sem-toggle-sched="{{ $sched['id'] }}"
+                                                    data-sem-sched-active="{{ !empty($sched['active']) ? '1' : '0' }}">
+                                                {{ !empty($sched['active']) ? 'Pause' : 'Resume' }}
+                                            </button>
+                                        @else
+                                            <span class="text-muted">Read-only</span>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+        </div>
     </div>
     @endif
 </div>

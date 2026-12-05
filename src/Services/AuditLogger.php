@@ -38,6 +38,13 @@ final class AuditLogger
         self::write($text, null, $taskId);
     }
 
+    public static function recordScheduleToggle(string $username, int $scheduleId, bool $active): void
+    {
+        $state = $active ? 'resumed' : 'paused';
+        $text = "Semaphore schedule #{$scheduleId} {$state} by {$username}";
+        self::write($text, null, $scheduleId);
+    }
+
     private static function write(string $message, ?Device $device, int $taskId): void
     {
         try {

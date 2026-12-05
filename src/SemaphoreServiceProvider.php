@@ -81,8 +81,12 @@ final class SemaphoreServiceProvider extends ServiceProvider
 
     public static function isConfigured(): bool
     {
+        $rawProject = trim((string) config('semaphore.project_id', '0'));
+        $hasProject = strtolower($rawProject) === 'auto'
+            || Services\SemaphorePolicy::configuredProjectIds($rawProject) !== [];
+
         return trim((string) config('semaphore.url', '')) !== ''
             && trim((string) config('semaphore.token', '')) !== ''
-            && (int) config('semaphore.project_id', 0) > 0;
+            && $hasProject;
     }
 }

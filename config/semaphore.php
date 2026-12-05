@@ -7,8 +7,8 @@ return [
     'url' => rtrim((string) env('SEMAPHORE_URL', ''), '/'),
     // Semaphore API bearer token (generated in Semaphore UI -> User Profile -> API Tokens).
     'token' => (string) env('SEMAPHORE_TOKEN', ''),
-    // Default Semaphore project ID.
-    'project_id' => (int) env('SEMAPHORE_PROJECT_ID', 0),
+    // Default Semaphore project ID (single ID like "1", comma-separated "1,2,3", or "auto").
+    'project_id' => (string) env('SEMAPHORE_PROJECT_ID', '0'),
     // Plain HTTP is allowed ONLY when explicitly opted in for a trusted lab.
     'allow_http' => (bool) env('SEMAPHORE_ALLOW_HTTP', false),
     // Per-request timeout for Semaphore API calls (clamped 2-30s).

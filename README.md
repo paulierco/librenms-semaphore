@@ -4,7 +4,8 @@ A LibreNMS plugin that integrates **Ansible** via **Semaphore UI**—letting you
 
 ## Features
 
-- **Device `Automation` tab:** Trigger allowlisted Semaphore Ansible templates scoped to a single switch (`--limit <hostname>`), toggle **Dry run (`--check`)** or **Verbose**, inspect live console output right on the device page, stop running tasks, and browse job history for that device.
+- **Device `Automation` tab:** Semaphore-style template cards with live search, OS matching, dynamic **Survey Variables (`survey_vars`)**, **Dry run (`--check`)**, **Diff (`--diff`)**, **Tags / Skip tags**, **Git branch override**, colored ANSI live console logs with search & `.log` download, one-click **Re-run**, and **Schedules** pause/resume.
+- **Multi-project support:** Configure a single project (`SEMAPHORE_PROJECT_ID=1`), multiple projects (`1,2,3`), or `auto` to switch projects right from LibreNMS.
 - **LibreNMS Device Group runner (`Plugins → Semaphore Automation`):** Pick any authorized LibreNMS Device Group, preview its member switches, and trigger a playbook across the entire group (`--limit host1,host2,...`).
 - **Role-based access control (RBAC):**
   - **Read-write / admin** users (`update` permission on the device/group) can trigger and stop Ansible jobs.
@@ -50,7 +51,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.1.0
+./lnms plugin:add community/librenms-semaphore 0.2.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -72,7 +73,7 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | --- | --- | --- |
 | `SEMAPHORE_URL` | Empty | Base URL of your Semaphore UI instance (HTTPS required unless `SEMAPHORE_ALLOW_HTTP=true`) |
 | `SEMAPHORE_TOKEN` | Empty | Semaphore UI Bearer API token |
-| `SEMAPHORE_PROJECT_ID` | `0` | Semaphore project ID containing your switch playbooks |
+| `SEMAPHORE_PROJECT_ID` | `0` | Semaphore project ID (`1`), comma-separated list (`1,2,3`), or `auto` to list all accessible projects |
 | `SEMAPHORE_ALLOW_HTTP` | `false` | Permit plain HTTP for a trusted lab Semaphore instance |
 | `SEMAPHORE_TIMEOUT_SECONDS` | `10` | HTTP timeout in seconds for Semaphore API calls (clamped `2–30`) |
 | `SEMAPHORE_TEMPLATE_CACHE_SECONDS` | `60` | Cache TTL for project templates (clamped `0–600`) |

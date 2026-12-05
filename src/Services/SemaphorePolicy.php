@@ -172,4 +172,177 @@ final class SemaphorePolicy
 
         return $slug !== '' ? substr($slug, 0, 64) : 'unnamed';
     }
+
+    /**
+     * Parse configured Semaphore project IDs (supports "1", "1,2,3", or "auto" -> []).
+     * @return list<int>
+     */
+    public static function configuredProjectIds(?string $raw = null): array
+    {
+        $source = trim((string) ($raw ?? config('semaphore.project_id', '0')));
+        if ($source === '' || strtolower($source) === 'auto') {
+            return [];
+        }
+        $ids = [];
+        foreach (explode(',', $source) as $part) {
+            $part = trim($part);
+            if ($part !== '' && ctype_digit($part) && (int) $part > 0) {
+                $ids[(int) $part] = true;
+            }
+        }
+
+        return array_keys($ids);
+    }
+
+    public static function isAutoProjects(?string $raw = null): bool
+    {
+        return strtolower(trim((string) ($raw ?? config('semaphore.project_id', '0')))) === 'auto';
+    }
+
+    public static function isProjectAllowed(int $projectId, ?string $raw = null): bool
+    {
+        if ($projectId <= 0) {
+            return false;
+        }
+        if (self::isAutoProjects($raw)) {
+            return true;
+        }
+
+        return in_array($projectId, self::configuredProjectIds($raw), true);
+    }
+
+    /** Validate comma-separated Ansible --tags / --skip-tags values. */
+    public static function validateTags(mixed $raw): string
+    {
+        if ($raw === null || $raw === '') {
+            return '';
+        }
+        if (! is_string($raw)) {
+            throw new InvalidArgumentException('Tags must be a comma-separated string.');
+        }
+        $tags = [];
+        foreach (explode(',', $raw) as $part) {
+            $tag = trim($part);
+            if ($tag === '') {
+                continue;
+            }
+            if (! preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/', $tag)) {
+                throw new InvalidArgumentException("Invalid Ansible tag: {$tag}");
+            }
+            $tags[$tag] = true;
+            if (count($tags) > 12) {
+                throw new InvalidArgumentException('Too many Ansible tags (maximum 12).');
+            }
+        }
+
+        return implode(',', array_keys($tags));
+    }
+
+    /** Validate an optional Git branch override name. */
+    public static function validateGitBranch(mixed $raw): string
+    {
+        if ($raw === null || $raw === '') {
+            return '';
+        }
+        if (! is_string($raw)) {
+            throw new InvalidArgumentException('Git branch must be a string.');
+        }
+        $branch = trim($raw);
+        if ($branch === '') {
+            return '';
+        }
+        if (strlen($branch) > 120 || str_starts_with($branch, '-') || str_contains($branch, '..')
+            || ! preg_match('/\A[A-Za-z0-9._\/-]+\z/', $branch)) {
+            throw new InvalidArgumentException('Invalid Git branch name.');
+        }
+
+        return $branch;
+    }
+
+    /**
+     * Validate user-submitted survey variable values against a template's survey_vars schema.
+     * Unknown keys are silently ignored so arbitrary extra-vars cannot be injected.
+     *
+     * @param list<array{name:string,title:string,type:string,required:bool,values:list<array{name:string,value:string}>}> $defs
+     * @param array<string,mixed> $input
+     * @return array<string,string|int>
+     */
+    public static function validateSurveyVars(array $defs, array $input): array
+    {
+        $clean = [];
+        foreach ($defs as $def) {
+            $name = $def['name'];
+            $title = $def['title'] !== '' ? $def['title'] : $name;
+            $type = strtolower($def['type']);
+            $required = ! empty($def['required']);
+            $raw = $input[$name] ?? null;
+
+            if ($raw === null || (is_string($raw) && trim($raw) === '')) {
+                if ($required) {
+                    throw new InvalidArgumentException("Survey field '{$title}' is required.");
+                }
+                continue;
+            }
+            if (! is_scalar($raw)) {
+                throw new InvalidArgumentException("Invalid value for survey field '{$title}'.");
+            }
+            $val = trim((string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', (string) $raw));
+            if (strlen($val) > 500) {
+                throw new InvalidArgumentException("Survey field '{$title}' exceeds 500 characters.");
+            }
+            if ($type === 'int' || $type === 'integer') {
+                if (! preg_match('/\A-?[0-9]{1,12}\z/', $val)) {
+                    throw new InvalidArgumentException("Survey field '{$title}' must be an integer.");
+                }
+                $clean[$name] = (int) $val;
+            } elseif ($type === 'enum' && $def['values'] !== []) {
+                $allowed = array_map(static fn (array $v): string => (string) $v['value'], $def['values']);
+                if (! in_array($val, $allowed, true)) {
+                    throw new InvalidArgumentException("Invalid choice for survey field '{$title}'.");
+                }
+                $clean[$name] = $val;
+            } else {
+                $clean[$name] = $val;
+            }
+        }
+
+        return $clean;
+    }
+
+    /** Heuristic check whether a template matches a LibreNMS device OS (for UI highlighting). */
+    public static function templateMatchesOs(array $template, string $deviceOs): bool
+    {
+        $os = strtolower(trim($deviceOs));
+        if ($os === '' || $os === 'generic' || $os === 'unknown') {
+            return false;
+        }
+        $aliases = [
+            'routeros' => ['routeros', 'mikrotik'],
+            'aos' => ['alcatel', 'omniswitch', 'aos'],
+            'aos7' => ['alcatel', 'omniswitch', 'aos'],
+            'aos8' => ['alcatel', 'omniswitch', 'aos'],
+            'ios' => ['cisco', 'ios'],
+            'iosxe' => ['cisco', 'iosxe', 'ios'],
+            'nxos' => ['cisco', 'nxos', 'nexus'],
+            'eos' => ['arista', 'eos'],
+            'junos' => ['juniper', 'junos'],
+            'procurve' => ['aruba', 'procurve', 'hp'],
+            'arubaos-cx' => ['aruba', 'aoscx'],
+            'fortigate' => ['fortigate', 'fortinet', 'fortios'],
+            'linux' => ['linux', 'ubuntu', 'debian', 'rhel'],
+        ];
+        $keywords = $aliases[$os] ?? [$os];
+        $haystack = strtolower(
+            (string) ($template['name'] ?? '').' '.
+            (string) ($template['description'] ?? '').' '.
+            (string) ($template['playbook'] ?? '')
+        );
+        foreach ($keywords as $kw) {
+            if ($kw !== '' && str_contains($haystack, $kw)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

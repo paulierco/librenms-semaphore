@@ -24,6 +24,8 @@ final class SemaphoreGlobalController
 
         $user = $request->user();
         $canRun = Gate::allows('update', Device::class);
+        $requestedProject = $request->query('project');
+        $requestedProjectId = is_scalar($requestedProject) && ctype_digit((string) $requestedProject) ? (int) $requestedProject : null;
 
         $groups = [];
         $rawGroups = DeviceGroup::query()
@@ -60,21 +62,30 @@ final class SemaphoreGlobalController
             ];
         }
 
+        $projects = [];
+        $activeProjectId = 0;
         $templates = [];
         $recentTasks = [];
+        $schedules = [];
         $error = null;
         try {
-            $templates = $service->templates();
-            $recentTasks = $service->recentTasks($templates, 40);
+            $projects = $service->projects();
+            $activeProjectId = $service->resolveProjectId($requestedProjectId);
+            $templates = $service->templates($activeProjectId);
+            $recentTasks = $service->recentTasks($templates, 40, $activeProjectId);
+            $schedules = $service->schedules($templates, $activeProjectId);
         } catch (\Throwable $e) {
             $error = $e->getMessage();
         }
 
         return view('semaphore::global.index', [
             'canRun' => $canRun,
+            'projects' => $projects,
+            'activeProjectId' => $activeProjectId,
             'groups' => $groups,
             'templates' => $templates,
             'recentTasks' => $recentTasks,
+            'schedules' => $schedules,
             'error' => $error,
             'apiReachable' => $error === null,
             'maxGroupHosts' => max(1, min(200, (int) config('semaphore.max_group_hosts', 50))),

@@ -94,4 +94,49 @@ check(SemaphorePolicy::stripAnsi("\x1B[32mok: [sw1]\x1B[0m") === 'ok: [sw1]',
 check(SemaphorePolicy::ansibleGroupSlug('Bocsig Core Switches!') === 'bocsig_core_switches',
     'ansibleGroupSlug produces safe Ansible group identifier');
 
+// 6. v0.2.0 multi-project, tags, branch, survey vars, and OS matching.
+check(SemaphorePolicy::configuredProjectIds('1, 2, 5') === [1, 2, 5]
+    && SemaphorePolicy::isProjectAllowed(2, '1,2,5') === true
+    && SemaphorePolicy::isProjectAllowed(9, '1,2,5') === false
+    && SemaphorePolicy::isAutoProjects('auto') === true
+    && SemaphorePolicy::isProjectAllowed(99, 'auto') === true,
+    'multi-project and auto project allowlist rules enforced');
+
+check(SemaphorePolicy::validateTags('backup, ntp, backup') === 'backup,ntp',
+    'validateTags normalizes and deduplicates valid tags');
+try {
+    SemaphorePolicy::validateTags('ok;rm -rf /');
+    check(false, 'should reject unsafe Ansible tag');
+} catch (InvalidArgumentException) {
+    check(true, 'rejected unsafe Ansible tag');
+}
+
+check(SemaphorePolicy::validateGitBranch('release/v2.1') === 'release/v2.1',
+    'validateGitBranch accepts valid branch names');
+try {
+    SemaphorePolicy::validateGitBranch('../evil');
+    check(false, 'should reject unsafe Git branch');
+} catch (InvalidArgumentException) {
+    check(true, 'rejected unsafe Git branch');
+}
+
+$surveyDefs = [
+    ['name' => 'version', 'title' => 'Target Version', 'type' => 'enum', 'required' => true, 'values' => [['name' => '7.16', 'value' => '7.16'], ['name' => '7.17', 'value' => '7.17']]],
+    ['name' => 'vlan', 'title' => 'VLAN ID', 'type' => 'int', 'required' => false, 'values' => []],
+];
+$cleanSurvey = SemaphorePolicy::validateSurveyVars($surveyDefs, ['version' => '7.17', 'vlan' => '100', 'injected' => 'evil']);
+check($cleanSurvey === ['version' => '7.17', 'vlan' => 100],
+    'validateSurveyVars validates enum/int and drops unknown keys');
+
+try {
+    SemaphorePolicy::validateSurveyVars($surveyDefs, ['version' => '9.99']);
+    check(false, 'should reject invalid enum value');
+} catch (InvalidArgumentException) {
+    check(true, 'rejected invalid survey enum value');
+}
+
+check(SemaphorePolicy::templateMatchesOs(['name' => 'Upgrade MikroTik RouterOS', 'description' => '', 'playbook' => 'ros.yml'], 'routeros') === true
+    && SemaphorePolicy::templateMatchesOs(['name' => 'Backup Cisco IOS', 'description' => '', 'playbook' => 'ios.yml'], 'routeros') === false,
+    'templateMatchesOs matches vendor/OS aliases accurately');
+
 echo "All client and policy tests passed.\n";

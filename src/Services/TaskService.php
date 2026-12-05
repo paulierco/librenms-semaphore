@@ -9,33 +9,103 @@ use InvalidArgumentException;
 use RuntimeException;
 
 /**
- * High-level orchestration for Semaphore UI templates, task execution, history, and live logs.
+ * High-level orchestration for Semaphore UI projects, templates, surveys,
+ * task execution, schedules, history, and live console logs.
  */
 final class TaskService
 {
     public function __construct(private readonly SemaphoreClient $client) {}
 
+    /**
+     * Resolve and validate the active Semaphore project ID.
+     */
+    public function resolveProjectId(?int $requested = null): int
+    {
+        if ($requested !== null && $requested > 0) {
+            if (! SemaphorePolicy::isProjectAllowed($requested)) {
+                throw new InvalidArgumentException("Semaphore project #{$requested} is not enabled.");
+            }
+
+            return $requested;
+        }
+        $configured = SemaphorePolicy::configuredProjectIds();
+        if ($configured !== []) {
+            return $configured[0];
+        }
+        if (SemaphorePolicy::isAutoProjects()) {
+            $projects = $this->projects();
+            if ($projects !== []) {
+                return $projects[0]['id'];
+            }
+        }
+        throw new RuntimeException('SEMAPHORE_PROJECT_ID is not configured.');
+    }
+
+    /** Backward-compatible default project ID getter. */
     public function projectId(): int
     {
-        $id = (int) config('semaphore.project_id', 0);
-        if ($id <= 0) {
-            throw new RuntimeException('SEMAPHORE_PROJECT_ID is not configured.');
-        }
-
-        return $id;
+        return $this->resolveProjectId();
     }
 
     /**
-     * Fetch allowlisted task templates for the configured project.
-     * @return list<array{id:int,name:string,description:string,playbook:string,type:string,requiresConfirm:bool}>
+     * List accessible configured Semaphore projects ({id, name}).
+     * @return list<array{id:int,name:string}>
      */
-    public function templates(): array
+    public function projects(): array
     {
-        $projectId = $this->projectId();
+        $configured = SemaphorePolicy::configuredProjectIds();
+        $isAuto = SemaphorePolicy::isAutoProjects();
         $ttl = max(0, min(600, (int) config('semaphore.template_cache_seconds', 60)));
-        $cacheKey = 'librenms-semaphore-templates:'.$projectId.':'.hash('sha256', (string) config('semaphore.url', ''));
+        $cacheKey = 'librenms-semaphore-projects:'.hash('sha256', (string) config('semaphore.url', ''));
 
-        $fetch = fn (): array => $this->client->get("project/{$projectId}/templates");
+        $raw = [];
+        try {
+            $fetch = fn (): array => $this->client->get('projects');
+            $raw = ($ttl > 0 && class_exists(Cache::class))
+                ? Cache::remember($cacheKey, $ttl, $fetch)
+                : $fetch();
+        } catch (\Throwable) {
+            // Fall back to configured project IDs if /api/projects is restricted.
+            $raw = [];
+        }
+
+        $namesById = [];
+        foreach ($raw as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $id = (int) ($item['id'] ?? 0);
+            $name = trim((string) ($item['name'] ?? ''));
+            if ($id > 0) {
+                $namesById[$id] = $name !== '' ? $name : "Project #{$id}";
+            }
+        }
+
+        $projects = [];
+        if ($isAuto) {
+            foreach ($namesById as $id => $name) {
+                $projects[] = ['id' => $id, 'name' => $name];
+            }
+        } else {
+            foreach ($configured as $id) {
+                $projects[] = ['id' => $id, 'name' => $namesById[$id] ?? "Project #{$id}"];
+            }
+        }
+
+        return $projects;
+    }
+
+    /**
+     * Fetch allowlisted task templates (including survey_vars & override flags) for a project.
+     * @return list<array<string,mixed>>
+     */
+    public function templates(?int $projectId = null): array
+    {
+        $proj = $this->resolveProjectId($projectId);
+        $ttl = max(0, min(600, (int) config('semaphore.template_cache_seconds', 60)));
+        $cacheKey = 'librenms-semaphore-v020-templates:'.$proj.':'.hash('sha256', (string) config('semaphore.url', ''));
+
+        $fetch = fn (): array => $this->client->get("project/{$proj}/templates");
         $raw = ($ttl > 0 && class_exists(Cache::class))
             ? Cache::remember($cacheKey, $ttl, $fetch)
             : $fetch();
@@ -50,6 +120,41 @@ final class TaskService
             if ($id <= 0 || $name === '' || ! SemaphorePolicy::isTemplateAllowed($id)) {
                 continue;
             }
+            $surveyVars = [];
+            foreach ((is_array($item['survey_vars'] ?? null) ? $item['survey_vars'] : []) as $sv) {
+                if (! is_array($sv)) {
+                    continue;
+                }
+                $svName = trim((string) ($sv['name'] ?? ''));
+                if ($svName === '') {
+                    continue;
+                }
+                $enumValues = [];
+                foreach ((is_array($sv['values'] ?? null) ? $sv['values'] : []) as $opt) {
+                    if (! is_array($opt)) {
+                        continue;
+                    }
+                    $optVal = (string) ($opt['value'] ?? '');
+                    $optName = trim((string) ($opt['name'] ?? $optVal));
+                    if ($optVal !== '') {
+                        $enumValues[] = ['name' => $optName !== '' ? $optName : $optVal, 'value' => $optVal];
+                    }
+                }
+                $surveyVars[] = [
+                    'name' => $svName,
+                    'title' => trim((string) ($sv['title'] ?? $svName)),
+                    'description' => trim((string) ($sv['description'] ?? '')),
+                    'type' => strtolower(trim((string) ($sv['type'] ?? 'string'))) ?: 'string',
+                    'required' => ! empty($sv['required']),
+                    'values' => $enumValues,
+                ];
+            }
+
+            $lastStatus = null;
+            if (is_array($item['last_task'] ?? null) && ! empty($item['last_task']['status'])) {
+                $lastStatus = strtolower(trim((string) $item['last_task']['status']));
+            }
+
             $result[] = [
                 'id' => $id,
                 'name' => $name,
@@ -57,6 +162,9 @@ final class TaskService
                 'playbook' => trim((string) ($item['playbook'] ?? '')),
                 'type' => trim((string) ($item['type'] ?? '')),
                 'requiresConfirm' => SemaphorePolicy::requiresTypedConfirmation($name),
+                'allowBranch' => ! empty($item['allow_override_branch_in_task']),
+                'surveyVars' => $surveyVars,
+                'lastStatus' => $lastStatus,
             ];
         }
 
@@ -66,14 +174,14 @@ final class TaskService
     }
 
     /**
-     * Fetch recent tasks for the configured project, enriched with template names.
-     * @param list<array{id:int,name:string}> $templates
+     * Fetch recent tasks for a project, enriched with template names.
+     * @param list<array<string,mixed>> $templates
      * @return list<array<string,mixed>>
      */
-    public function recentTasks(array $templates = [], int $limit = 40): array
+    public function recentTasks(array $templates = [], int $limit = 40, ?int $projectId = null): array
     {
-        $projectId = $this->projectId();
-        $raw = $this->client->get("project/{$projectId}/tasks/last");
+        $proj = $this->resolveProjectId($projectId);
+        $raw = $this->client->get("project/{$proj}/tasks/last");
         $templateMap = [];
         foreach ($templates as $tpl) {
             $templateMap[(int) $tpl['id']] = (string) $tpl['name'];
@@ -84,7 +192,7 @@ final class TaskService
             if (! is_array($item)) {
                 continue;
             }
-            $tasks[] = $this->normalizeTask($item, $templateMap);
+            $tasks[] = $this->normalizeTask($item, $templateMap, $proj);
         }
 
         return $tasks;
@@ -137,8 +245,9 @@ final class TaskService
     }
 
     /**
-     * Trigger a Semaphore task scoped strictly to validated Ansible host limits.
+     * Trigger a Semaphore task with validated limit, survey_vars, diff, tags, and git_branch.
      * @param list<string> $targets
+     * @param array<string,mixed> $surveyInput
      * @return array<string,mixed>
      */
     public function trigger(
@@ -149,12 +258,19 @@ final class TaskService
         bool $debug = false,
         ?string $note = null,
         ?string $scopeLabel = null,
+        ?int $projectId = null,
+        bool $diff = false,
+        ?string $tags = null,
+        ?string $skipTags = null,
+        ?string $gitBranch = null,
+        array $surveyInput = [],
     ): array {
         if (! SemaphorePolicy::isTemplateAllowed($templateId)) {
             throw new InvalidArgumentException('Selected template is not allowed.');
         }
 
-        $templates = $this->templates();
+        $proj = $this->resolveProjectId($projectId);
+        $templates = $this->templates($proj);
         $templateMap = [];
         $found = null;
         foreach ($templates as $tpl) {
@@ -169,44 +285,67 @@ final class TaskService
 
         $limit = SemaphorePolicy::buildLimit($targets);
         $message = SemaphorePolicy::sanitizeMessage($username, $note, $scopeLabel);
+        $cleanTags = SemaphorePolicy::validateTags($tags);
+        $cleanSkipTags = SemaphorePolicy::validateTags($skipTags);
+        $cleanBranch = SemaphorePolicy::validateGitBranch($gitBranch);
+        $validatedSurvey = SemaphorePolicy::validateSurveyVars($found['surveyVars'] ?? [], $surveyInput);
 
-        $projectId = $this->projectId();
-        $created = $this->client->post("project/{$projectId}/tasks", [
+        $payload = [
             'template_id' => $templateId,
             'limit' => $limit,
             'dry_run' => $dryRun,
+            'diff' => $diff,
             'debug' => $debug,
             'message' => $message,
-        ]);
+        ];
+        if ($cleanTags !== '') {
+            $payload['tags'] = $cleanTags;
+        }
+        if ($cleanSkipTags !== '') {
+            $payload['skip_tags'] = $cleanSkipTags;
+        }
+        if ($cleanBranch !== '') {
+            $payload['git_branch'] = $cleanBranch;
+        }
+        if ($validatedSurvey !== []) {
+            $encoded = json_encode($validatedSurvey, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            if (is_string($encoded)) {
+                $payload['environment'] = $encoded;
+            }
+        }
 
-        return $this->normalizeTask($created, $templateMap);
+        $created = $this->client->post("project/{$proj}/tasks", $payload);
+
+        return $this->normalizeTask($created, $templateMap, $proj);
     }
 
     /**
-     * Fetch task metadata and sanitized console output lines.
-     * @return array{task:array<string,mixed>,lines:list<array{time:string,output:string}>,terminal:bool}
+     * Fetch task metadata and console output lines (both ANSI-preserved raw and plain output).
+     * @return array{task:array<string,mixed>,lines:list<array{time:string,output:string,raw:string}>,terminal:bool}
      */
-    public function taskWithOutput(int $taskId): array
+    public function taskWithOutput(int $taskId, ?int $projectId = null): array
     {
         if ($taskId <= 0) {
             throw new InvalidArgumentException('Invalid task ID.');
         }
-        $projectId = $this->projectId();
-        $rawTask = $this->client->get("project/{$projectId}/tasks/{$taskId}");
-        $rawOutput = $this->client->get("project/{$projectId}/tasks/{$taskId}/output");
+        $proj = $this->resolveProjectId($projectId);
+        $rawTask = $this->client->get("project/{$proj}/tasks/{$taskId}");
+        $rawOutput = $this->client->get("project/{$proj}/tasks/{$taskId}/output");
 
         $lines = [];
         foreach ($rawOutput as $row) {
             if (! is_array($row)) {
                 continue;
             }
+            $rawLine = (string) ($row['output'] ?? '');
             $lines[] = [
                 'time' => (string) ($row['time'] ?? ''),
-                'output' => SemaphorePolicy::stripAnsi((string) ($row['output'] ?? '')),
+                'raw' => $rawLine,
+                'output' => SemaphorePolicy::stripAnsi($rawLine),
             ];
         }
 
-        $task = $this->normalizeTask($rawTask, []);
+        $task = $this->normalizeTask($rawTask, [], $proj);
 
         return [
             'task' => $task,
@@ -215,13 +354,73 @@ final class TaskService
         ];
     }
 
-    public function stopTask(int $taskId): void
+    public function stopTask(int $taskId, ?int $projectId = null): void
     {
         if ($taskId <= 0) {
             throw new InvalidArgumentException('Invalid task ID.');
         }
-        $projectId = $this->projectId();
-        $this->client->post("project/{$projectId}/tasks/{$taskId}/stop");
+        $proj = $this->resolveProjectId($projectId);
+        $this->client->post("project/{$proj}/tasks/{$taskId}/stop");
+    }
+
+    /**
+     * Fetch Semaphore cron schedules for a project.
+     * @param list<array<string,mixed>> $templates
+     * @return list<array<string,mixed>>
+     */
+    public function schedules(array $templates = [], ?int $projectId = null): array
+    {
+        $proj = $this->resolveProjectId($projectId);
+        $templateMap = [];
+        foreach ($templates as $tpl) {
+            $templateMap[(int) $tpl['id']] = (string) $tpl['name'];
+        }
+
+        try {
+            $raw = $this->client->get("project/{$proj}/schedules");
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $schedules = [];
+        foreach ($raw as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $id = (int) ($item['id'] ?? 0);
+            $tplId = (int) ($item['template_id'] ?? 0);
+            if ($id <= 0 || ! SemaphorePolicy::isTemplateAllowed($tplId)) {
+                continue;
+            }
+            $schedules[] = [
+                'id' => $id,
+                'project_id' => $proj,
+                'template_id' => $tplId,
+                'template_name' => $templateMap[$tplId] ?? "Template #{$tplId}",
+                'name' => trim((string) ($item['name'] ?? '')),
+                'cron' => trim((string) ($item['cron_format'] ?? '')),
+                'active' => ! empty($item['active']),
+            ];
+        }
+
+        return $schedules;
+    }
+
+    /** Pause or resume a Semaphore schedule. */
+    public function setScheduleActive(int $scheduleId, bool $active, ?int $projectId = null): void
+    {
+        if ($scheduleId <= 0) {
+            throw new InvalidArgumentException('Invalid schedule ID.');
+        }
+        $proj = $this->resolveProjectId($projectId);
+        try {
+            $this->client->put("project/{$proj}/schedules/{$scheduleId}/active", ['active' => $active]);
+        } catch (\Throwable) {
+            // Fallback for older Semaphore builds that update via PUT /schedules/{id}.
+            $current = $this->client->get("project/{$proj}/schedules/{$scheduleId}");
+            $current['active'] = $active;
+            $this->client->put("project/{$proj}/schedules/{$scheduleId}", $current);
+        }
     }
 
     /**
@@ -229,10 +428,11 @@ final class TaskService
      * @param array<int,string> $templateMap
      * @return array<string,mixed>
      */
-    public function normalizeTask(array $raw, array $templateMap): array
+    public function normalizeTask(array $raw, array $templateMap, ?int $projectId = null): array
     {
         $id = (int) ($raw['id'] ?? 0);
         $templateId = (int) ($raw['template_id'] ?? 0);
+        $proj = $projectId ?? ((int) ($raw['project_id'] ?? 0) ?: (SemaphorePolicy::configuredProjectIds()[0] ?? 0));
         $status = strtolower(trim((string) ($raw['status'] ?? 'unknown')));
         $start = is_string($raw['start'] ?? null) ? $raw['start'] : null;
         $end = is_string($raw['end'] ?? null) ? $raw['end'] : null;
@@ -246,21 +446,22 @@ final class TaskService
         }
 
         $directUrl = null;
-        if (config('semaphore.show_direct_link', true) && $id > 0) {
+        if (config('semaphore.show_direct_link', true) && $id > 0 && $proj > 0) {
             $base = rtrim((string) config('semaphore.url', ''), '/');
-            $proj = (int) config('semaphore.project_id', 0);
-            if ($base !== '' && $proj > 0) {
+            if ($base !== '') {
                 $directUrl = "{$base}/project/{$proj}/history?t={$id}";
             }
         }
 
         return [
             'id' => $id,
+            'project_id' => $proj,
             'template_id' => $templateId,
             'template_name' => $templateMap[$templateId] ?? (trim((string) ($raw['tpl_alias'] ?? '')) ?: "Template #{$templateId}"),
             'status' => $status,
             'limit' => trim((string) ($raw['limit'] ?? '')),
             'dry_run' => ! empty($raw['dry_run']),
+            'diff' => ! empty($raw['diff']),
             'debug' => ! empty($raw['debug']),
             'message' => trim((string) ($raw['message'] ?? '')),
             'created' => (string) ($raw['created'] ?? ''),

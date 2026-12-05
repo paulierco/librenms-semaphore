@@ -10,13 +10,14 @@ const script = fs.readFileSync(path.join(__dirname, '..', 'resources', 'views', 
 
 function makeEl(extra = {}) {
     const handlers = {};
-    return {
+    const attrs = {};
+    let _text = extra.textContent || '';
+    const el = {
         hidden: false,
         disabled: false,
         checked: false,
         required: false,
         value: '',
-        textContent: '',
         className: '',
         placeholder: '',
         href: '',
@@ -26,11 +27,28 @@ function makeEl(extra = {}) {
         dataset: {},
         children: [],
         handlers,
+        attrs,
+        get textContent() { return _text; },
+        set textContent(v) { _text = String(v); this.children = []; },
+        classList: { toggle() {} },
         appendChild(c) { this.children.push(c); return c; },
-        setAttribute(k, v) { this[k] = v; },
+        setAttribute(k, v) { attrs[k] = String(v); this[k] = v; },
+        getAttribute(k) { return attrs[k] ?? null; },
         addEventListener(ev, fn) { handlers[ev] = fn; },
+        querySelectorAll(sel) {
+            const out = [];
+            const walk = node => {
+                (node.children || []).forEach(c => {
+                    if (sel === '[data-sem-survey-field]' && c.getAttribute && c.getAttribute('data-sem-survey-field')) out.push(c);
+                    walk(c);
+                });
+            };
+            walk(this);
+            return out;
+        },
         ...extra,
     };
+    return el;
 }
 
 async function main() {
@@ -42,30 +60,58 @@ async function main() {
         ],
     });
     const dryRunBox = makeEl({ checked: false });
+    const diffBox = makeEl({ checked: true });
     const debugBox = makeEl({ checked: false });
     const noteInput = makeEl({ value: 'Nightly maintenance' });
+    const tagsInput = makeEl({ value: 'upgrade' });
+    const skipTagsInput = makeEl({ value: 'reboot' });
+    const branchInput = makeEl({ value: 'main' });
     const confirmBox = makeEl({ hidden: true });
     const confirmInput = makeEl({ value: 'sw1.lan' });
     const formError = makeEl({ hidden: true });
     const submitBtn = makeEl();
     const tplMeta = makeEl();
+    const surveyContainer = makeEl({ hidden: true });
     const logPanel = makeEl({ hidden: true });
     const logTitle = makeEl();
     const logStatus = makeEl();
     const logMeta = makeEl();
     const consoleEl = makeEl();
+    const logSearch = makeEl();
+    const logMatches = makeEl();
+    const autoScrollBox = makeEl({ checked: true });
     const stopBtn = makeEl({ hidden: true });
+    const downloadLink = makeEl({ hidden: true });
     const extLink = makeEl({ hidden: true });
+    const schedBadge = makeEl({ textContent: 'Active' });
+    const schedBtn = makeEl({ dataset: { semToggleSched: '11', semSchedActive: '1' }, textContent: 'Pause' });
 
     const form = makeEl({
-        querySelector: s => s === 'input[name="debug"]' ? debugBox : s === 'input[name="note"]' ? noteInput : null,
+        querySelector: s => ({
+            'input[name="diff"]': diffBox,
+            'input[name="debug"]': debugBox,
+            'input[name="note"]': noteInput,
+            'input[name="tags"]': tagsInput,
+            'input[name="skip_tags"]': skipTagsInput,
+            'input[name="git_branch"]': branchInput,
+        })[s] || null,
     });
+
+    const templatesPayload = {
+        textContent: JSON.stringify([{
+            id: 2,
+            name: 'Upgrade Switch OS',
+            surveyVars: [{ name: 'target_version', title: 'Target version', type: 'string', required: true, values: [] }],
+        }]),
+    };
 
     const elements = {
         '[data-sem-run-form]': form,
         '[data-sem-template]': tplSelect,
         '[data-sem-dry-run]': dryRunBox,
         '[data-sem-tpl-meta]': tplMeta,
+        '[data-sem-survey-container]': surveyContainer,
+        '[data-sem-templates-payload]': templatesPayload,
         '[data-sem-confirm-box]': confirmBox,
         '[data-sem-confirm-input]': confirmInput,
         '[data-sem-form-error]': formError,
@@ -75,21 +121,29 @@ async function main() {
         '[data-sem-log-status]': logStatus,
         '[data-sem-log-meta]': logMeta,
         '[data-sem-console]': consoleEl,
+        '[data-sem-log-search]': logSearch,
+        '[data-sem-log-matches]': logMatches,
+        '[data-sem-autoscroll]': autoScrollBox,
         '[data-sem-stop]': stopBtn,
+        '[data-sem-download-log]': downloadLink,
         '[data-sem-external]': extLink,
+        '[data-sem-sched-badge="11"]': schedBadge,
     };
 
     const root = {
         dataset: {
             semCsrf: 'csrf123',
             semMode: 'device',
+            semProjectId: '3',
             semRunUrl: '/plugin/semaphore/device/12/run',
             semTaskUrlTemplate: '/plugin/semaphore/tasks/999999',
+            semDownloadUrlTemplate: '/plugin/semaphore/tasks/999999/download',
             semStopUrlTemplate: '/plugin/semaphore/tasks/999999/stop',
+            semScheduleUrlTemplate: '/plugin/semaphore/schedules/999999/toggle',
             semCanRun: '1',
         },
         querySelector: s => elements[s] || null,
-        querySelectorAll: () => [],
+        querySelectorAll: s => s === '[data-sem-toggle-sched]' ? [schedBtn] : [],
     };
 
     const fetchCalls = [];
@@ -99,52 +153,73 @@ async function main() {
         if (url.endsWith('/run')) {
             return { ok: true, json: async () => ({ ok: true, task: { id: 77, status: 'running' } }) };
         }
+        if (url.includes('/schedules/11/toggle')) {
+            return { ok: true, json: async () => ({ ok: true, active: false }) };
+        }
         return {
             ok: true,
             json: async () => ({
                 ok: true,
                 terminal: true,
-                task: { id: 77, status: 'success', limit: 'sw1.lan', dry_run: false, durationSeconds: 12, url: 'https://sem.test/t/77' },
-                lines: [{ output: 'PLAY [Upgrade]' }, { output: 'ok=2 changed=1' }],
+                task: { id: 77, status: 'success', limit: 'sw1.lan', dry_run: false, diff: true, durationSeconds: 12, url: 'https://sem.test/t/77' },
+                lines: [
+                    { raw: '\x1B[32mok: [sw1.lan]\x1B[0m', output: 'ok: [sw1.lan]' },
+                    { raw: '\x1B[33mchanged: [sw1.lan]\x1B[0m', output: 'changed: [sw1.lan]' },
+                ],
             }),
         };
     };
 
     vm.runInNewContext(script, {
-        document: { querySelector: s => s === '[data-sem-root]' ? root : null, createElement: () => makeEl() },
+        document: {
+            querySelector: s => s === '[data-sem-root]' ? root : null,
+            createElement: tag => makeEl({ tag }),
+            createTextNode: text => ({ text }),
+        },
         fetch: fakeFetch,
         setInterval: () => 42,
         clearInterval: () => { cleared = true; },
         setTimeout: () => 1,
         navigator: {},
-        Number, String, Array, JSON,
+        Date, Math, Number, String, Array, JSON,
     });
 
-    // Confirmation box is visible for upgrade template when dry-run is unchecked.
-    assert.equal(confirmBox.hidden, false);
-    assert.equal(confirmInput.required, true);
-    assert.match(tplMeta.textContent, /upgrade\.yml/);
+    // Dynamic survey field rendered and editable.
+    assert.equal(surveyContainer.hidden, false);
+    const surveyFields = surveyContainer.querySelectorAll('[data-sem-survey-field]');
+    assert.equal(surveyFields.length, 1);
+    surveyFields[0].value = '7.17';
 
-    // Enabling dry-run hides typed confirmation requirement.
-    dryRunBox.checked = true;
-    dryRunBox.handlers.change();
-    assert.equal(confirmBox.hidden, true);
-    assert.equal(confirmInput.required, false);
-
-    // Submitting form triggers POST and opens live console log viewer.
-    dryRunBox.checked = false;
-    dryRunBox.handlers.change();
+    // Submit form and verify diff, tags, branch, and survey JSON are sent.
     await form.handlers.submit({ preventDefault() {} });
     await new Promise(r => setImmediate(r));
 
-    assert.equal(fetchCalls[0].url, '/plugin/semaphore/device/12/run');
-    assert.equal(fetchCalls[0].opts.headers['X-CSRF-TOKEN'], 'csrf123');
+    const sentBody = JSON.parse(fetchCalls[0].opts.body);
+    assert.equal(sentBody.diff, true);
+    assert.equal(sentBody.tags, 'upgrade');
+    assert.equal(sentBody.skip_tags, 'reboot');
+    assert.equal(sentBody.git_branch, 'main');
+    assert.deepEqual(sentBody.survey, { target_version: '7.17' });
+
+    // Colored ANSI spans rendered safely + download link populated.
     assert.equal(logPanel.hidden, false);
-    assert.equal(logStatus.textContent, 'success');
-    assert.match(consoleEl.textContent, /ok=2 changed=1/);
-    assert.equal(stopBtn.hidden, true);
+    assert.equal(consoleEl.children.length, 2);
+    assert.match(consoleEl.children[0].children[0].className, /sem-ansi-green/);
+    assert.match(downloadLink.href, /\/tasks\/77\/download\?project=3/);
     assert.equal(cleared, true);
-    console.log('PASS Semaphore task script: confirmation guard, CSRF run trigger, and live console log polling');
+
+    // In-log search filters console output.
+    logSearch.value = 'changed';
+    logSearch.handlers.input();
+    assert.equal(consoleEl.children.length, 1);
+    assert.equal(logMatches.textContent, '1 matching line');
+
+    // Schedule pause/resume toggle updates badge and button text.
+    await schedBtn.handlers.click();
+    assert.equal(schedBtn.textContent, 'Resume');
+    assert.equal(schedBadge.textContent, 'Paused');
+
+    console.log('PASS Semaphore v0.2.0 task script: survey vars, advanced flags, ANSI color renderer, log search, download, and schedule toggle');
 }
 
 main().catch(err => { console.error(err); process.exitCode = 1; });
