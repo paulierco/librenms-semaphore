@@ -579,6 +579,285 @@ final class ProjectManagementService
         return ['id' => $res['id'], 'name' => $res['name'], 'action' => 'created', 'hostCount' => $hostCount];
     }
 
+    /**
+     * Fetch aliases, matchers, and extracted values for a Semaphore Webhook Integration.
+     * @return array{aliases:list<array{id:int,alias:string,url:string}>,matchers:list<array<string,mixed>>,values:list<array<string,mixed>>}
+     */
+    public function integrationDetails(int $integrationId, ?int $projectId = null): array
+    {
+        if ($integrationId <= 0) {
+            throw new InvalidArgumentException('Invalid integration ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $safeGet = function (string $path): array {
+            try {
+                return $this->client->get($path);
+            } catch (\Throwable) {
+                return [];
+            }
+        };
+        $base = rtrim((string) config('semaphore.url', ''), '/');
+
+        $aliases = [];
+        foreach ($safeGet("project/{$proj}/integrations/{$integrationId}/aliases") as $a) {
+            if (! is_array($a)) { continue; }
+            $alias = trim((string) ($a['alias'] ?? ''));
+            $aliases[] = [
+                'id' => (int) ($a['id'] ?? 0),
+                'alias' => $alias,
+                'url' => ($base !== '' && $alias !== '') ? "{$base}/api/integrations/{$alias}" : $alias,
+            ];
+        }
+
+        $matchers = [];
+        foreach ($safeGet("project/{$proj}/integrations/{$integrationId}/matchers") as $m) {
+            if (! is_array($m)) { continue; }
+            $matchers[] = [
+                'id' => (int) ($m['id'] ?? 0),
+                'name' => trim((string) ($m['name'] ?? '')),
+                'match_type' => trim((string) ($m['match_type'] ?? '')),
+                'method' => trim((string) ($m['method'] ?? '')),
+                'body_data_type' => trim((string) ($m['body_data_type'] ?? '')),
+                'key' => trim((string) ($m['key'] ?? '')),
+                'value' => trim((string) ($m['value'] ?? '')),
+            ];
+        }
+
+        $values = [];
+        foreach ($safeGet("project/{$proj}/integrations/{$integrationId}/values") as $v) {
+            if (! is_array($v)) { continue; }
+            $values[] = [
+                'id' => (int) ($v['id'] ?? 0),
+                'name' => trim((string) ($v['name'] ?? '')),
+                'value_source' => trim((string) ($v['value_source'] ?? '')),
+                'body_data_type' => trim((string) ($v['body_data_type'] ?? '')),
+                'key' => trim((string) ($v['key'] ?? '')),
+                'variable' => trim((string) ($v['variable'] ?? '')),
+                'variable_type' => trim((string) ($v['variable_type'] ?? '')),
+            ];
+        }
+
+        return ['aliases' => $aliases, 'matchers' => $matchers, 'values' => $values];
+    }
+
+    /** @return array{id:int,alias:string,url:string} */
+    public function createIntegrationAlias(int $integrationId, ?int $projectId = null): array
+    {
+        if ($integrationId <= 0) {
+            throw new InvalidArgumentException('Invalid integration ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $created = $this->client->post("project/{$proj}/integrations/{$integrationId}/aliases", []);
+        $alias = trim((string) ($created['alias'] ?? ''));
+        $base = rtrim((string) config('semaphore.url', ''), '/');
+
+        return [
+            'id' => (int) ($created['id'] ?? 0),
+            'alias' => $alias,
+            'url' => ($base !== '' && $alias !== '') ? "{$base}/api/integrations/{$alias}" : $alias,
+        ];
+    }
+
+    public function deleteIntegrationAlias(int $integrationId, int $aliasId, ?int $projectId = null): void
+    {
+        if ($integrationId <= 0 || $aliasId <= 0) {
+            throw new InvalidArgumentException('Invalid integration or alias ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->delete("project/{$proj}/integrations/{$integrationId}/aliases/{$aliasId}");
+    }
+
+    /**
+     * @param array<string,mixed> $input
+     * @return array<string,mixed>
+     */
+    public function createIntegrationMatcher(int $integrationId, array $input, ?int $projectId = null): array
+    {
+        if ($integrationId <= 0) {
+            throw new InvalidArgumentException('Invalid integration ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Matcher name', 100);
+        $matchType = strtolower(trim((string) ($input['match_type'] ?? 'body')));
+        if (! in_array($matchType, ['body', 'header'], true)) {
+            throw new InvalidArgumentException('Match type must be body or header.');
+        }
+        $method = strtolower(trim((string) ($input['method'] ?? 'equals')));
+        if (! in_array($method, ['equals', 'unequals', 'contains'], true)) {
+            throw new InvalidArgumentException('Matcher method must be equals, unequals, or contains.');
+        }
+        $bodyType = strtolower(trim((string) ($input['body_data_type'] ?? 'json')));
+        if (! in_array($bodyType, ['json', 'string'], true)) {
+            $bodyType = 'json';
+        }
+        $key = $this->requireName((string) ($input['key'] ?? ''), 'Matcher key', 150);
+        $value = trim((string) ($input['value'] ?? ''));
+
+        $payload = [
+            'integration_id' => $integrationId,
+            'name' => $name,
+            'match_type' => $matchType,
+            'method' => $method,
+            'body_data_type' => $bodyType,
+            'key' => $key,
+            'value' => $value,
+        ];
+        $created = $this->client->post("project/{$proj}/integrations/{$integrationId}/matchers", $payload);
+
+        return ['id' => (int) ($created['id'] ?? 0)] + $payload;
+    }
+
+    public function deleteIntegrationMatcher(int $integrationId, int $matcherId, ?int $projectId = null): void
+    {
+        if ($integrationId <= 0 || $matcherId <= 0) {
+            throw new InvalidArgumentException('Invalid integration or matcher ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->delete("project/{$proj}/integrations/{$integrationId}/matchers/{$matcherId}");
+    }
+
+    /**
+     * @param array<string,mixed> $input
+     * @return array<string,mixed>
+     */
+    public function createIntegrationExtractValue(int $integrationId, array $input, ?int $projectId = null): array
+    {
+        if ($integrationId <= 0) {
+            throw new InvalidArgumentException('Invalid integration ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Extractor name', 100);
+        $source = strtolower(trim((string) ($input['value_source'] ?? 'body')));
+        if (! in_array($source, ['body', 'header'], true)) {
+            throw new InvalidArgumentException('Value source must be body or header.');
+        }
+        $bodyType = strtolower(trim((string) ($input['body_data_type'] ?? 'json')));
+        if (! in_array($bodyType, ['json', 'string'], true)) {
+            $bodyType = 'json';
+        }
+        $key = $this->requireName((string) ($input['key'] ?? ''), 'Payload key', 150);
+        $variable = trim((string) ($input['variable'] ?? ''));
+        if (! preg_match('/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/', $variable)) {
+            throw new InvalidArgumentException('Target variable name must be a valid identifier (e.g. target_host).');
+        }
+        $varType = strtolower(trim((string) ($input['variable_type'] ?? 'environment')));
+        if (! in_array($varType, ['environment', 'task'], true)) {
+            $varType = 'environment';
+        }
+
+        $payload = [
+            'integration_id' => $integrationId,
+            'name' => $name,
+            'value_source' => $source,
+            'body_data_type' => $bodyType,
+            'key' => $key,
+            'variable' => $variable,
+            'variable_type' => $varType,
+        ];
+        $created = $this->client->post("project/{$proj}/integrations/{$integrationId}/values", $payload);
+
+        return ['id' => (int) ($created['id'] ?? 0)] + $payload;
+    }
+
+    public function deleteIntegrationExtractValue(int $integrationId, int $valueId, ?int $projectId = null): void
+    {
+        if ($integrationId <= 0 || $valueId <= 0) {
+            throw new InvalidArgumentException('Invalid integration or value ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->delete("project/{$proj}/integrations/{$integrationId}/values/{$valueId}");
+    }
+
+    /** Pause or resume a remote Semaphore project runner. */
+    public function setRunnerActive(int $runnerId, bool $active, ?int $projectId = null): void
+    {
+        if ($runnerId <= 0) {
+            throw new InvalidArgumentException('Invalid runner ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->put("project/{$proj}/runners/{$runnerId}/active", ['active' => $active]);
+    }
+
+    /** Remove a remote Semaphore project runner. */
+    public function deleteRunner(int $runnerId, ?int $projectId = null): void
+    {
+        if ($runnerId <= 0) {
+            throw new InvalidArgumentException('Invalid runner ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->delete("project/{$proj}/runners/{$runnerId}");
+    }
+
+    /**
+     * Create a global Semaphore user (write-only password — never echoed back).
+     * @param array<string,mixed> $input
+     * @return array{id:int,name:string,username:string,email:string,admin:bool}
+     */
+    public function createGlobalUser(array $input): array
+    {
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Full name', 100);
+        $username = trim((string) ($input['username'] ?? ''));
+        if (! preg_match('/\A[A-Za-z0-9._-]{2,64}\z/', $username)) {
+            throw new InvalidArgumentException('Username must be 2–64 characters (letters, digits, ., _, -).');
+        }
+        $email = trim((string) ($input['email'] ?? ''));
+        if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            throw new InvalidArgumentException('A valid email address is required.');
+        }
+        $password = (string) ($input['password'] ?? '');
+        if (strlen($password) < 8 || strlen($password) > 128) {
+            throw new InvalidArgumentException('Password must be 8–128 characters.');
+        }
+
+        $created = $this->client->post('users', [
+            'name' => $name,
+            'username' => $username,
+            'email' => $email,
+            'password' => $password,
+            'admin' => ! empty($input['admin']),
+            'alert' => ! empty($input['alert']),
+        ]);
+
+        return [
+            'id' => (int) ($created['id'] ?? 0),
+            'name' => (string) ($created['name'] ?? $name),
+            'username' => (string) ($created['username'] ?? $username),
+            'email' => (string) ($created['email'] ?? $email),
+            'admin' => ! empty($created['admin']),
+        ];
+    }
+
+    public function deleteGlobalUser(int $userId): void
+    {
+        if ($userId <= 0) {
+            throw new InvalidArgumentException('Invalid Semaphore user ID.');
+        }
+        $this->client->delete("users/{$userId}");
+    }
+
+    /**
+     * Generate a new Semaphore API token for the authenticated user (returned once).
+     * @return array{id:string,created:string}
+     */
+    public function createApiToken(): array
+    {
+        $created = $this->client->post('user/tokens', []);
+
+        return [
+            'id' => trim((string) ($created['id'] ?? '')),
+            'created' => trim((string) ($created['created'] ?? '')),
+        ];
+    }
+
+    public function revokeApiToken(string $tokenId): void
+    {
+        $clean = trim($tokenId);
+        if ($clean === '' || strlen($clean) > 128 || ! preg_match('/\A[A-Za-z0-9._=+\/-]+\z/', $clean)) {
+            throw new InvalidArgumentException('Invalid API token ID.');
+        }
+        $this->client->delete('user/tokens/'.rawurlencode($clean));
+    }
+
     private function validateProjectRole(string $role): string
     {
         $r = strtolower(trim($role));

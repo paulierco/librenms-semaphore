@@ -397,12 +397,191 @@ final class SemaphoreManageController
         });
     }
 
+    public function integrationDetails(int $integration, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+
+        return $this->handle(fn (): array => ['ok' => true] + $mgmt->integrationDetails($integration, $this->requestedProject($request)));
+    }
+
+    public function storeIntegrationAlias(int $integration, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($integration, $request, $mgmt, $username): array {
+            $alias = $mgmt->createIntegrationAlias($integration, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'created alias for', 'integration', $integration);
+
+            return ['ok' => true, 'alias' => $alias];
+        });
+    }
+
+    public function destroyIntegrationAlias(int $integration, int $alias, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($integration, $alias, $request, $mgmt, $username): array {
+            $mgmt->deleteIntegrationAlias($integration, $alias, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, "deleted alias #{$alias} for", 'integration', $integration);
+
+            return ['ok' => true];
+        });
+    }
+
+    public function storeIntegrationMatcher(int $integration, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($integration, $request, $mgmt, $username): array {
+            $matcher = $mgmt->createIntegrationMatcher($integration, $request->all(), $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'added matcher to', 'integration', $integration, (string) $matcher['name']);
+
+            return ['ok' => true, 'matcher' => $matcher];
+        });
+    }
+
+    public function destroyIntegrationMatcher(int $integration, int $matcher, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($integration, $matcher, $request, $mgmt, $username): array {
+            $mgmt->deleteIntegrationMatcher($integration, $matcher, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, "deleted matcher #{$matcher} from", 'integration', $integration);
+
+            return ['ok' => true];
+        });
+    }
+
+    public function storeIntegrationValue(int $integration, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($integration, $request, $mgmt, $username): array {
+            $val = $mgmt->createIntegrationExtractValue($integration, $request->all(), $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'added value extractor to', 'integration', $integration, (string) $val['name']);
+
+            return ['ok' => true, 'value' => $val];
+        });
+    }
+
+    public function destroyIntegrationValue(int $integration, int $value, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($integration, $value, $request, $mgmt, $username): array {
+            $mgmt->deleteIntegrationExtractValue($integration, $value, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, "deleted value extractor #{$value} from", 'integration', $integration);
+
+            return ['ok' => true];
+        });
+    }
+
+    public function toggleRunner(int $runner, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $active = (bool) $request->boolean('active', true);
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($runner, $active, $request, $mgmt, $username): array {
+            $mgmt->setRunnerActive($runner, $active, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, $active ? 'resumed' : 'paused', 'runner', $runner);
+
+            return ['ok' => true, 'runner_id' => $runner, 'active' => $active];
+        });
+    }
+
+    public function destroyRunner(int $runner, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($runner, $request, $mgmt, $username): array {
+            $mgmt->deleteRunner($runner, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'deleted', 'runner', $runner);
+
+            return ['ok' => true, 'runner_id' => $runner];
+        });
+    }
+
+    public function storeGlobalUser(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManageUsers();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($request, $mgmt, $username): array {
+            $created = $mgmt->createGlobalUser($request->all());
+            AuditLogger::recordResourceChange($username, 'created', 'global_user', (int) $created['id'], (string) $created['username']);
+
+            return ['ok' => true, 'user' => $created];
+        });
+    }
+
+    public function destroyGlobalUser(int $user, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManageUsers();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($user, $mgmt, $username): array {
+            $mgmt->deleteGlobalUser($user);
+            AuditLogger::recordResourceChange($username, 'deleted', 'global_user', $user);
+
+            return ['ok' => true, 'user_id' => $user];
+        });
+    }
+
+    public function storeApiToken(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManageUsers();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        $resp = $this->handle(function () use ($mgmt, $username): array {
+            $tok = $mgmt->createApiToken();
+            AuditLogger::recordResourceChange($username, 'created API token', 'api_token', 0);
+
+            return ['ok' => true, 'token' => $tok];
+        });
+
+        return $resp->header('Cache-Control', 'no-store, private');
+    }
+
+    public function destroyApiToken(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManageUsers();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($request, $mgmt, $username): array {
+            $tokenId = (string) $request->input('token_id', '');
+            $mgmt->revokeApiToken($tokenId);
+            AuditLogger::recordResourceChange($username, 'revoked API token', 'api_token', 0);
+
+            return ['ok' => true];
+        });
+    }
+
     private function authorizeManage(): void
     {
         abort_unless(
             SemaphoreServiceProvider::isEnabled()
                 && SemaphoreServiceProvider::isConfigured()
                 && (bool) config('semaphore.manage_project', true),
+            404
+        );
+        Gate::authorize('update', Device::class);
+    }
+
+    private function authorizeManageUsers(): void
+    {
+        abort_unless(
+            SemaphoreServiceProvider::isEnabled()
+                && SemaphoreServiceProvider::isConfigured()
+                && (bool) config('semaphore.manage_project', true)
+                && (bool) config('semaphore.manage_users', true),
             404
         );
         Gate::authorize('update', Device::class);

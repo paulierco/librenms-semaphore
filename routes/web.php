@@ -126,9 +126,48 @@ Route::middleware(['web', 'auth'])->group(function (): void {
 
     Route::post('/plugin/semaphore/integrations', [SemaphoreManageController::class, 'storeIntegration'])
         ->name('semaphore.integrations.store');
+    Route::get('/plugin/semaphore/integrations/{integration}/details', [SemaphoreManageController::class, 'integrationDetails'])
+        ->whereNumber('integration')
+        ->name('semaphore.integrations.details');
+    Route::post('/plugin/semaphore/integrations/{integration}/aliases', [SemaphoreManageController::class, 'storeIntegrationAlias'])
+        ->whereNumber('integration')
+        ->name('semaphore.integrations.aliases.store');
+    Route::delete('/plugin/semaphore/integrations/{integration}/aliases/{alias}', [SemaphoreManageController::class, 'destroyIntegrationAlias'])
+        ->whereNumber(['integration', 'alias'])
+        ->name('semaphore.integrations.aliases.destroy');
+    Route::post('/plugin/semaphore/integrations/{integration}/matchers', [SemaphoreManageController::class, 'storeIntegrationMatcher'])
+        ->whereNumber('integration')
+        ->name('semaphore.integrations.matchers.store');
+    Route::delete('/plugin/semaphore/integrations/{integration}/matchers/{matcher}', [SemaphoreManageController::class, 'destroyIntegrationMatcher'])
+        ->whereNumber(['integration', 'matcher'])
+        ->name('semaphore.integrations.matchers.destroy');
+    Route::post('/plugin/semaphore/integrations/{integration}/values', [SemaphoreManageController::class, 'storeIntegrationValue'])
+        ->whereNumber('integration')
+        ->name('semaphore.integrations.values.store');
+    Route::delete('/plugin/semaphore/integrations/{integration}/values/{value}', [SemaphoreManageController::class, 'destroyIntegrationValue'])
+        ->whereNumber(['integration', 'value'])
+        ->name('semaphore.integrations.values.destroy');
     Route::delete('/plugin/semaphore/integrations/{integration}', [SemaphoreManageController::class, 'destroyIntegration'])
         ->whereNumber('integration')
         ->name('semaphore.integrations.destroy');
+
+    Route::post('/plugin/semaphore/runners/{runner}/toggle', [SemaphoreManageController::class, 'toggleRunner'])
+        ->whereNumber('runner')
+        ->name('semaphore.runners.toggle');
+    Route::delete('/plugin/semaphore/runners/{runner}', [SemaphoreManageController::class, 'destroyRunner'])
+        ->whereNumber('runner')
+        ->name('semaphore.runners.destroy');
+
+    Route::post('/plugin/semaphore/global-users', [SemaphoreManageController::class, 'storeGlobalUser'])
+        ->name('semaphore.global_users.store');
+    Route::delete('/plugin/semaphore/global-users/{user}', [SemaphoreManageController::class, 'destroyGlobalUser'])
+        ->whereNumber('user')
+        ->name('semaphore.global_users.destroy');
+
+    Route::post('/plugin/semaphore/tokens', [SemaphoreManageController::class, 'storeApiToken'])
+        ->name('semaphore.tokens.store');
+    Route::delete('/plugin/semaphore/tokens', [SemaphoreManageController::class, 'destroyApiToken'])
+        ->name('semaphore.tokens.destroy');
 
     Route::put('/plugin/semaphore/project', [SemaphoreManageController::class, 'updateProject'])
         ->name('semaphore.project.update');

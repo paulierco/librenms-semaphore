@@ -11,6 +11,8 @@
     $currentRole = (string) ($projectInfo['currentRole'] ?? '');
     $secretStorages = $projectInfo['secretStorages'] ?? [];
     $allUsers = $projectInfo['allUsers'] ?? [];
+    $apiTokens = $projectInfo['apiTokens'] ?? [];
+    $allowManageUsers = !empty($canManageUsers);
     $memberIds = [];
     foreach ($projUsers as $pu0) {
         $memberIds[(int) ($pu0['id'] ?? 0)] = true;
@@ -277,7 +279,10 @@
                         @if($intgTplName !== '')<div class="sem-sub">Template: {{ $intgTplName }}</div>@endif
                     </div>
                     @if($allowManage)
-                        <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="integrations" data-sem-del-id="{{ $intg['id'] }}" data-sem-del-label="{{ $intg['name'] }}" title="Delete integration">&times;</button>
+                        <span style="white-space:nowrap">
+                            <button type="button" class="btn btn-link btn-xs" style="padding:0 4px" data-sem-inspect-intg="{{ $intg['id'] }}" data-sem-intg-name="{{ $intg['name'] ?: 'Integration #'.$intg['id'] }}" title="Configure aliases, matchers, and extracted values">Configure</button>
+                            <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="integrations" data-sem-del-id="{{ $intg['id'] }}" data-sem-del-label="{{ $intg['name'] }}" title="Delete integration">&times;</button>
+                        </span>
                     @endif
                 </div>
             @empty
@@ -358,12 +363,20 @@
                 </div>
             @endif
             @forelse($runners as $runner)
-                <div style="margin-top:6px;font-size:12px">
-                    <strong>{{ $runner['name'] ?: 'Runner #'.$runner['id'] }}</strong>
-                    <span class="sem-badge {{ !empty($runner['active']) ? 'sem-badge-ok' : 'sem-badge-warn' }}" style="margin-left:4px">
-                        {{ ($runner['state'] ?? '') !== '' ? $runner['state'] : (!empty($runner['active']) ? 'active' : 'inactive') }}
-                    </span>
-                    @if(($runner['tag'] ?? '') !== '')<span class="sem-badge sem-badge-muted" style="margin-left:4px">{{ $runner['tag'] }}</span>@endif
+                <div style="margin-top:6px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <div>
+                        <strong>{{ $runner['name'] ?: 'Runner #'.$runner['id'] }}</strong>
+                        <span class="sem-badge {{ !empty($runner['active']) ? 'sem-badge-ok' : 'sem-badge-warn' }}" style="margin-left:4px" data-sem-runner-badge="{{ $runner['id'] }}">
+                            {{ ($runner['state'] ?? '') !== '' ? $runner['state'] : (!empty($runner['active']) ? 'active' : 'inactive') }}
+                        </span>
+                        @if(($runner['tag'] ?? '') !== '')<span class="sem-badge sem-badge-muted" style="margin-left:4px">{{ $runner['tag'] }}</span>@endif
+                    </div>
+                    @if($allowManage && (int) ($runner['id'] ?? 0) > 0)
+                        <span style="white-space:nowrap">
+                            <button type="button" class="btn btn-default btn-xs" data-sem-toggle-runner="{{ $runner['id'] }}" data-sem-runner-active="{{ !empty($runner['active']) ? '1' : '0' }}">{{ !empty($runner['active']) ? 'Pause' : 'Resume' }}</button>
+                            <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0 2px" data-sem-del-resource="runners" data-sem-del-id="{{ $runner['id'] }}" data-sem-del-label="{{ $runner['name'] ?: 'Runner #'.$runner['id'] }}" title="Delete runner">&times;</button>
+                        </span>
+                    @endif
                 </div>
             @empty
                 <div class="sem-sub" style="margin-top:6px">Built-in local Semaphore runner (no remote runners configured).</div>
@@ -380,5 +393,98 @@
                 </div>
             @endif
         </div>
+
+        @if($allowManageUsers)
+            <div style="border:1px solid var(--sem-border);border-radius:7px;padding:12px 14px;background:var(--sem-stripe)">
+                <strong style="font-size:12px">Semaphore Users ({{ count($allUsers) }}) &amp; API Tokens ({{ count($apiTokens) }})</strong>
+                <div class="sem-sub">Global Semaphore administration — gated by <code>SEMAPHORE_MANAGE_USERS</code>.</div>
+                @foreach($allUsers as $gu)
+                    <div style="margin-top:6px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:6px">
+                        <div>
+                            <strong>{{ $gu['name'] ?: $gu['username'] }}</strong>
+                            @if($gu['username'] !== '')<span class="sem-sub">({{ $gu['username'] }})</span>@endif
+                            @if(!empty($gu['admin']))<span class="sem-badge sem-badge-warn" style="margin-left:4px">admin</span>@endif
+                        </div>
+                        <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="global_users" data-sem-del-id="{{ $gu['id'] }}" data-sem-del-label="{{ $gu['username'] ?: 'User #'.$gu['id'] }}" title="Delete Semaphore user">&times;</button>
+                    </div>
+                @endforeach
+                <details style="margin-top:8px;font-size:12px">
+                    <summary style="cursor:pointer;font-weight:600">+ Create Semaphore User</summary>
+                    <form data-sem-create-resource="global_users" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                        <input name="name" type="text" required maxlength="100" class="form-control input-sm" placeholder="Full name">
+                        <input name="username" type="text" required maxlength="64" class="form-control input-sm" placeholder="Username">
+                        <input name="email" type="email" required maxlength="120" class="form-control input-sm" placeholder="Email">
+                        <input name="password" type="password" required minlength="8" maxlength="128" class="form-control input-sm" placeholder="Password (min 8 chars)">
+                        <label style="font-weight:normal;margin:0"><input type="checkbox" name="admin" value="1"> Semaphore global admin</label>
+                        <button type="submit" class="btn btn-primary btn-xs">Create user</button>
+                    </form>
+                </details>
+
+                <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--sem-border)">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                        <strong style="font-size:11px">API Tokens</strong>
+                        <button type="button" class="btn btn-default btn-xs" data-sem-create-token>Generate token</button>
+                    </div>
+                    <div class="alert alert-warning" data-sem-new-token-box hidden style="margin:6px 0 0;padding:6px 8px;font-size:11px;word-break:break-all"></div>
+                    @forelse($apiTokens as $tok)
+                        <div style="margin-top:5px;font-size:11px;display:flex;justify-content:space-between;align-items:center;gap:6px">
+                            <span>
+                                <code>{{ substr((string) $tok['id'], 0, 12) }}…</code>
+                                @if(!empty($tok['expired']))<span class="sem-badge sem-badge-err" style="margin-left:4px">expired</span>@endif
+                            </span>
+                            <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-revoke-token="{{ $tok['id'] }}" title="Revoke API token">Revoke</button>
+                        </div>
+                    @empty
+                        <div class="sem-sub" style="margin-top:4px">No API tokens returned.</div>
+                    @endforelse
+                </div>
+            </div>
+        @endif
     </div>
+
+    @if($allowManage)
+        <div style="margin-top:12px;border:1px solid var(--sem-border);border-radius:7px;padding:12px 14px;background:var(--sem-stripe)" data-sem-intg-panel hidden>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+                <strong style="font-size:13px" data-sem-intg-title>Webhook Integration Details</strong>
+                <button type="button" class="btn btn-default btn-xs" data-sem-intg-close>Close</button>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;font-size:12px">
+                <div>
+                    <div style="display:flex;justify-content:space-between;align-items:center">
+                        <strong>Webhook Aliases (URLs)</strong>
+                        <button type="button" class="btn btn-primary btn-xs" data-sem-intg-add-alias>+ Generate URL</button>
+                    </div>
+                    <div data-sem-intg-aliases style="margin-top:6px"></div>
+                </div>
+                <div>
+                    <strong>Matchers (Filter Rules)</strong>
+                    <div data-sem-intg-matchers style="margin-top:6px"></div>
+                    <form data-sem-intg-matcher-form style="margin-top:8px;display:flex;flex-direction:column;gap:5px">
+                        <input name="name" type="text" required class="form-control input-sm" placeholder="Matcher name (e.g. Match alert)">
+                        <div style="display:flex;gap:4px">
+                            <select name="match_type" class="form-control input-sm"><option value="body">body</option><option value="header">header</option></select>
+                            <select name="method" class="form-control input-sm"><option value="equals">equals</option><option value="contains">contains</option><option value="unequals">unequals</option></select>
+                        </div>
+                        <input name="key" type="text" required class="form-control input-sm" placeholder="JSON path or header (e.g. state)">
+                        <input name="value" type="text" required class="form-control input-sm" placeholder="Expected value (e.g. alert)">
+                        <button type="submit" class="btn btn-default btn-xs">Add matcher</button>
+                    </form>
+                </div>
+                <div>
+                    <strong>Extracted Values (Payload → Ansible Vars)</strong>
+                    <div data-sem-intg-values style="margin-top:6px"></div>
+                    <form data-sem-intg-value-form style="margin-top:8px;display:flex;flex-direction:column;gap:5px">
+                        <input name="name" type="text" required class="form-control input-sm" placeholder="Extractor name (e.g. Device host)">
+                        <div style="display:flex;gap:4px">
+                            <select name="value_source" class="form-control input-sm"><option value="body">body</option><option value="header">header</option></select>
+                            <select name="variable_type" class="form-control input-sm"><option value="environment">environment</option><option value="task">task</option></select>
+                        </div>
+                        <input name="key" type="text" required class="form-control input-sm" placeholder="Payload key (e.g. hostname)">
+                        <input name="variable" type="text" required class="form-control input-sm" placeholder="Ansible var name (e.g. target_host)">
+                        <button type="submit" class="btn btn-default btn-xs">Add extractor</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    @endif
 </div>

@@ -640,6 +640,21 @@ final class TaskService
                 'id' => $suId,
                 'name' => trim((string) ($su['name'] ?? '')),
                 'username' => trim((string) ($su['username'] ?? '')),
+                'email' => trim((string) ($su['email'] ?? '')),
+                'admin' => ! empty($su['admin']),
+            ];
+        }
+
+        // API tokens for the authenticated Semaphore user (never exposes secrets beyond ID/status).
+        $apiTokens = [];
+        foreach ($safeGet('user/tokens') as $tok) {
+            if (! is_array($tok)) { continue; }
+            $tid = trim((string) ($tok['id'] ?? ''));
+            if ($tid === '') { continue; }
+            $apiTokens[] = [
+                'id' => $tid,
+                'created' => trim((string) ($tok['created'] ?? '')),
+                'expired' => ! empty($tok['expired']),
             ];
         }
 
@@ -656,6 +671,7 @@ final class TaskService
             'currentRole' => $currentRole,
             'secretStorages' => $secretStorages,
             'allUsers' => $allUsers,
+            'apiTokens' => $apiTokens,
         ];
     }
 

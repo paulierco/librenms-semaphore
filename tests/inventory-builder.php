@@ -63,8 +63,10 @@ expectTrue(str_contains($invCtrl, 'hasAccess($user)') && str_contains($invCtrl, 
 
 $mgmtCtrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreManageController.php');
 expectTrue(str_contains($mgmtCtrlSrc, "Gate::authorize('update', Device::class)")
-    && str_contains($mgmtCtrlSrc, "config('semaphore.manage_project', true)"),
-    'SemaphoreManageController enforces update RBAC and manage_project config guard');
+    && str_contains($mgmtCtrlSrc, "config('semaphore.manage_project', true)")
+    && str_contains($mgmtCtrlSrc, "config('semaphore.manage_users', true)")
+    && str_contains($mgmtCtrlSrc, "'Cache-Control', 'no-store, private'"),
+    'SemaphoreManageController enforces update RBAC, manage_project/manage_users guards, and no-store on tokens');
 
 $iniBuilt = InventoryBuilder::buildIni($devices, 'Core Switches');
 expectTrue($iniBuilt['hostCount'] === 2

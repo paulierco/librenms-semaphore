@@ -89,6 +89,7 @@ final class SemaphoreTab implements DeviceTab
         return [
             'canRun' => $canRun,
             'canManage' => $canRun && (bool) config('semaphore.manage_project', true),
+            'canManageUsers' => $canRun && (bool) config('semaphore.manage_project', true) && (bool) config('semaphore.manage_users', true),
             'syncGroups' => $this->syncGroups($request, $canRun),
             'targetHost' => $targetHost,
             'deviceOs' => $deviceOs,

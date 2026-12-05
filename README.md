@@ -8,7 +8,7 @@ A LibreNMS plugin that integrates **Ansible** via **Semaphore UI**—letting you
 - **Multi-project support:** Configure a single project (`SEMAPHORE_PROJECT_ID=1`), multiple projects (`1,2,3`), or `auto` to switch projects right from LibreNMS.
 - **Auto-Maintenance Mode (Silence Alerts):** Pick `15m`, `30m`, `60m`, or `2h` right on the Run form to automatically schedule a native LibreNMS Maintenance Window (`alert_schedule`) for the targeted switch or group before launching an upgrade or reboot.
 - **LibreNMS Device Group & Ad-Hoc Switch Runner (`Plugins → Semaphore Automation`):** Pick any authorized LibreNMS Device Group with the **Selective / Canary Host Picker** (*Select all / None / Pick 1 canary*), or switch to **Ad-hoc Switches** to filter switches by **OS**, **Location**, or search and run a playbook on any ad-hoc selection.
-- **Full Semaphore Project & Template Management (CRUD):** Create, edit, clone, and delete **Task Templates** (with Survey Variables builder, auto-enabled `--limit` override, and emergency **Stop all running tasks**), **Views**, **Repositories**, **Inventories** (including one-click **Sync from LibreNMS** to push any Device Group as a static INI inventory), **Variable Groups**, **Webhook Integrations**, write-only **Key Store** entries, **Project Team / Roles** (with Semaphore user picker), **Project Settings** (`max_parallel_tasks` & alerts), **Create / Restore Project from Backup JSON**, and **Task Delete** directly inside LibreNMS (read-write/admin only, logged to LibreNMS Eventlog, can be locked to run-only via `SEMAPHORE_MANAGE_PROJECT=false`).
+- **Full Semaphore Project & Template Management (CRUD):** Create, edit, clone, and delete **Task Templates** (with Survey Variables builder, auto-enabled `--limit` override, and emergency **Stop all running tasks**), **Views**, **Repositories**, **Inventories** (including one-click **Sync from LibreNMS** to push any Device Group as a static INI inventory), **Variable Groups**, **Webhook Integrations** (including webhook URL **Aliases**, **Matchers**, and **Extracted Values**), **Remote Runners** (pause/resume/delete), write-only **Key Store** entries, **Project Team / Roles** (with Semaphore user picker), **Project Settings** (`max_parallel_tasks` & alerts), **Create / Restore Project from Backup JSON**, **Global Semaphore Users & API Tokens**, and **Task Delete** directly inside LibreNMS (read-write/admin only, logged to LibreNMS Eventlog, can be locked down via `SEMAPHORE_MANAGE_PROJECT=false` / `SEMAPHORE_MANAGE_USERS=false`).
 - **Schedules, Activity & Project Info:** Create, pause/resume, and delete Semaphore cron schedules with human-readable next-run previews, browse project **Activity** audit events, inspect repositories/inventories/variable group names/key store types/webhook integrations/Semaphore version & runner health (never secrets), download admin-only **Project Backup JSON** snapshots, and auto-refresh job history when tasks finish.
 - **Opt-in Overview Card & Alert Template Link:** Enable `SEMAPHORE_OVERVIEW_PANEL=true` for a compact last-job status card on the device Overview page, or include `@includeIf('semaphore::alerts.device-action', ['alert' => $alert, 'html' => true])` in LibreNMS alert templates.
 - **Role-based access control (RBAC):**
@@ -55,7 +55,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.8.0
+./lnms plugin:add community/librenms-semaphore 0.9.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -89,7 +89,8 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_SHOW_LINK` | `true` | Show direct links to tasks in Semaphore UI |
 | `SEMAPHORE_INVENTORY_ENABLED` | `false` | Enable the Sanctum-authenticated `/plugin/semaphore/inventory` dynamic inventory endpoint |
 | `SEMAPHORE_TARGET_FIELD` | `hostname` | Map LibreNMS devices to Ansible `--limit` using `hostname` or `ip` |
-| `SEMAPHORE_MANAGE_PROJECT` | `true` | Allow read-write/admin users to create, edit, and delete Semaphore templates, views, repos, inventories, variable groups, and keys from LibreNMS |
+| `SEMAPHORE_MANAGE_PROJECT` | `true` | Allow read-write/admin users to create, edit, and delete Semaphore templates, views, repos, inventories, variable groups, integrations, runners, and keys from LibreNMS |
+| `SEMAPHORE_MANAGE_USERS` | `true` | Allow read-write/admin users to create/delete global Semaphore users and generate/revoke API tokens from LibreNMS |
 
 ## Dynamic Inventory Setup (Optional)
 

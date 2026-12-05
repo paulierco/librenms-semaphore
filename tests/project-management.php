@@ -71,6 +71,21 @@ final class FakeManageClient extends SemaphoreClient
             'POST project/3/users' => [],
             'PUT project/3/users/42' => [],
             'DELETE project/3/users/42' => [],
+            'GET project/3/integrations/8/aliases' => [['id' => 30, 'alias' => 'abc123']],
+            'POST project/3/integrations/8/aliases' => ['id' => 31, 'alias' => 'xyz789'],
+            'DELETE project/3/integrations/8/aliases/31' => [],
+            'GET project/3/integrations/8/matchers' => [['id' => 40, 'name' => 'Alert', 'match_type' => 'body', 'method' => 'equals', 'body_data_type' => 'json', 'key' => 'state', 'value' => 'alert']],
+            'POST project/3/integrations/8/matchers' => ['id' => 41],
+            'DELETE project/3/integrations/8/matchers/41' => [],
+            'GET project/3/integrations/8/values' => [['id' => 50, 'name' => 'Host', 'value_source' => 'body', 'body_data_type' => 'json', 'key' => 'hostname', 'variable' => 'target_host', 'variable_type' => 'environment']],
+            'POST project/3/integrations/8/values' => ['id' => 51],
+            'DELETE project/3/integrations/8/values/51' => [],
+            'PUT project/3/runners/7/active' => [],
+            'DELETE project/3/runners/7' => [],
+            'POST users' => ['id' => 99, 'name' => $payload['name'], 'username' => $payload['username'], 'email' => $payload['email'], 'admin' => $payload['admin']],
+            'DELETE users/99' => [],
+            'POST user/tokens' => ['id' => 'tok_live_abc', 'created' => '2026-12-05T20:00:00Z'],
+            'DELETE user/tokens/tok_live_abc' => [],
             default => throw new RuntimeException("Unexpected call: {$method} {$path}"),
         };
     }
@@ -193,4 +208,40 @@ $syncUpd = $mgmt->syncStaticInventory('LibreNMS - Core', "[all]\nsw1.lan ansible
 assertOk($syncUpd['action'] === 'updated' && $syncUpd['id'] === 5,
     'syncStaticInventory() overwrites existing static inventory when existingInventoryId>0');
 
-echo "All ProjectManagementService v0.8.0 tests passed.\n";
+// 12. v0.9.0 Integration Aliases, Matchers, and Extracted Values.
+$intgDet = $mgmt->integrationDetails(8, 3);
+assertOk(count($intgDet['aliases']) === 1 && $intgDet['aliases'][0]['url'] === 'https://semaphore.example.test/api/integrations/abc123'
+    && count($intgDet['matchers']) === 1 && count($intgDet['values']) === 1,
+    'integrationDetails() returns aliases with full webhook URLs, matchers, and extracted values');
+$newAlias = $mgmt->createIntegrationAlias(8, 3);
+assertOk($newAlias['id'] === 31 && str_ends_with($newAlias['url'], '/api/integrations/xyz789'), 'createIntegrationAlias() generates webhook alias URL');
+$mgmt->deleteIntegrationAlias(8, 31, 3);
+$newMatcher = $mgmt->createIntegrationMatcher(8, ['name' => 'Rule', 'match_type' => 'body', 'method' => 'equals', 'key' => 'state', 'value' => 'alert'], 3);
+assertOk($newMatcher['id'] === 41, 'createIntegrationMatcher() creates webhook matcher');
+$mgmt->deleteIntegrationMatcher(8, 41, 3);
+$newVal = $mgmt->createIntegrationExtractValue(8, ['name' => 'Host', 'value_source' => 'body', 'key' => 'hostname', 'variable' => 'target_host'], 3);
+assertOk($newVal['id'] === 51, 'createIntegrationExtractValue() creates payload extractor');
+$mgmt->deleteIntegrationExtractValue(8, 51, 3);
+
+// 13. v0.9.0 Project Runner active toggle & delete.
+$mgmt->setRunnerActive(7, false, 3);
+assertOk(end($client->calls)['path'] === 'project/3/runners/7/active' && end($client->calls)['payload'] === ['active' => false],
+    'setRunnerActive() pauses remote Semaphore runner');
+$mgmt->deleteRunner(7, 3);
+assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'project/3/runners/7',
+    'deleteRunner() removes remote Semaphore runner');
+
+// 14. v0.9.0 Global Semaphore Users & API Tokens.
+$gu = $mgmt->createGlobalUser(['name' => 'Net Ops', 'username' => 'netops', 'email' => 'netops@example.test', 'password' => 'StrongPass123!', 'admin' => false]);
+assertOk($gu['id'] === 99 && ! array_key_exists('password', $gu),
+    'createGlobalUser() creates user write-only without echoing password');
+$mgmt->deleteGlobalUser(99);
+assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'users/99',
+    'deleteGlobalUser() deletes Semaphore user');
+$tok = $mgmt->createApiToken();
+assertOk($tok['id'] === 'tok_live_abc', 'createApiToken() generates Semaphore API token');
+$mgmt->revokeApiToken('tok_live_abc');
+assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'user/tokens/tok_live_abc',
+    'revokeApiToken() revokes Semaphore API token');
+
+echo "All ProjectManagementService v0.9.0 tests passed.\n";

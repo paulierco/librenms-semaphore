@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.0
+
+- Add **Webhook Integration Details — Aliases, Matchers & Extracted Values** (`GET/POST/DELETE /api/project/{id}/integrations/{id}/aliases`, `/matchers`, `/values`): click **Configure** on any integration in **Project info** to generate callable webhook URLs (`<SEMAPHORE_URL>/api/integrations/<alias>`), add payload/header matchers, and extract webhook JSON fields into Ansible variables (ideal for LibreNMS Alert Transport → Semaphore auto-remediation).
+- Add **Project Runner Pause / Resume & Delete** (`PUT /api/project/{id}/runners/{id}/active`, `DELETE /api/project/{id}/runners/{id}`) right inside **Project info**.
+- Add **Global Semaphore User & API Token Management** (`POST/DELETE /api/users`, `GET/POST/DELETE /api/user/tokens`) inside **Project info** (write-only user passwords, one-time `Cache-Control: no-store` token display, Eventlog audit logging, gated by `SEMAPHORE_MANAGE_USERS`, default `true`).
+
 ## v0.8.0
 
 - Add **One-Click "Sync LibreNMS → Semaphore Inventory"** (`POST /plugin/semaphore/inventories/sync-group`): push any authorized LibreNMS Device Group (or all devices) directly into Semaphore as a ready-to-run static INI inventory with `ansible_host`, `ansible_network_os`, `os_*`, and `group_*` groups — create new or overwrite existing inventories in one click.

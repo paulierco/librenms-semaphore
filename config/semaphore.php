@@ -33,4 +33,6 @@ return [
     'target_field' => (string) env('SEMAPHORE_TARGET_FIELD', 'hostname'),
     // Allow read-write/admin users to create, edit, and delete Semaphore templates and project resources from LibreNMS.
     'manage_project' => (bool) env('SEMAPHORE_MANAGE_PROJECT', true),
+    // Allow read-write/admin users to manage global Semaphore users and API tokens from LibreNMS.
+    'manage_users' => (bool) env('SEMAPHORE_MANAGE_USERS', true),
 ];

@@ -5,6 +5,7 @@
 @php
     $canRun = !empty($data['canRun']);
     $canManage = !empty($data['canManage']);
+    $canManageUsers = !empty($data['canManageUsers']);
     $syncGroups = $data['syncGroups'] ?? [];
     $targetHost = $data['targetHost'] ?? null;
     $deviceOs = (string) ($data['deviceOs'] ?? '');
@@ -67,6 +68,9 @@
      data-sem-manage-projects-url="{{ route('semaphore.projects.store') }}"
      data-sem-manage-restore-url="{{ route('semaphore.projects.restore') }}"
      data-sem-manage-users-url="{{ route('semaphore.users.store') }}"
+     data-sem-manage-runners-url="{{ url('/plugin/semaphore/runners') }}"
+     data-sem-manage-global-users-url="{{ route('semaphore.global_users.store') }}"
+     data-sem-manage-tokens-url="{{ route('semaphore.tokens.store') }}"
      data-sem-inventory-sync-url="{{ route('semaphore.inventories.sync') }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
@@ -492,7 +496,7 @@
             @if($canManage)
                 @include('semaphore::hooks.manage-templates', ['templates' => $templates, 'views' => $views, 'projectInfo' => $projectInfo, 'canManage' => $canManage])
             @endif
-            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo, 'templates' => $templates, 'canRun' => $canRun, 'canManage' => $canManage, 'syncGroups' => $syncGroups, 'activeProjectId' => $activeProjectId])
+            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo, 'templates' => $templates, 'canRun' => $canRun, 'canManage' => $canManage, 'canManageUsers' => $canManageUsers, 'syncGroups' => $syncGroups, 'activeProjectId' => $activeProjectId])
         </div>
         @endif
     </div>

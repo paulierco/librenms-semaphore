@@ -1327,8 +1327,11 @@
         environments: root.dataset.semManageEnvironmentsUrl || '',
         keys: root.dataset.semManageKeysUrl || '',
         integrations: root.dataset.semManageIntegrationsUrl || '',
-        users: root.dataset.semManageUsersUrl || ''
+        users: root.dataset.semManageUsersUrl || '',
+        runners: root.dataset.semManageRunnersUrl || '',
+        global_users: root.dataset.semManageGlobalUsersUrl || ''
     };
+    const tokensUrl = root.dataset.semManageTokensUrl || '';
     const projectUpdateUrl = root.dataset.semManageProjectUrl || '';
     const projectsCreateUrl = root.dataset.semManageProjectsUrl || '';
     const projectRestoreUrl = root.dataset.semManageRestoreUrl || '';
@@ -1391,7 +1394,7 @@
             rForm.querySelectorAll('input,select,textarea').forEach(el => {
                 if (!el.name) return;
                 if (el.name === 'edit_id') { editId = Number(el.value || 0); return; }
-                payload[el.name] = el.value;
+                payload[el.name] = (el.type === 'checkbox') ? !!el.checked : el.value;
             });
             const url = editId > 0 ? (base + '/' + editId) : base;
             const method = editId > 0 ? 'PUT' : 'POST';
@@ -1579,6 +1582,220 @@
             }
         });
     });
+
+    // Runner Pause / Resume toggle.
+    root.querySelectorAll('[data-sem-toggle-runner]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const rid = Number(btn.dataset.semToggleRunner || 0);
+            if (!rid || !manageUrls.runners) return;
+            const nextActive = btn.dataset.semRunnerActive !== '1';
+            btn.disabled = true;
+            try {
+                const res = await fetch(withProject(manageUrls.runners + '/' + rid + '/toggle'), {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({ project_id: projectId, active: nextActive })
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    const isOn = !!data.active;
+                    btn.dataset.semRunnerActive = isOn ? '1' : '0';
+                    btn.textContent = isOn ? 'Pause' : 'Resume';
+                    const badge = root.querySelector('[data-sem-runner-badge="' + rid + '"]');
+                    if (badge) {
+                        badge.className = 'sem-badge ' + (isOn ? 'sem-badge-ok' : 'sem-badge-warn');
+                        badge.textContent = isOn ? 'active' : 'paused';
+                    }
+                }
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
+
+    // Global Semaphore API Token create & revoke.
+    const createTokenBtn = root.querySelector('[data-sem-create-token]');
+    const newTokenBox = root.querySelector('[data-sem-new-token-box]');
+    if (createTokenBtn && tokensUrl) {
+        createTokenBtn.addEventListener('click', async () => {
+            createTokenBtn.disabled = true;
+            try {
+                const res = await fetch(tokensUrl, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({})
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (projErr) { projErr.textContent = data.error || 'Failed to generate API token.'; projErr.hidden = false; }
+                    return;
+                }
+                const tokId = data.token ? (data.token.id || '') : '';
+                if (newTokenBox) {
+                    newTokenBox.textContent = 'New API token (copy now — shown once): ' + tokId;
+                    newTokenBox.hidden = false;
+                }
+            } finally {
+                createTokenBtn.disabled = false;
+            }
+        });
+    }
+    root.querySelectorAll('[data-sem-revoke-token]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const tid = btn.dataset.semRevokeToken || '';
+            if (!tid || !tokensUrl) return;
+            if (typeof confirm === 'function' && !confirm('Revoke this Semaphore API token?')) return;
+            btn.disabled = true;
+            const res = await fetch(tokensUrl, {
+                method: 'DELETE',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify({ token_id: tid })
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) reloadSoon();
+            else btn.disabled = false;
+        });
+    });
+
+    // Webhook Integration Details (Aliases, Matchers, Extracted Values).
+    const intgPanel = root.querySelector('[data-sem-intg-panel]');
+    const intgTitle = root.querySelector('[data-sem-intg-title]');
+    const intgClose = root.querySelector('[data-sem-intg-close]');
+    const intgAliasesEl = root.querySelector('[data-sem-intg-aliases]');
+    const intgMatchersEl = root.querySelector('[data-sem-intg-matchers]');
+    const intgValuesEl = root.querySelector('[data-sem-intg-values]');
+    const intgAddAliasBtn = root.querySelector('[data-sem-intg-add-alias]');
+    const intgMatcherForm = root.querySelector('[data-sem-intg-matcher-form]');
+    const intgValueForm = root.querySelector('[data-sem-intg-value-form]');
+    let activeIntgId = 0;
+
+    if (intgClose && intgPanel) {
+        intgClose.addEventListener('click', () => { intgPanel.hidden = true; activeIntgId = 0; });
+    }
+
+    async function loadIntegrationDetails(intgId, name) {
+        if (!intgPanel || !intgId || !manageUrls.integrations) return;
+        activeIntgId = intgId;
+        intgPanel.hidden = false;
+        if (intgTitle) intgTitle.textContent = 'Webhook Integration: ' + (name || ('#' + intgId));
+        if (intgAliasesEl) intgAliasesEl.textContent = 'Loading…';
+        if (intgMatchersEl) intgMatchersEl.textContent = 'Loading…';
+        if (intgValuesEl) intgValuesEl.textContent = 'Loading…';
+        try {
+            const res = await fetch(withProject(manageUrls.integrations + '/' + intgId + '/details'), { headers: { 'Accept': 'application/json' } });
+            const data = await res.json();
+            if (!res.ok || !data.ok) return;
+
+            if (intgAliasesEl) {
+                intgAliasesEl.textContent = '';
+                const aliases = Array.isArray(data.aliases) ? data.aliases : [];
+                if (!aliases.length) {
+                    const p = document.createElement('div'); p.className = 'sem-sub'; p.textContent = 'No webhook URL aliases yet.'; intgAliasesEl.appendChild(p);
+                } else {
+                    aliases.forEach(a => {
+                        const row = document.createElement('div');
+                        row.style.marginTop = '4px'; row.style.display = 'flex'; row.style.gap = '4px'; row.style.alignItems = 'center';
+                        const c = document.createElement('code'); c.style.wordBreak = 'break-all'; c.textContent = a.url || a.alias;
+                        row.appendChild(c);
+                        const del = document.createElement('button'); del.type = 'button'; del.className = 'btn btn-link btn-xs'; del.style.color = '#b42318'; del.textContent = '×';
+                        del.addEventListener('click', async () => {
+                            await fetch(withProject(manageUrls.integrations + '/' + intgId + '/aliases/' + a.id), { method: 'DELETE', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf } });
+                            loadIntegrationDetails(intgId, name);
+                        });
+                        row.appendChild(del);
+                        intgAliasesEl.appendChild(row);
+                    });
+                }
+            }
+            if (intgMatchersEl) {
+                intgMatchersEl.textContent = '';
+                const matchers = Array.isArray(data.matchers) ? data.matchers : [];
+                if (!matchers.length) {
+                    const p = document.createElement('div'); p.className = 'sem-sub'; p.textContent = 'No matchers configured.'; intgMatchersEl.appendChild(p);
+                } else {
+                    matchers.forEach(m => {
+                        const row = document.createElement('div');
+                        row.style.marginTop = '4px'; row.style.display = 'flex'; row.style.justifyContent = 'space-between'; row.style.gap = '4px';
+                        const txt = document.createElement('span'); txt.textContent = m.name + ' (' + m.match_type + '.' + m.key + ' ' + m.method + ' ' + m.value + ')';
+                        row.appendChild(txt);
+                        const del = document.createElement('button'); del.type = 'button'; del.className = 'btn btn-link btn-xs'; del.style.color = '#b42318'; del.textContent = '×';
+                        del.addEventListener('click', async () => {
+                            await fetch(withProject(manageUrls.integrations + '/' + intgId + '/matchers/' + m.id), { method: 'DELETE', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf } });
+                            loadIntegrationDetails(intgId, name);
+                        });
+                        row.appendChild(del);
+                        intgMatchersEl.appendChild(row);
+                    });
+                }
+            }
+            if (intgValuesEl) {
+                intgValuesEl.textContent = '';
+                const vals = Array.isArray(data.values) ? data.values : [];
+                if (!vals.length) {
+                    const p = document.createElement('div'); p.className = 'sem-sub'; p.textContent = 'No extracted values configured.'; intgValuesEl.appendChild(p);
+                } else {
+                    vals.forEach(v => {
+                        const row = document.createElement('div');
+                        row.style.marginTop = '4px'; row.style.display = 'flex'; row.style.justifyContent = 'space-between'; row.style.gap = '4px';
+                        const txt = document.createElement('span'); txt.textContent = v.name + ' (' + v.value_source + '.' + v.key + ' → ' + v.variable + ')';
+                        row.appendChild(txt);
+                        const del = document.createElement('button'); del.type = 'button'; del.className = 'btn btn-link btn-xs'; del.style.color = '#b42318'; del.textContent = '×';
+                        del.addEventListener('click', async () => {
+                            await fetch(withProject(manageUrls.integrations + '/' + intgId + '/values/' + v.id), { method: 'DELETE', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf } });
+                            loadIntegrationDetails(intgId, name);
+                        });
+                        row.appendChild(del);
+                        intgValuesEl.appendChild(row);
+                    });
+                }
+            }
+        } catch (e) {}
+    }
+
+    root.querySelectorAll('[data-sem-inspect-intg]').forEach(btn => {
+        btn.addEventListener('click', () => loadIntegrationDetails(Number(btn.dataset.semInspectIntg || 0), btn.dataset.semIntgName || ''));
+    });
+    if (intgAddAliasBtn) {
+        intgAddAliasBtn.addEventListener('click', async () => {
+            if (!activeIntgId || !manageUrls.integrations) return;
+            await fetch(withProject(manageUrls.integrations + '/' + activeIntgId + '/aliases'), {
+                method: 'POST', headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf }, body: JSON.stringify({ project_id: projectId })
+            });
+            loadIntegrationDetails(activeIntgId, intgTitle ? intgTitle.textContent.replace('Webhook Integration: ', '') : '');
+        });
+    }
+    if (intgMatcherForm) {
+        intgMatcherForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!activeIntgId || !manageUrls.integrations) return;
+            const p = { project_id: projectId };
+            intgMatcherForm.querySelectorAll('input,select').forEach(el => { if (el.name) p[el.name] = el.value; });
+            const res = await fetch(withProject(manageUrls.integrations + '/' + activeIntgId + '/matchers'), {
+                method: 'POST', headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf }, body: JSON.stringify(p)
+            });
+            const d = await res.json();
+            if (res.ok && d.ok) {
+                if (typeof intgMatcherForm.reset === 'function') intgMatcherForm.reset();
+                loadIntegrationDetails(activeIntgId, intgTitle ? intgTitle.textContent.replace('Webhook Integration: ', '') : '');
+            }
+        });
+    }
+    if (intgValueForm) {
+        intgValueForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!activeIntgId || !manageUrls.integrations) return;
+            const p = { project_id: projectId };
+            intgValueForm.querySelectorAll('input,select').forEach(el => { if (el.name) p[el.name] = el.value; });
+            const res = await fetch(withProject(manageUrls.integrations + '/' + activeIntgId + '/values'), {
+                method: 'POST', headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf }, body: JSON.stringify(p)
+            });
+            const d = await res.json();
+            if (res.ok && d.ok) {
+                if (typeof intgValueForm.reset === 'function') intgValueForm.reset();
+                loadIntegrationDetails(activeIntgId, intgTitle ? intgTitle.textContent.replace('Webhook Integration: ', '') : '');
+            }
+        });
+    }
 
     // Create Semaphore View form.
     const createViewForm = root.querySelector('[data-sem-create-view-form]');
