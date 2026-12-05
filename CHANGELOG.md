@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.0
+
+- Add **Full Task Template CRUD** directly inside LibreNMS (**Manage templates** tab on both the device Automation tab and the Global page): create, edit, and delete Semaphore Task Templates (name, playbook path, Repository, Inventory, Variable Group, View, Type, `--limit`/`--tags`/`--skip-tags`/`git_branch` override flags, and a dynamic **Survey Variables** builder) with `allow_override_limit` enabled by default.
+- Add **Semaphore Views CRUD** (create and delete Views directly from the Manage templates tab).
+- Add **Project Resource CRUD** inside **Project info** for read-write/admin users: create and delete **Repositories**, **Inventories** (static INI, static YAML, or file/dynamic script), **Variable Groups** (with JSON validation), and **Key Store** entries (`none`, `login_password`, `ssh` — strictly write-only, private keys and passwords are never echoed back).
+- Add `SEMAPHORE_MANAGE_PROJECT` config flag (default `true`; set `false` to lock down management endpoints to run-only mode) and LibreNMS **Eventlog** audit logging for every created, updated, or deleted Semaphore resource.
+
 ## v0.5.0
 
 - Add **Ansible `PLAY RECAP` Per-Host Summary Table** above the live console viewer (`Host · ok · changed · unreachable · failed · skipped`); clicking any host filters the console output to that switch.

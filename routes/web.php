@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Route;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
 
 Route::middleware(['web', 'auth'])->group(function (): void {
@@ -63,6 +64,46 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::delete('/plugin/semaphore/schedules/{schedule}', [SemaphoreTaskController::class, 'destroySchedule'])
         ->whereNumber('schedule')
         ->name('semaphore.schedules.destroy');
+
+    // Full Semaphore Project & Resource CRUD (read-write/admin + SEMAPHORE_MANAGE_PROJECT=true).
+    Route::post('/plugin/semaphore/templates', [SemaphoreManageController::class, 'storeTemplate'])
+        ->name('semaphore.templates.store');
+    Route::put('/plugin/semaphore/templates/{template}', [SemaphoreManageController::class, 'updateTemplate'])
+        ->whereNumber('template')
+        ->name('semaphore.templates.update');
+    Route::delete('/plugin/semaphore/templates/{template}', [SemaphoreManageController::class, 'destroyTemplate'])
+        ->whereNumber('template')
+        ->name('semaphore.templates.destroy');
+
+    Route::post('/plugin/semaphore/views', [SemaphoreManageController::class, 'storeView'])
+        ->name('semaphore.views.store');
+    Route::delete('/plugin/semaphore/views/{view}', [SemaphoreManageController::class, 'destroyView'])
+        ->whereNumber('view')
+        ->name('semaphore.views.destroy');
+
+    Route::post('/plugin/semaphore/repositories', [SemaphoreManageController::class, 'storeRepository'])
+        ->name('semaphore.repositories.store');
+    Route::delete('/plugin/semaphore/repositories/{repository}', [SemaphoreManageController::class, 'destroyRepository'])
+        ->whereNumber('repository')
+        ->name('semaphore.repositories.destroy');
+
+    Route::post('/plugin/semaphore/inventories', [SemaphoreManageController::class, 'storeInventory'])
+        ->name('semaphore.inventories.store');
+    Route::delete('/plugin/semaphore/inventories/{inventory}', [SemaphoreManageController::class, 'destroyInventory'])
+        ->whereNumber('inventory')
+        ->name('semaphore.inventories.destroy');
+
+    Route::post('/plugin/semaphore/environments', [SemaphoreManageController::class, 'storeEnvironment'])
+        ->name('semaphore.environments.store');
+    Route::delete('/plugin/semaphore/environments/{environment}', [SemaphoreManageController::class, 'destroyEnvironment'])
+        ->whereNumber('environment')
+        ->name('semaphore.environments.destroy');
+
+    Route::post('/plugin/semaphore/keys', [SemaphoreManageController::class, 'storeKey'])
+        ->name('semaphore.keys.store');
+    Route::delete('/plugin/semaphore/keys/{key}', [SemaphoreManageController::class, 'destroyKey'])
+        ->whereNumber('key')
+        ->name('semaphore.keys.destroy');
 });
 
 // Opt-in dynamic Ansible inventory feed using LibreNMS's API middleware (auth:sanctum).

@@ -61,4 +61,9 @@ expectTrue(str_contains($invCtrl, 'hasAccess($user)') && str_contains($invCtrl, 
     && str_contains($invCtrl, "config('semaphore.inventory_enabled', false)"),
     'SemaphoreInventoryController is opt-in and enforces per-device view authorization');
 
+$mgmtCtrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreManageController.php');
+expectTrue(str_contains($mgmtCtrlSrc, "Gate::authorize('update', Device::class)")
+    && str_contains($mgmtCtrlSrc, "config('semaphore.manage_project', true)"),
+    'SemaphoreManageController enforces update RBAC and manage_project config guard');
+
 echo "All InventoryBuilder and RBAC structural tests passed.\n";

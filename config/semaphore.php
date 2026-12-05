@@ -31,4 +31,6 @@ return [
     'inventory_enabled' => (bool) env('SEMAPHORE_INVENTORY_ENABLED', false),
     // How LibreNMS device hostnames map to Ansible inventory hostnames: 'hostname' or 'ip'.
     'target_field' => (string) env('SEMAPHORE_TARGET_FIELD', 'hostname'),
+    // Allow read-write/admin users to create, edit, and delete Semaphore templates and project resources from LibreNMS.
+    'manage_project' => (bool) env('SEMAPHORE_MANAGE_PROJECT', true),
 ];

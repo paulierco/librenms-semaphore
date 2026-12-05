@@ -571,7 +571,7 @@
             const key = btn.dataset.semHistoryTab;
             historyTabs.forEach(b => b.setAttribute('aria-selected', String(b === btn)));
             historyPanes.forEach(p => { p.hidden = p.dataset.semHistoryPane !== key; });
-            if (historyFiltersBar) historyFiltersBar.hidden = (key === 'schedules' || key === 'project-info' || key === 'events');
+            if (historyFiltersBar) historyFiltersBar.hidden = (key === 'schedules' || key === 'project-info' || key === 'events' || key === 'manage-templates');
         });
     });
 
@@ -1275,6 +1275,283 @@
                 payload.selected_device_ids = picks;
             }
             await triggerRun(payload);
+        });
+    }
+
+    // Full Project & Template Management CRUD (v0.6.0).
+    const manageUrls = {
+        templates: root.dataset.semManageTemplatesUrl || '',
+        views: root.dataset.semManageViewsUrl || '',
+        repositories: root.dataset.semManageRepositoriesUrl || '',
+        inventories: root.dataset.semManageInventoriesUrl || '',
+        environments: root.dataset.semManageEnvironmentsUrl || '',
+        keys: root.dataset.semManageKeysUrl || ''
+    };
+    function reloadSoon() {
+        if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+            setTimeout(() => window.location.reload(), 400);
+        }
+    }
+
+    // Key Store type switcher (show password or SSH key inputs dynamically).
+    const keyTypeSel = root.querySelector('[data-sem-key-type]');
+    if (keyTypeSel) {
+        const syncKeyFields = () => {
+            const t = keyTypeSel.value;
+            root.querySelectorAll('[data-sem-key-pass]').forEach(el => { el.hidden = (t !== 'login_password'); });
+            root.querySelectorAll('[data-sem-key-ssh]').forEach(el => { el.hidden = (t !== 'ssh'); });
+        };
+        keyTypeSel.addEventListener('change', syncKeyFields);
+        syncKeyFields();
+    }
+
+    // Generic Create Resource forms (repositories, inventories, environments, keys).
+    const projErr = root.querySelector('[data-sem-proj-err]');
+    root.querySelectorAll('[data-sem-create-resource]').forEach(rForm => {
+        rForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const resType = rForm.dataset.semCreateResource || '';
+            const url = manageUrls[resType] || '';
+            if (!url) return;
+            if (projErr) { projErr.hidden = true; projErr.textContent = ''; }
+            const payload = { project_id: projectId };
+            rForm.querySelectorAll('input,select,textarea').forEach(el => {
+                if (el.name) payload[el.name] = el.value;
+            });
+            try {
+                const res = await fetch(withProject(url), {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (projErr) { projErr.textContent = data.error || ('Failed to create ' + resType); projErr.hidden = false; }
+                    return;
+                }
+                reloadSoon();
+            } catch (err) {
+                if (projErr) { projErr.textContent = 'Request error: ' + String(err); projErr.hidden = false; }
+            }
+        });
+    });
+
+    // Create Semaphore View form.
+    const createViewForm = root.querySelector('[data-sem-create-view-form]');
+    if (createViewForm && manageUrls.views) {
+        createViewForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const titleEl = createViewForm.querySelector('input[name="title"]');
+            const res = await fetch(withProject(manageUrls.views), {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify({ project_id: projectId, title: titleEl ? titleEl.value : '' })
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) reloadSoon();
+        });
+    }
+
+    // Generic Delete Resource buttons (templates, views, repositories, inventories, environments, keys).
+    root.querySelectorAll('[data-sem-del-resource]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const resType = btn.dataset.semDelResource || '';
+            const id = Number(btn.dataset.semDelId || 0);
+            const label = btn.dataset.semDelLabel || ('#' + id);
+            const base = manageUrls[resType] || '';
+            if (!base || !id) return;
+            if (typeof confirm === 'function' && !confirm('Delete Semaphore ' + resType + ' "' + label + '"?')) return;
+            btn.disabled = true;
+            try {
+                const res = await fetch(withProject(base + '/' + id), {
+                    method: 'DELETE',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (projErr) { projErr.textContent = data.error || 'Delete failed.'; projErr.hidden = false; }
+                    btn.disabled = false;
+                    return;
+                }
+                reloadSoon();
+            } catch (err) {
+                btn.disabled = false;
+            }
+        });
+    });
+
+    // Task Template Create / Edit form + Survey Variables builder.
+    const tplCrudForm = root.querySelector('[data-sem-tpl-crud-form]');
+    const tplEditIdEl = root.querySelector('[data-sem-tpl-edit-id]');
+    const tplHeadingEl = root.querySelector('[data-sem-tpl-form-heading]');
+    const tplResetBtn = root.querySelector('[data-sem-tpl-form-reset]');
+    const tplSubmitBtn = root.querySelector('[data-sem-tpl-submit-btn]');
+    const tplCrudOk = root.querySelector('[data-sem-tpl-crud-ok]');
+    const tplCrudErr = root.querySelector('[data-sem-tpl-crud-err]');
+    const surveyBuilder = root.querySelector('[data-sem-survey-builder]');
+    const addSurveyRowBtn = root.querySelector('[data-sem-add-survey-row]');
+
+    function appendSurveyBuilderRow(sv) {
+        if (!surveyBuilder) return;
+        const row = document.createElement('div');
+        row.setAttribute('data-sem-sv-row', '1');
+        row.style.display = 'flex';
+        row.style.flexWrap = 'wrap';
+        row.style.gap = '6px';
+        row.style.alignItems = 'center';
+
+        const mkIn = (name, ph, val, w) => {
+            const i = document.createElement('input');
+            i.type = 'text';
+            i.className = 'form-control input-sm';
+            i.setAttribute('data-sv-field', name);
+            i.placeholder = ph;
+            i.value = val || '';
+            i.style.width = w;
+            return i;
+        };
+        row.appendChild(mkIn('name', 'var_name', sv ? sv.name : '', '140px'));
+        row.appendChild(mkIn('title', 'Display label', sv ? sv.title : '', '160px'));
+
+        const sel = document.createElement('select');
+        sel.className = 'form-control input-sm';
+        sel.setAttribute('data-sv-field', 'type');
+        ['string', 'int', 'secret'].forEach(t => {
+            const o = document.createElement('option');
+            o.value = t;
+            o.textContent = t;
+            if (sv && sv.type === t) o.selected = true;
+            sel.appendChild(o);
+        });
+        row.appendChild(sel);
+
+        const reqLbl = document.createElement('label');
+        reqLbl.style.fontSize = '11px';
+        reqLbl.style.fontWeight = 'normal';
+        reqLbl.style.margin = '0';
+        const reqCb = document.createElement('input');
+        reqCb.type = 'checkbox';
+        reqCb.setAttribute('data-sv-field', 'required');
+        reqCb.checked = !!(sv && sv.required);
+        reqLbl.appendChild(reqCb);
+        reqLbl.appendChild(document.createTextNode(' Required'));
+        row.appendChild(reqLbl);
+
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'btn btn-default btn-xs';
+        rmBtn.textContent = 'Remove';
+        rmBtn.addEventListener('click', () => { if (typeof row.remove === 'function') row.remove(); });
+        row.appendChild(rmBtn);
+
+        surveyBuilder.appendChild(row);
+    }
+
+    if (addSurveyRowBtn) {
+        addSurveyRowBtn.addEventListener('click', () => appendSurveyBuilderRow(null));
+    }
+
+    function resetTemplateCrudForm() {
+        if (!tplCrudForm) return;
+        if (tplEditIdEl) tplEditIdEl.value = '0';
+        if (tplHeadingEl) tplHeadingEl.textContent = 'Create New Task Template';
+        if (tplSubmitBtn) tplSubmitBtn.textContent = 'Create template';
+        if (tplResetBtn) tplResetBtn.hidden = true;
+        if (surveyBuilder) surveyBuilder.textContent = '';
+        if (typeof tplCrudForm.reset === 'function') tplCrudForm.reset();
+    }
+    if (tplResetBtn) tplResetBtn.addEventListener('click', resetTemplateCrudForm);
+
+    root.querySelectorAll('[data-sem-edit-tpl]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            if (!tplCrudForm) return;
+            const id = Number(btn.dataset.semEditTpl || 0);
+            const tpl = templatesData.find(t => Number(t.id) === id);
+            if (!tpl) return;
+            if (tplEditIdEl) tplEditIdEl.value = String(id);
+            if (tplHeadingEl) tplHeadingEl.textContent = 'Edit Template #' + id + ' — ' + tpl.name;
+            if (tplSubmitBtn) tplSubmitBtn.textContent = 'Save template changes';
+            if (tplResetBtn) tplResetBtn.hidden = false;
+            const setF = (sel, val) => { const el = tplCrudForm.querySelector(sel); if (el) el.value = String(val ?? ''); };
+            const setC = (sel, val) => { const el = tplCrudForm.querySelector(sel); if (el) el.checked = !!val; };
+            setF('input[name="name"]', tpl.name);
+            setF('input[name="playbook"]', tpl.playbook);
+            setF('input[name="description"]', tpl.description);
+            setF('select[name="repository_id"]', tpl.repository_id || 0);
+            setF('select[name="inventory_id"]', tpl.inventory_id || 0);
+            setF('select[name="environment_id"]', tpl.environment_id || 0);
+            setF('select[name="view_id"]', tpl.view_id || 0);
+            setF('select[name="type"]', tpl.type || '');
+            setC('input[name="allow_override_branch_in_task"]', tpl.allowOverrideBranch);
+            if (surveyBuilder) {
+                surveyBuilder.textContent = '';
+                (tpl.surveyVars || []).forEach(sv => appendSurveyBuilderRow(sv));
+            }
+        });
+    });
+
+    if (tplCrudForm && manageUrls.templates) {
+        tplCrudForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (tplCrudOk) { tplCrudOk.hidden = true; tplCrudOk.textContent = ''; }
+            if (tplCrudErr) { tplCrudErr.hidden = true; tplCrudErr.textContent = ''; }
+            const editId = Number(tplEditIdEl ? tplEditIdEl.value : 0);
+            const getV = sel => { const el = tplCrudForm.querySelector(sel); return el ? el.value : ''; };
+            const getC = sel => { const el = tplCrudForm.querySelector(sel); return !!(el && el.checked); };
+            const surveyVars = [];
+            if (surveyBuilder) {
+                surveyBuilder.querySelectorAll('[data-sem-sv-row]').forEach(row => {
+                    const f = k => row.querySelector('[data-sv-field="' + k + '"]');
+                    const n = f('name') ? f('name').value.trim() : '';
+                    if (!n) return;
+                    surveyVars.push({
+                        name: n,
+                        title: f('title') ? f('title').value.trim() : n,
+                        type: f('type') ? f('type').value : 'string',
+                        required: !!(f('required') && f('required').checked)
+                    });
+                });
+            }
+            const payload = {
+                project_id: projectId,
+                name: getV('input[name="name"]'),
+                playbook: getV('input[name="playbook"]'),
+                description: getV('input[name="description"]'),
+                repository_id: Number(getV('select[name="repository_id"]') || 0),
+                inventory_id: Number(getV('select[name="inventory_id"]') || 0),
+                environment_id: Number(getV('select[name="environment_id"]') || 0),
+                view_id: Number(getV('select[name="view_id"]') || 0),
+                type: getV('select[name="type"]'),
+                allow_override_limit: getC('input[name="allow_override_limit"]'),
+                allow_override_branch_in_task: getC('input[name="allow_override_branch_in_task"]'),
+                allow_override_tags: getC('input[name="allow_override_tags"]'),
+                allow_override_skip_tags: getC('input[name="allow_override_skip_tags"]'),
+                survey_vars: surveyVars
+            };
+            const url = editId > 0 ? (manageUrls.templates + '/' + editId) : manageUrls.templates;
+            const method = editId > 0 ? 'PUT' : 'POST';
+            if (tplSubmitBtn) tplSubmitBtn.disabled = true;
+            try {
+                const res = await fetch(withProject(url), {
+                    method,
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (tplCrudErr) { tplCrudErr.textContent = data.error || 'Failed to save template.'; tplCrudErr.hidden = false; }
+                    return;
+                }
+                if (tplCrudOk) {
+                    tplCrudOk.textContent = editId > 0 ? 'Template updated in Semaphore!' : 'Template created in Semaphore!';
+                    tplCrudOk.hidden = false;
+                }
+                reloadSoon();
+            } catch (err) {
+                if (tplCrudErr) { tplCrudErr.textContent = 'Request error: ' + String(err); tplCrudErr.hidden = false; }
+            } finally {
+                if (tplSubmitBtn) tplSubmitBtn.disabled = false;
+            }
         });
     }
 })();

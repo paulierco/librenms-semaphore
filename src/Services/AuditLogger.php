@@ -63,6 +63,13 @@ final class AuditLogger
         self::write($text, $device, (int) $device->device_id);
     }
 
+    public static function recordResourceChange(string $username, string $action, string $resourceType, int $resourceId, string $label = ''): void
+    {
+        $suffix = $label !== '' ? " '{$label}'" : '';
+        $text = "Semaphore {$resourceType} #{$resourceId}{$suffix} {$action} by {$username}";
+        self::write($text, null, $resourceId);
+    }
+
     private static function write(string $message, ?Device $device, int $taskId): void
     {
         try {

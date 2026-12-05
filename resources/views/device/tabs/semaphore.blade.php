@@ -4,6 +4,7 @@
 <x-device.page :device="$device">
 @php
     $canRun = !empty($data['canRun']);
+    $canManage = !empty($data['canManage']);
     $targetHost = $data['targetHost'] ?? null;
     $deviceOs = (string) ($data['deviceOs'] ?? '');
     $projects = $data['projects'] ?? [];
@@ -52,6 +53,12 @@
      data-sem-schedule-url-template="{{ route('semaphore.schedules.toggle', ['schedule' => 999999]) }}"
      data-sem-schedule-delete-url-template="{{ route('semaphore.schedules.destroy', ['schedule' => 999999]) }}"
      data-sem-tpl-tasks-url-template="{{ route('semaphore.templates.tasks', ['template' => 999999]) }}"
+     data-sem-manage-templates-url="{{ route('semaphore.templates.store') }}"
+     data-sem-manage-views-url="{{ route('semaphore.views.store') }}"
+     data-sem-manage-repositories-url="{{ route('semaphore.repositories.store') }}"
+     data-sem-manage-inventories-url="{{ route('semaphore.inventories.store') }}"
+     data-sem-manage-environments-url="{{ route('semaphore.environments.store') }}"
+     data-sem-manage-keys-url="{{ route('semaphore.keys.store') }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
     <style>
@@ -380,6 +387,9 @@
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="all">All recent jobs (<span data-sem-count-all>{{ count($allTasks) }}</span>)</button>
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="events">Activity ({{ count($events) }})</button>
+                    @if($canManage)
+                        <button type="button" role="tab" aria-selected="false" data-sem-history-tab="manage-templates">Manage templates ({{ count($templates) }})</button>
+                    @endif
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="project-info">Project info</button>
                     <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history"><i class="fa fa-refresh"></i></button>
                 </div>
@@ -464,7 +474,10 @@
 
             @include('semaphore::hooks.schedules-pane', ['schedules' => $schedules, 'templates' => $templates, 'canRun' => $canRun])
             @include('semaphore::hooks.events-pane', ['events' => $events])
-            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo, 'templates' => $templates, 'canRun' => $canRun, 'activeProjectId' => $activeProjectId])
+            @if($canManage)
+                @include('semaphore::hooks.manage-templates', ['templates' => $templates, 'views' => $views, 'projectInfo' => $projectInfo, 'canManage' => $canManage])
+            @endif
+            @include('semaphore::hooks.project-info', ['projectInfo' => $projectInfo, 'templates' => $templates, 'canRun' => $canRun, 'canManage' => $canManage, 'activeProjectId' => $activeProjectId])
         </div>
         @endif
     </div>

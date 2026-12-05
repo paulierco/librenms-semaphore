@@ -129,6 +129,7 @@ final class SemaphoreGlobalController
 
         return view('semaphore::global.index', [
             'canRun' => $canRun,
+            'canManage' => $canRun && (bool) config('semaphore.manage_project', true),
             'projects' => $projects,
             'activeProjectId' => $activeProjectId,
             'groups' => $groups,
