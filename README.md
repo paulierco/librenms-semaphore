@@ -1,0 +1,101 @@
+# LibreNMS Semaphore
+
+A LibreNMS plugin that integrates **Ansible** via **Semaphore UI**—letting you run switch upgrades, config backups, and maintenance playbooks directly from a device's **Automation** tab or across **LibreNMS Device Groups**, with live console log streaming, RBAC, audit logging, and an opt-in Ansible dynamic inventory feed.
+
+## Features
+
+- **Device `Automation` tab:** Trigger allowlisted Semaphore Ansible templates scoped to a single switch (`--limit <hostname>`), toggle **Dry run (`--check`)** or **Verbose**, inspect live console output right on the device page, stop running tasks, and browse job history for that device.
+- **LibreNMS Device Group runner (`Plugins → Semaphore Automation`):** Pick any authorized LibreNMS Device Group, preview its member switches, and trigger a playbook across the entire group (`--limit host1,host2,...`).
+- **Role-based access control (RBAC):**
+  - **Read-write / admin** users (`update` permission on the device/group) can trigger and stop Ansible jobs.
+  - **Read-only** users can view job history and console logs, but cannot execute or stop tasks.
+- **Safety guardrails:**
+  - Optional template ID allowlist (`SEMAPHORE_ALLOWED_TEMPLATES`).
+  - Typed confirmation prompt (type the hostname or group name) for templates matching disruptive keywords like `upgrade`, `firmware`, `reboot`, `reload` (bypassed automatically in Dry run mode).
+  - CSRF protection, strict Ansible target host validation, and zero shell execution in PHP.
+  - Every triggered or stopped task is logged in LibreNMS **Eventlog** and tagged in Semaphore's task message (`[LibreNMS:<username>]`).
+- **Dynamic Ansible Inventory endpoint (`/plugin/semaphore/inventory`):** Opt-in Sanctum-authenticated JSON feed that exports authorized LibreNMS devices, management IPs (`ansible_host`), `ansible_network_os` (`routeros`, `aos`, `ios`, `eos`, `junos`, etc.), `os_*` groups, and LibreNMS Device Groups (`group_*`). Includes a drop-in [`scripts/librenms_inventory.py`](scripts/librenms_inventory.py) script.
+
+## Quick Start: Install Semaphore UI (Docker)
+
+If you don't have Semaphore UI yet, spin it up in ~2 minutes with Docker Compose:
+
+```yaml
+services:
+  semaphore:
+    image: semaphoreui/semaphore:latest
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      SEMAPHORE_DB_DIALECT: bolt
+      SEMAPHORE_ADMIN: admin
+      SEMAPHORE_ADMIN_NAME: Admin
+      SEMAPHORE_ADMIN_EMAIL: admin@example.local
+      SEMAPHORE_ADMIN_PASSWORD: change-me-now
+      SEMAPHORE_ACCESS_KEY_ENCRYPTION: "replace-with-32-byte-base64-key"
+    volumes:
+      - semaphore_data:/var/lib/semaphore
+volumes:
+  semaphore_data:
+```
+
+Generate the encryption key with `head -c32 /dev/urandom | base64`, start Semaphore (`docker compose up -d`), create a Project + Task Templates, and generate an API token in **User Profile → API Tokens**.
+
+> **Tip:** In each Semaphore Task Template that you want to run per-switch or per-group from LibreNMS, enable **Allow overriding `limit` in task** (or `Prompt` for Limit) in the template settings.
+
+## Install the Plugin in LibreNMS
+
+Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
+
+```sh
+composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
+./lnms plugin:add community/librenms-semaphore 0.1.0
+php artisan view:clear
+php artisan config:clear
+php artisan route:clear
+```
+
+Enable **semaphore** in LibreNMS **Plugins → Plugin Admin**, then add to `/opt/librenms/.env`:
+
+```dotenv
+SEMAPHORE_URL=https://semaphore.example.net
+SEMAPHORE_TOKEN=your_semaphore_bearer_token
+SEMAPHORE_PROJECT_ID=1
+```
+
+If LibreNMS caches config, run `php artisan config:clear`.
+
+### Configuration Variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SEMAPHORE_URL` | Empty | Base URL of your Semaphore UI instance (HTTPS required unless `SEMAPHORE_ALLOW_HTTP=true`) |
+| `SEMAPHORE_TOKEN` | Empty | Semaphore UI Bearer API token |
+| `SEMAPHORE_PROJECT_ID` | `0` | Semaphore project ID containing your switch playbooks |
+| `SEMAPHORE_ALLOW_HTTP` | `false` | Permit plain HTTP for a trusted lab Semaphore instance |
+| `SEMAPHORE_TIMEOUT_SECONDS` | `10` | HTTP timeout in seconds for Semaphore API calls (clamped `2–30`) |
+| `SEMAPHORE_TEMPLATE_CACHE_SECONDS` | `60` | Cache TTL for project templates (clamped `0–600`) |
+| `SEMAPHORE_DEVICE_TAB` | `true` | Register the **Automation** device tab |
+| `SEMAPHORE_ALLOWED_TEMPLATES` | Empty | Optional comma-separated allowlist of Semaphore template IDs (e.g. `1,4,7`) |
+| `SEMAPHORE_CONFIRM_KEYWORDS` | `upgrade,firmware,reboot,reload,reset,wipe,factory` | Template name keywords requiring typed hostname/group confirmation |
+| `SEMAPHORE_MAX_GROUP_HOSTS` | `50` | Maximum hosts allowed in a single LibreNMS Device Group run (clamped `1–200`) |
+| `SEMAPHORE_SHOW_LINK` | `true` | Show direct links to tasks in Semaphore UI |
+| `SEMAPHORE_INVENTORY_ENABLED` | `false` | Enable the Sanctum-authenticated `/plugin/semaphore/inventory` dynamic inventory endpoint |
+| `SEMAPHORE_TARGET_FIELD` | `hostname` | Map LibreNMS devices to Ansible `--limit` using `hostname` or `ip` |
+
+## Dynamic Inventory Setup (Optional)
+
+1. Set `SEMAPHORE_INVENTORY_ENABLED=true` in `/opt/librenms/.env` and run `php artisan config:clear`.
+2. Create a LibreNMS API token (Sanctum) for a read-only user that has access to the devices you want in Ansible.
+3. Place [`scripts/librenms_inventory.py`](scripts/librenms_inventory.py) in your Ansible repo (`chmod +x`), configure a Semaphore **Inventory** of type *File* pointing to it, and set `LIBRENMS_URL` + `LIBRENMS_TOKEN` in the Semaphore Environment.
+
+## Run Tests
+
+```sh
+find src config routes tests -name '*.php' -exec php -l {} +
+for suite in tests/*.php; do
+    php -d zend.assertions=1 -d assert.exception=1 "$suite" || exit 1
+done
+node tests/task-script.js
+```

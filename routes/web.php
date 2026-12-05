@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Support\Facades\Route;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
+
+Route::middleware(['web', 'auth'])->group(function (): void {
+    Route::get('/device/{device}/semaphore', SemaphoreDeviceController::class)
+        ->whereNumber('device')
+        ->name('device.semaphore');
+
+    Route::get('/plugin/semaphore', SemaphoreGlobalController::class)
+        ->name('semaphore.global');
+
+    Route::post('/plugin/semaphore/device/{device}/run', [SemaphoreTaskController::class, 'runDevice'])
+        ->whereNumber('device')
+        ->name('semaphore.device.run');
+
+    Route::post('/plugin/semaphore/group/{group}/run', [SemaphoreTaskController::class, 'runGroup'])
+        ->whereNumber('group')
+        ->name('semaphore.group.run');
+
+    Route::get('/plugin/semaphore/tasks/{task}', [SemaphoreTaskController::class, 'show'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.show');
+
+    Route::post('/plugin/semaphore/tasks/{task}/stop', [SemaphoreTaskController::class, 'stop'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.stop');
+});
+
+// Opt-in dynamic Ansible inventory feed using LibreNMS's API middleware (auth:sanctum).
+// Applies per-device view authorization to every emitted host and group.
+Route::middleware(['api'])
+    ->get('/plugin/semaphore/inventory', SemaphoreInventoryController::class)
+    ->name('semaphore.inventory');

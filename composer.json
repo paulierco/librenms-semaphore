@@ -1,0 +1,22 @@
+{
+    "name": "community/librenms-semaphore",
+    "description": "LibreNMS plugin for Ansible automation via Semaphore UI — run playbooks on switches and LibreNMS device groups with live log streaming, RBAC, audit logging, and dynamic inventory.",
+    "type": "librenms-plugin",
+    "license": "GPL-3.0-or-later",
+    "require": {
+        "php": "^8.2"
+    },
+    "autoload": {
+        "psr-4": {
+            "LibreNMS\\Plugins\\Semaphore\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "LibreNMS\\Plugins\\Semaphore\\SemaphoreServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable"
+}

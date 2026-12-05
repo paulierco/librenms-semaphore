@@ -1,0 +1,32 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    // Server-side Semaphore UI base URL (e.g. https://semaphore.example.net).
+    'url' => rtrim((string) env('SEMAPHORE_URL', ''), '/'),
+    // Semaphore API bearer token (generated in Semaphore UI -> User Profile -> API Tokens).
+    'token' => (string) env('SEMAPHORE_TOKEN', ''),
+    // Default Semaphore project ID.
+    'project_id' => (int) env('SEMAPHORE_PROJECT_ID', 0),
+    // Plain HTTP is allowed ONLY when explicitly opted in for a trusted lab.
+    'allow_http' => (bool) env('SEMAPHORE_ALLOW_HTTP', false),
+    // Per-request timeout for Semaphore API calls (clamped 2-30s).
+    'timeout_seconds' => (int) env('SEMAPHORE_TIMEOUT_SECONDS', 10),
+    // Cache duration for template list metadata (clamped 0-600s).
+    'template_cache_seconds' => (int) env('SEMAPHORE_TEMPLATE_CACHE_SECONDS', 60),
+    // Register the Automation device tab in LibreNMS 26.x.
+    'device_tab' => (bool) env('SEMAPHORE_DEVICE_TAB', true),
+    // Optional comma-separated list of allowed Semaphore template IDs (empty = all templates in project).
+    'allowed_templates' => (string) env('SEMAPHORE_ALLOWED_TEMPLATES', ''),
+    // Template name keywords (comma-separated) that require typing the target name to confirm.
+    'confirm_keywords' => (string) env('SEMAPHORE_CONFIRM_KEYWORDS', 'upgrade,firmware,reboot,reload,reset,wipe,factory'),
+    // Maximum number of hosts allowed in a single LibreNMS Device Group batch run (clamped 1-200).
+    'max_group_hosts' => (int) env('SEMAPHORE_MAX_GROUP_HOSTS', 50),
+    // Optional direct link to Semaphore UI in task rows (requires browser reachability).
+    'show_direct_link' => (bool) env('SEMAPHORE_SHOW_LINK', true),
+    // Opt-in Sanctum-authenticated dynamic Ansible inventory endpoint (/plugin/semaphore/inventory).
+    'inventory_enabled' => (bool) env('SEMAPHORE_INVENTORY_ENABLED', false),
+    // How LibreNMS device hostnames map to Ansible inventory hostnames: 'hostname' or 'ip'.
+    'target_field' => (string) env('SEMAPHORE_TARGET_FIELD', 'hostname'),
+];

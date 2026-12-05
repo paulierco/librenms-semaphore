@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__.'/../src/Services/SemaphoreClient.php';
+require_once __DIR__.'/../src/Services/SemaphorePolicy.php';
+require_once __DIR__.'/../src/Services/TaskService.php';
+
+use LibreNMS\Plugins\Semaphore\Services\SemaphoreClient;
+use LibreNMS\Plugins\Semaphore\Services\TaskService;
+
+$GLOBALS['sem_cfg'] = [
+    'semaphore.url' => 'https://semaphore.example.test',
+    'semaphore.token' => 'test-token',
+    'semaphore.project_id' => 3,
+    'semaphore.template_cache_seconds' => 0,
+    'semaphore.allowed_templates' => '1,2',
+    'semaphore.confirm_keywords' => 'upgrade,reboot',
+    'semaphore.show_direct_link' => true,
+    'semaphore.max_group_hosts' => 50,
+];
+
+function config(string $key, mixed $default = null): mixed
+{
+    return $GLOBALS['sem_cfg'][$key] ?? $default;
+}
+
+function assertOk(bool $cond, string $label): void
+{
+    if (! $cond) {
+        fwrite(STDERR, "FAIL {$label}\n");
+        exit(1);
+    }
+    echo "PASS {$label}\n";
+}
+
+final class FakeSemaphoreClient extends SemaphoreClient
+{
+    /** @var list<array{method:string,path:string,payload:array<string,mixed>}> */
+    public array $calls = [];
+
+    protected function request(string $method, string $path, array $payload = []): array
+    {
+        $this->calls[] = ['method' => $method, 'path' => $path, 'payload' => $payload];
+
+        return match ("{$method} {$path}") {
+            'GET project/3/templates' => [
+                ['id' => 1, 'name' => 'Backup Config', 'description' => 'Save running config', 'playbook' => 'backup.yml', 'type' => ''],
+                ['id' => 2, 'name' => 'Upgrade Switch OS', 'description' => 'Firmware upgrade', 'playbook' => 'upgrade.yml', 'type' => 'deploy'],
+                ['id' => 9, 'name' => 'Unlisted Secret Job', 'description' => '', 'playbook' => 'secret.yml', 'type' => ''],
+            ],
+            'GET project/3/tasks/last' => [
+                ['id' => 101, 'template_id' => 1, 'status' => 'success', 'limit' => 'sw1.lan,sw2.lan', 'dry_run' => false, 'message' => '[LibreNMS:alice] group Core', 'created' => '2026-12-05T10:00:00Z'],
+                ['id' => 102, 'template_id' => 2, 'status' => 'running', 'limit' => 'sw9.lan', 'dry_run' => true, 'message' => '[LibreNMS:bob] device sw9.lan', 'created' => '2026-12-05T11:00:00Z'],
+            ],
+            'POST project/3/tasks' => [
+                'id' => 105,
+                'template_id' => $payload['template_id'],
+                'status' => 'waiting',
+                'limit' => $payload['limit'],
+                'dry_run' => $payload['dry_run'],
+                'debug' => $payload['debug'],
+                'message' => $payload['message'],
+                'created' => '2026-12-05T12:00:00Z',
+            ],
+            'GET project/3/tasks/105' => [
+                'id' => 105, 'template_id' => 2, 'status' => 'success', 'limit' => 'sw1.lan',
+                'start' => '2026-12-05T12:00:01Z', 'end' => '2026-12-05T12:00:46Z',
+            ],
+            'GET project/3/tasks/105/output' => [
+                ['time' => '2026-12-05T12:00:02Z', 'output' => "\x1B[32mPLAY [Upgrade]\x1B[0m"],
+                ['time' => '2026-12-05T12:00:45Z', 'output' => 'ok=3 changed=1 failed=0'],
+            ],
+            'POST project/3/tasks/105/stop' => [],
+            default => throw new RuntimeException("Unexpected call: {$method} {$path}"),
+        };
+    }
+}
+
+$client = new FakeSemaphoreClient();
+$service = new TaskService($client);
+
+$templates = $service->templates();
+assertOk(count($templates) === 2 && $templates[0]['id'] === 1 && $templates[1]['id'] === 2 && $templates[1]['requiresConfirm'] === true,
+    'templates() enforces allowlist and flags confirmation-required templates');
+
+$recent = $service->recentTasks($templates);
+assertOk(count($recent) === 2 && $recent[0]['template_name'] === 'Backup Config'
+    && $recent[0]['url'] === 'https://semaphore.example.test/project/3/history?t=101',
+    'recentTasks() resolves template names and Semaphore deep links');
+
+$forSw1 = TaskService::tasksForDevice((object) ['hostname' => 'sw1.lan', 'ip' => '192.0.2.1'], $recent);
+assertOk(count($forSw1) === 1 && $forSw1[0]['id'] === 101,
+    'tasksForDevice() matches host inside comma-separated group limit');
+
+$triggered = $service->trigger(2, ['sw1.lan', 'sw2.lan'], 'alice', true, false, 'Pre-check', 'group Core');
+assertOk($triggered['id'] === 105 && $triggered['limit'] === 'sw1.lan,sw2.lan'
+    && $triggered['dry_run'] === true && str_contains($triggered['message'], '[LibreNMS:alice]'),
+    'trigger() sends validated limit, dry_run, and audit message');
+
+try {
+    $service->trigger(9, ['sw1.lan'], 'alice');
+    assertOk(false, 'disallowed template ID must be rejected');
+} catch (InvalidArgumentException) {
+    assertOk(true, 'disallowed template ID rejected before API call');
+}
+
+$log = $service->taskWithOutput(105);
+assertOk($log['terminal'] === true && $log['task']['durationSeconds'] === 45
+    && $log['lines'][0]['output'] === 'PLAY [Upgrade]',
+    'taskWithOutput() computes duration, terminal flag, and strips ANSI codes');
+
+$service->stopTask(105);
+assertOk(end($client->calls)['path'] === 'project/3/tasks/105/stop',
+    'stopTask() posts to Semaphore stop endpoint');
+
+echo "All TaskService tests passed.\n";

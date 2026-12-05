@@ -1,0 +1,52 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Semaphore\Services;
+
+use App\Models\Device;
+use App\Models\Eventlog;
+use Illuminate\Support\Facades\Log;
+use LibreNMS\Enum\Severity;
+
+/**
+ * Audit trail for Semaphore automation actions in LibreNMS Eventlog and Laravel logs.
+ */
+final class AuditLogger
+{
+    public static function recordTrigger(
+        string $username,
+        string $templateName,
+        int $taskId,
+        bool $dryRun,
+        ?Device $device = null,
+        ?string $groupName = null,
+        int $hostCount = 1,
+    ): void {
+        $mode = $dryRun ? ' (dry-run)' : '';
+        $scope = $groupName !== null
+            ? "group '{$groupName}' ({$hostCount} hosts)"
+            : ($device !== null ? (string) $device->hostname : "{$hostCount} host(s)");
+        $text = "Semaphore task #{$taskId} triggered by {$username}: {$templateName}{$mode} on {$scope}";
+
+        self::write($text, $device, $taskId);
+    }
+
+    public static function recordStop(string $username, int $taskId): void
+    {
+        $text = "Semaphore task #{$taskId} stop requested by {$username}";
+        self::write($text, null, $taskId);
+    }
+
+    private static function write(string $message, ?Device $device, int $taskId): void
+    {
+        try {
+            if (class_exists(Eventlog::class) && class_exists(Severity::class)) {
+                Eventlog::log($message, $device, 'semaphore', Severity::Info, $taskId);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Semaphore plugin: failed to write LibreNMS Eventlog', ['exception' => get_class($e)]);
+        }
+        Log::info($message, ['semaphore_task_id' => $taskId]);
+    }
+}

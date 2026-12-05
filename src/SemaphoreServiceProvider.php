@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Semaphore;
+
+use App\View\Components\Device\PageTabs;
+use Illuminate\Support\ServiceProvider;
+use LibreNMS\Interfaces\Plugins\Hooks\MenuEntryHook;
+use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
+use LibreNMS\Plugins\Semaphore\Hooks\SemaphoreMenu;
+use LibreNMS\Plugins\Semaphore\Tabs\SemaphoreTab;
+
+final class SemaphoreServiceProvider extends ServiceProvider
+{
+    public const NAME = 'semaphore';
+
+    public function register(): void
+    {
+        $this->mergeConfigFrom(__DIR__.'/../config/semaphore.php', self::NAME);
+    }
+
+    public function boot(PluginManagerInterface $plugins): void
+    {
+        $this->loadViewsFrom(__DIR__.'/../resources/views', self::NAME);
+        $this->app['view']->addLocation(__DIR__.'/../resources/views');
+        $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
+
+        if (config('semaphore.device_tab', true) && class_exists(PageTabs::class) && $plugins->pluginEnabled(self::NAME)) {
+            self::registerDeviceTab();
+        }
+
+        if (class_exists(\App\Plugins\Hooks\MenuEntryHook::class) && interface_exists(MenuEntryHook::class)) {
+            $plugins->publishHook(self::NAME, MenuEntryHook::class, SemaphoreMenu::class);
+        }
+    }
+
+    /**
+     * Insert the Automation tab immediately before Notes in LibreNMS 26.x.
+     */
+    public static function registerDeviceTab(): void
+    {
+        if (! property_exists(PageTabs::class, 'tabsClasses')) {
+            return;
+        }
+
+        $tabs = PageTabs::$tabsClasses;
+        if (isset($tabs['semaphore'])) {
+            return;
+        }
+
+        $updated = [];
+        $inserted = false;
+        foreach ($tabs as $slug => $controller) {
+            if ($slug === 'notes') {
+                $updated['semaphore'] = SemaphoreTab::class;
+                $inserted = true;
+            }
+            $updated[$slug] = $controller;
+        }
+        if (! $inserted) {
+            $updated['semaphore'] = SemaphoreTab::class;
+        }
+        PageTabs::$tabsClasses = $updated;
+    }
+
+    public static function isEnabled(?PluginManagerInterface $plugins = null): bool
+    {
+        if ($plugins !== null) {
+            return $plugins->pluginEnabled(self::NAME);
+        }
+        if (class_exists(\Illuminate\Container\Container::class) && interface_exists(PluginManagerInterface::class)) {
+            $container = \Illuminate\Container\Container::getInstance();
+            if ($container->bound(PluginManagerInterface::class)) {
+                return $container->make(PluginManagerInterface::class)->pluginEnabled(self::NAME);
+            }
+        }
+
+        return true;
+    }
+
+    public static function isConfigured(): bool
+    {
+        return trim((string) config('semaphore.url', '')) !== ''
+            && trim((string) config('semaphore.token', '')) !== ''
+            && (int) config('semaphore.project_id', 0) > 0;
+    }
+}
