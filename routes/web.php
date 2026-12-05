@@ -44,6 +44,14 @@ Route::middleware(['web', 'auth'])->group(function (): void {
         ->whereNumber('task')
         ->name('semaphore.tasks.stop');
 
+    Route::delete('/plugin/semaphore/tasks/{task}', [SemaphoreTaskController::class, 'destroyTask'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.destroy');
+
+    Route::post('/plugin/semaphore/templates/{template}/stop-all', [SemaphoreTaskController::class, 'stopTemplateTasks'])
+        ->whereNumber('template')
+        ->name('semaphore.templates.stop_all');
+
     Route::get('/plugin/semaphore/history', [SemaphoreTaskController::class, 'history'])
         ->name('semaphore.history');
 
@@ -83,18 +91,27 @@ Route::middleware(['web', 'auth'])->group(function (): void {
 
     Route::post('/plugin/semaphore/repositories', [SemaphoreManageController::class, 'storeRepository'])
         ->name('semaphore.repositories.store');
+    Route::put('/plugin/semaphore/repositories/{repository}', [SemaphoreManageController::class, 'updateRepository'])
+        ->whereNumber('repository')
+        ->name('semaphore.repositories.update');
     Route::delete('/plugin/semaphore/repositories/{repository}', [SemaphoreManageController::class, 'destroyRepository'])
         ->whereNumber('repository')
         ->name('semaphore.repositories.destroy');
 
     Route::post('/plugin/semaphore/inventories', [SemaphoreManageController::class, 'storeInventory'])
         ->name('semaphore.inventories.store');
+    Route::put('/plugin/semaphore/inventories/{inventory}', [SemaphoreManageController::class, 'updateInventory'])
+        ->whereNumber('inventory')
+        ->name('semaphore.inventories.update');
     Route::delete('/plugin/semaphore/inventories/{inventory}', [SemaphoreManageController::class, 'destroyInventory'])
         ->whereNumber('inventory')
         ->name('semaphore.inventories.destroy');
 
     Route::post('/plugin/semaphore/environments', [SemaphoreManageController::class, 'storeEnvironment'])
         ->name('semaphore.environments.store');
+    Route::put('/plugin/semaphore/environments/{environment}', [SemaphoreManageController::class, 'updateEnvironment'])
+        ->whereNumber('environment')
+        ->name('semaphore.environments.update');
     Route::delete('/plugin/semaphore/environments/{environment}', [SemaphoreManageController::class, 'destroyEnvironment'])
         ->whereNumber('environment')
         ->name('semaphore.environments.destroy');
@@ -104,6 +121,28 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::delete('/plugin/semaphore/keys/{key}', [SemaphoreManageController::class, 'destroyKey'])
         ->whereNumber('key')
         ->name('semaphore.keys.destroy');
+
+    Route::post('/plugin/semaphore/integrations', [SemaphoreManageController::class, 'storeIntegration'])
+        ->name('semaphore.integrations.store');
+    Route::delete('/plugin/semaphore/integrations/{integration}', [SemaphoreManageController::class, 'destroyIntegration'])
+        ->whereNumber('integration')
+        ->name('semaphore.integrations.destroy');
+
+    Route::put('/plugin/semaphore/project', [SemaphoreManageController::class, 'updateProject'])
+        ->name('semaphore.project.update');
+    Route::post('/plugin/semaphore/projects', [SemaphoreManageController::class, 'storeProject'])
+        ->name('semaphore.projects.store');
+    Route::post('/plugin/semaphore/projects/restore', [SemaphoreManageController::class, 'restoreProject'])
+        ->name('semaphore.projects.restore');
+
+    Route::post('/plugin/semaphore/users', [SemaphoreManageController::class, 'storeProjectUser'])
+        ->name('semaphore.users.store');
+    Route::put('/plugin/semaphore/users/{user}', [SemaphoreManageController::class, 'updateProjectUser'])
+        ->whereNumber('user')
+        ->name('semaphore.users.update');
+    Route::delete('/plugin/semaphore/users/{user}', [SemaphoreManageController::class, 'destroyProjectUser'])
+        ->whereNumber('user')
+        ->name('semaphore.users.destroy');
 });
 
 // Opt-in dynamic Ansible inventory feed using LibreNMS's API middleware (auth:sanctum).

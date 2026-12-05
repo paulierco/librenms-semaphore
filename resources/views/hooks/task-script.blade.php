@@ -1278,15 +1278,23 @@
         });
     }
 
-    // Full Project & Template Management CRUD (v0.6.0).
+    // Full Project & Template Management CRUD (v0.6.0 & v0.7.0).
     const manageUrls = {
         templates: root.dataset.semManageTemplatesUrl || '',
         views: root.dataset.semManageViewsUrl || '',
         repositories: root.dataset.semManageRepositoriesUrl || '',
         inventories: root.dataset.semManageInventoriesUrl || '',
         environments: root.dataset.semManageEnvironmentsUrl || '',
-        keys: root.dataset.semManageKeysUrl || ''
+        keys: root.dataset.semManageKeysUrl || '',
+        integrations: root.dataset.semManageIntegrationsUrl || '',
+        users: root.dataset.semManageUsersUrl || ''
     };
+    const projectUpdateUrl = root.dataset.semManageProjectUrl || '';
+    const projectsCreateUrl = root.dataset.semManageProjectsUrl || '';
+    const projectRestoreUrl = root.dataset.semManageRestoreUrl || '';
+    const taskDeleteUrlTpl = root.dataset.semTaskDeleteUrlTemplate || '';
+    const tplStopAllUrlTpl = root.dataset.semTplStopAllUrlTemplate || '';
+    const projOk = root.querySelector('[data-sem-proj-ok]');
     function reloadSoon() {
         if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
             setTimeout(() => window.location.reload(), 400);
@@ -1305,33 +1313,194 @@
         syncKeyFields();
     }
 
-    // Generic Create Resource forms (repositories, inventories, environments, keys).
+    // Generic Create / Edit Resource forms (repositories, inventories, environments, keys, integrations, users).
     const projErr = root.querySelector('[data-sem-proj-err]');
+    root.querySelectorAll('[data-sem-edit-resource]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const resType = btn.dataset.semEditResource || '';
+            const details = root.querySelector('[data-sem-resource-details="' + resType + '"]');
+            const rForm = root.querySelector('[data-sem-create-resource="' + resType + '"]');
+            const summary = root.querySelector('[data-sem-resource-summary="' + resType + '"]');
+            const submit = root.querySelector('[data-sem-resource-submit="' + resType + '"]');
+            if (!rForm) return;
+            let item = {};
+            try { item = JSON.parse(btn.dataset.semEditPayload || '{}'); } catch (e) { item = {}; }
+            if (details) details.open = true;
+            const editEl = rForm.querySelector('input[name="edit_id"]');
+            if (editEl) editEl.value = String(item.id || 0);
+            ['name', 'git_url', 'git_branch', 'type'].forEach(k => {
+                const el = rForm.querySelector('[name="' + k + '"]');
+                if (el && item[k] !== undefined) el.value = String(item[k]);
+            });
+            if (summary) summary.textContent = 'Edit #' + (item.id || '') + ' — ' + (item.name || resType);
+            if (submit) submit.textContent = 'Save changes';
+        });
+    });
+
     root.querySelectorAll('[data-sem-create-resource]').forEach(rForm => {
         rForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             const resType = rForm.dataset.semCreateResource || '';
-            const url = manageUrls[resType] || '';
-            if (!url) return;
+            const base = manageUrls[resType] || '';
+            if (!base) return;
             if (projErr) { projErr.hidden = true; projErr.textContent = ''; }
+            if (projOk) { projOk.hidden = true; projOk.textContent = ''; }
             const payload = { project_id: projectId };
+            let editId = 0;
             rForm.querySelectorAll('input,select,textarea').forEach(el => {
-                if (el.name) payload[el.name] = el.value;
+                if (!el.name) return;
+                if (el.name === 'edit_id') { editId = Number(el.value || 0); return; }
+                payload[el.name] = el.value;
             });
+            const url = editId > 0 ? (base + '/' + editId) : base;
+            const method = editId > 0 ? 'PUT' : 'POST';
             try {
                 const res = await fetch(withProject(url), {
-                    method: 'POST',
+                    method,
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
                     body: JSON.stringify(payload)
                 });
                 const data = await res.json();
                 if (!res.ok || !data.ok) {
-                    if (projErr) { projErr.textContent = data.error || ('Failed to create ' + resType); projErr.hidden = false; }
+                    if (projErr) { projErr.textContent = data.error || ('Failed to save ' + resType); projErr.hidden = false; }
                     return;
                 }
                 reloadSoon();
             } catch (err) {
                 if (projErr) { projErr.textContent = 'Request error: ' + String(err); projErr.hidden = false; }
+            }
+        });
+    });
+
+    // Project settings update, project create, and project restore from JSON.
+    const updateProjForm = root.querySelector('[data-sem-update-project-form]');
+    if (updateProjForm && projectUpdateUrl) {
+        updateProjForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (projErr) { projErr.hidden = true; projErr.textContent = ''; }
+            const g = s => { const el = updateProjForm.querySelector(s); return el ? el.value : ''; };
+            const alertEl = updateProjForm.querySelector('input[name="alert"]');
+            const res = await fetch(withProject(projectUpdateUrl), {
+                method: 'PUT',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify({
+                    project_id: projectId,
+                    name: g('input[name="name"]'),
+                    max_parallel_tasks: Number(g('input[name="max_parallel_tasks"]') || 0),
+                    alert_chat: g('input[name="alert_chat"]'),
+                    alert: !!(alertEl && alertEl.checked)
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                if (projErr) { projErr.textContent = data.error || 'Failed to update project settings.'; projErr.hidden = false; }
+                return;
+            }
+            if (projOk) { projOk.textContent = 'Project settings updated in Semaphore.'; projOk.hidden = false; }
+            reloadSoon();
+        });
+    }
+    const createProjForm = root.querySelector('[data-sem-create-project-form]');
+    if (createProjForm && projectsCreateUrl) {
+        createProjForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (projErr) { projErr.hidden = true; projErr.textContent = ''; }
+            const nEl = createProjForm.querySelector('input[name="name"]');
+            const mEl = createProjForm.querySelector('input[name="max_parallel_tasks"]');
+            const res = await fetch(projectsCreateUrl, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify({ name: nEl ? nEl.value : '', max_parallel_tasks: Number(mEl ? mEl.value : 0) })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                if (projErr) { projErr.textContent = data.error || 'Failed to create project.'; projErr.hidden = false; }
+                return;
+            }
+            if (projOk) { projOk.textContent = 'Created Semaphore project #' + (data.project ? data.project.id : '?') + '.'; projOk.hidden = false; }
+            reloadSoon();
+        });
+    }
+    const restoreProjForm = root.querySelector('[data-sem-restore-project-form]');
+    if (restoreProjForm && projectRestoreUrl) {
+        restoreProjForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (projErr) { projErr.hidden = true; projErr.textContent = ''; }
+            const jEl = restoreProjForm.querySelector('textarea[name="backup_json"]');
+            const res = await fetch(projectRestoreUrl, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify({ backup_json: jEl ? jEl.value : '' })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                if (projErr) { projErr.textContent = data.error || 'Failed to restore project.'; projErr.hidden = false; }
+                return;
+            }
+            if (projOk) { projOk.textContent = 'Restored Semaphore project #' + (data.project ? data.project.id : '?') + '!'; projOk.hidden = false; }
+            reloadSoon();
+        });
+    }
+
+    // Inline project team role switcher.
+    root.querySelectorAll('[data-sem-user-role]').forEach(sel => {
+        sel.addEventListener('change', async () => {
+            const uid = Number(sel.dataset.semUserRole || 0);
+            if (!uid || !manageUrls.users) return;
+            const res = await fetch(withProject(manageUrls.users + '/' + uid), {
+                method: 'PUT',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify({ project_id: projectId, role: sel.value })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                if (projErr) { projErr.textContent = data.error || 'Failed to update role.'; projErr.hidden = false; }
+            } else if (projOk) {
+                projOk.textContent = 'Updated role for user #' + uid + ' to ' + sel.value + '.';
+                projOk.hidden = false;
+            }
+        });
+    });
+
+    // Delete individual task from history & Emergency Stop All running tasks for a template.
+    root.querySelectorAll('[data-sem-delete-task]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const tid = Number(btn.dataset.semDeleteTask || 0);
+            if (!tid || !taskDeleteUrlTpl) return;
+            if (typeof confirm === 'function' && !confirm('Delete Semaphore task #' + tid + ' from history?')) return;
+            btn.disabled = true;
+            const res = await fetch(withProject(taskDeleteUrlTpl.replace('999999', String(tid))), {
+                method: 'DELETE',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+                const tr = btn.closest ? btn.closest('tr') : null;
+                if (tr && typeof tr.remove === 'function') tr.remove();
+            } else {
+                btn.disabled = false;
+            }
+        });
+    });
+    root.querySelectorAll('[data-sem-stop-all-tpl]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const tplId = Number(btn.dataset.semStopAllTpl || 0);
+            const label = btn.dataset.semStopAllLabel || ('#' + tplId);
+            if (!tplId || !tplStopAllUrlTpl) return;
+            if (typeof confirm === 'function' && !confirm('Stop ALL currently running tasks for "' + label + '"?')) return;
+            btn.disabled = true;
+            try {
+                const res = await fetch(withProject(tplStopAllUrlTpl.replace('999999', String(tplId))), {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({ project_id: projectId })
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    refreshHistory();
+                }
+            } finally {
+                btn.disabled = false;
             }
         });
     });

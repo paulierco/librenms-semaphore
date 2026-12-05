@@ -6,8 +6,13 @@
     $integrations = $projectInfo['integrations'] ?? [];
     $runners = $projectInfo['runners'] ?? [];
     $sysInfo = $projectInfo['system'] ?? ['version' => '', 'ansible' => ''];
+    $projMeta = $projectInfo['project'] ?? ['id' => 0, 'name' => '', 'alert' => false, 'alert_chat' => '', 'max_parallel_tasks' => 0];
+    $projUsers = $projectInfo['users'] ?? [];
+    $currentRole = (string) ($projectInfo['currentRole'] ?? '');
+    $secretStorages = $projectInfo['secretStorages'] ?? [];
+    $tplList = $templates ?? [];
     $tplNames = [];
-    foreach (($templates ?? []) as $t) {
+    foreach ($tplList as $t) {
         $tplNames[(int) ($t['id'] ?? 0)] = (string) ($t['name'] ?? '');
     }
     $backupProjectId = (int) ($activeProjectId ?? 0);
@@ -17,19 +22,57 @@
     @if(!empty($canRun) && $backupProjectId > 0)
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;padding:10px 12px;border:1px solid var(--sem-border);border-radius:7px;background:var(--sem-stripe)">
             <div style="font-size:12px">
-                <strong>Project Backup</strong>
-                <span class="sem-sub" style="margin-left:6px">Download a Semaphore JSON snapshot of this project (admin-only, uncached).</span>
+                <strong>Project: {{ ($projMeta['name'] ?? '') !== '' ? $projMeta['name'] : '#'.$backupProjectId }}</strong>
+                @if($currentRole !== '')<span class="sem-badge sem-badge-muted" style="margin-left:6px">API role: {{ $currentRole }}</span>@endif
+                @if((int) ($projMeta['max_parallel_tasks'] ?? 0) > 0)
+                    <span class="sem-sub" style="margin-left:6px">Max parallel tasks: <code>{{ $projMeta['max_parallel_tasks'] }}</code></span>
+                @endif
             </div>
-            <a href="{{ route('semaphore.backup', ['project' => $backupProjectId]) }}" class="btn btn-default btn-xs" data-sem-backup-btn>
-                <i class="fa fa-download"></i> Download Project Backup (JSON)
-            </a>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                <a href="{{ route('semaphore.backup', ['project' => $backupProjectId]) }}" class="btn btn-default btn-xs" data-sem-backup-btn>
+                    <i class="fa fa-download"></i> Download Backup (JSON)
+                </a>
+            </div>
         </div>
     @endif
+
+    @if($allowManage && $backupProjectId > 0)
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:10px">
+            <details style="border:1px solid var(--sem-border);border-radius:7px;padding:8px 12px;background:var(--sem-stripe);font-size:12px">
+                <summary style="cursor:pointer;font-weight:600">Project Settings (parallel limit &amp; alerts)</summary>
+                <form data-sem-update-project-form style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                    <input name="name" type="text" required maxlength="100" value="{{ $projMeta['name'] ?? '' }}" class="form-control input-sm" placeholder="Project name">
+                    <input name="max_parallel_tasks" type="number" min="0" max="100" value="{{ (int) ($projMeta['max_parallel_tasks'] ?? 0) }}" class="form-control input-sm" placeholder="Max parallel tasks (0 = unlimited)">
+                    <input name="alert_chat" type="text" maxlength="120" value="{{ $projMeta['alert_chat'] ?? '' }}" class="form-control input-sm" placeholder="Alert chat ID (optional)">
+                    <label style="font-weight:normal;margin:0"><input type="checkbox" name="alert" value="1" @checked(!empty($projMeta['alert']))> Enable Semaphore task alerts</label>
+                    <button type="submit" class="btn btn-primary btn-xs">Save project settings</button>
+                </form>
+            </details>
+            <details style="border:1px solid var(--sem-border);border-radius:7px;padding:8px 12px;background:var(--sem-stripe);font-size:12px">
+                <summary style="cursor:pointer;font-weight:600">+ Create New Project / Restore Backup</summary>
+                <form data-sem-create-project-form style="margin-top:8px;display:flex;flex-direction:column;gap:6px;padding-bottom:8px;border-bottom:1px solid var(--sem-border)">
+                    <input name="name" type="text" required maxlength="100" class="form-control input-sm" placeholder="New project name">
+                    <input name="max_parallel_tasks" type="number" min="0" max="100" value="0" class="form-control input-sm" placeholder="Max parallel tasks (0 = unlimited)">
+                    <button type="submit" class="btn btn-primary btn-xs">Create project</button>
+                </form>
+                <form data-sem-restore-project-form style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                    <textarea name="backup_json" rows="2" required class="form-control input-sm" placeholder="Paste Semaphore project backup JSON here…"></textarea>
+                    <button type="submit" class="btn btn-default btn-xs">Restore project from JSON</button>
+                </form>
+            </details>
+        </div>
+    @endif
+
+    <div class="alert alert-success" data-sem-proj-ok hidden style="margin:10px 0 0;padding:6px 10px;font-size:12px"></div>
     <div class="alert alert-danger" data-sem-proj-err hidden style="margin:10px 0 0;padding:6px 10px;font-size:12px"></div>
+
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px">
         <div style="border:1px solid var(--sem-border);border-radius:7px;padding:12px 14px;background:var(--sem-stripe)">
             <strong style="font-size:12px">Repositories ({{ count($repos) }})</strong>
             @forelse($repos as $repo)
+                @php
+                    $repoEditJson = json_encode(['id' => $repo['id'], 'name' => $repo['name'], 'git_url' => $repo['git_url'], 'git_branch' => $repo['git_branch']], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                @endphp
                 <div style="margin-top:8px;font-size:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
                     <div>
                         <div><strong>{{ $repo['name'] ?: 'Repository #'.$repo['id'] }}</strong></div>
@@ -37,16 +80,20 @@
                         @if($repo['git_branch'] !== '')<div class="sem-sub">Branch: <code>{{ $repo['git_branch'] }}</code></div>@endif
                     </div>
                     @if($allowManage)
-                        <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="repositories" data-sem-del-id="{{ $repo['id'] }}" data-sem-del-label="{{ $repo['name'] }}" title="Delete repository">&times;</button>
+                        <span style="white-space:nowrap">
+                            <button type="button" class="btn btn-link btn-xs" style="padding:0 4px" data-sem-edit-resource="repositories" data-sem-edit-payload="{{ $repoEditJson }}" title="Edit repository">Edit</button>
+                            <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="repositories" data-sem-del-id="{{ $repo['id'] }}" data-sem-del-label="{{ $repo['name'] }}" title="Delete repository">&times;</button>
+                        </span>
                     @endif
                 </div>
             @empty
                 <div class="sem-sub" style="margin-top:6px">No repositories returned.</div>
             @endforelse
             @if($allowManage)
-                <details style="margin-top:10px;font-size:12px">
-                    <summary style="cursor:pointer;font-weight:600">+ Add Repository</summary>
+                <details style="margin-top:10px;font-size:12px" data-sem-resource-details="repositories">
+                    <summary style="cursor:pointer;font-weight:600" data-sem-resource-summary="repositories">+ Add Repository</summary>
                     <form data-sem-create-resource="repositories" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                        <input type="hidden" name="edit_id" value="0">
                         <input name="name" type="text" required maxlength="100" class="form-control input-sm" placeholder="Name (e.g. Network Playbooks)">
                         <input name="git_url" type="text" required maxlength="300" class="form-control input-sm" placeholder="Git URL or local path">
                         <input name="git_branch" type="text" maxlength="120" value="main" class="form-control input-sm" placeholder="Branch (e.g. main)">
@@ -57,7 +104,7 @@
                                 <option value="0">— Create a Key Store entry first —</option>
                             @endforelse
                         </select>
-                        <button type="submit" class="btn btn-primary btn-xs">Create repository</button>
+                        <button type="submit" class="btn btn-primary btn-xs" data-sem-resource-submit="repositories">Create repository</button>
                     </form>
                 </details>
             @endif
@@ -66,22 +113,29 @@
         <div style="border:1px solid var(--sem-border);border-radius:7px;padding:12px 14px;background:var(--sem-stripe)">
             <strong style="font-size:12px">Inventories ({{ count($invs) }})</strong>
             @forelse($invs as $inv)
+                @php
+                    $invEditJson = json_encode(['id' => $inv['id'], 'name' => $inv['name'], 'type' => $inv['type']], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                @endphp
                 <div style="margin-top:8px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:6px">
                     <div>
                         <strong>{{ $inv['name'] ?: 'Inventory #'.$inv['id'] }}</strong>
                         @if($inv['type'] !== '')<span class="sem-badge sem-badge-muted" style="margin-left:4px">{{ $inv['type'] }}</span>@endif
                     </div>
                     @if($allowManage)
-                        <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="inventories" data-sem-del-id="{{ $inv['id'] }}" data-sem-del-label="{{ $inv['name'] }}" title="Delete inventory">&times;</button>
+                        <span style="white-space:nowrap">
+                            <button type="button" class="btn btn-link btn-xs" style="padding:0 4px" data-sem-edit-resource="inventories" data-sem-edit-payload="{{ $invEditJson }}" title="Edit inventory">Edit</button>
+                            <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="inventories" data-sem-del-id="{{ $inv['id'] }}" data-sem-del-label="{{ $inv['name'] }}" title="Delete inventory">&times;</button>
+                        </span>
                     @endif
                 </div>
             @empty
                 <div class="sem-sub" style="margin-top:6px">No inventories returned.</div>
             @endforelse
             @if($allowManage)
-                <details style="margin-top:10px;font-size:12px">
-                    <summary style="cursor:pointer;font-weight:600">+ Add Inventory</summary>
+                <details style="margin-top:10px;font-size:12px" data-sem-resource-details="inventories">
+                    <summary style="cursor:pointer;font-weight:600" data-sem-resource-summary="inventories">+ Add Inventory</summary>
                     <form data-sem-create-resource="inventories" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                        <input type="hidden" name="edit_id" value="0">
                         <input name="name" type="text" required maxlength="100" class="form-control input-sm" placeholder="Inventory name">
                         <select name="type" class="form-control input-sm">
                             <option value="static">Static (INI)</option>
@@ -96,7 +150,7 @@
                                 <option value="0">— Create a Key Store entry first —</option>
                             @endforelse
                         </select>
-                        <button type="submit" class="btn btn-primary btn-xs">Create inventory</button>
+                        <button type="submit" class="btn btn-primary btn-xs" data-sem-resource-submit="inventories">Create inventory</button>
                     </form>
                 </details>
             @endif
@@ -106,23 +160,30 @@
             <strong style="font-size:12px">Variable Groups ({{ count($envs) }})</strong>
             <div class="sem-sub">Names only — secret values are never exposed by this plugin.</div>
             @forelse($envs as $env)
+                @php
+                    $envEditJson = json_encode(['id' => $env['id'], 'name' => $env['name']], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                @endphp
                 <div style="margin-top:6px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:6px">
                     <strong>{{ $env['name'] ?: 'Environment #'.$env['id'] }}</strong>
                     @if($allowManage)
-                        <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="environments" data-sem-del-id="{{ $env['id'] }}" data-sem-del-label="{{ $env['name'] }}" title="Delete variable group">&times;</button>
+                        <span style="white-space:nowrap">
+                            <button type="button" class="btn btn-link btn-xs" style="padding:0 4px" data-sem-edit-resource="environments" data-sem-edit-payload="{{ $envEditJson }}" title="Overwrite variable group">Edit</button>
+                            <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="environments" data-sem-del-id="{{ $env['id'] }}" data-sem-del-label="{{ $env['name'] }}" title="Delete variable group">&times;</button>
+                        </span>
                     @endif
                 </div>
             @empty
                 <div class="sem-sub" style="margin-top:6px">No variable groups returned.</div>
             @endforelse
             @if($allowManage)
-                <details style="margin-top:10px;font-size:12px">
-                    <summary style="cursor:pointer;font-weight:600">+ Add Variable Group</summary>
+                <details style="margin-top:10px;font-size:12px" data-sem-resource-details="environments">
+                    <summary style="cursor:pointer;font-weight:600" data-sem-resource-summary="environments">+ Add Variable Group</summary>
                     <form data-sem-create-resource="environments" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                        <input type="hidden" name="edit_id" value="0">
                         <input name="name" type="text" required maxlength="100" class="form-control input-sm" placeholder="Variable group name">
                         <textarea name="json" rows="2" class="form-control input-sm" placeholder='Extra vars JSON: {"ansible_network_os":"routeros"}'>{}</textarea>
                         <textarea name="env" rows="2" class="form-control input-sm" placeholder='Env vars JSON: {}'>{}</textarea>
-                        <button type="submit" class="btn btn-primary btn-xs">Create variable group</button>
+                        <button type="submit" class="btn btn-primary btn-xs" data-sem-resource-submit="environments">Create variable group</button>
                     </form>
                 </details>
             @endif
@@ -171,17 +232,77 @@
                     $intgTplId = (int) ($intg['template_id'] ?? 0);
                     $intgTplName = $tplNames[$intgTplId] ?? ($intgTplId > 0 ? 'Template #'.$intgTplId : '');
                 @endphp
-                <div style="margin-top:6px;font-size:12px">
-                    <strong>{{ $intg['name'] ?: 'Integration #'.$intg['id'] }}</strong>
-                    @if($intgTplName !== '')<div class="sem-sub">Template: {{ $intgTplName }}</div>@endif
+                <div style="margin-top:6px;font-size:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:6px">
+                    <div>
+                        <strong>{{ $intg['name'] ?: 'Integration #'.$intg['id'] }}</strong>
+                        @if($intgTplName !== '')<div class="sem-sub">Template: {{ $intgTplName }}</div>@endif
+                    </div>
+                    @if($allowManage)
+                        <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="integrations" data-sem-del-id="{{ $intg['id'] }}" data-sem-del-label="{{ $intg['name'] }}" title="Delete integration">&times;</button>
+                    @endif
                 </div>
             @empty
                 <div class="sem-sub" style="margin-top:6px">No webhook integrations configured.</div>
             @endforelse
+            @if($allowManage && count($tplList) > 0)
+                <details style="margin-top:10px;font-size:12px">
+                    <summary style="cursor:pointer;font-weight:600">+ Add Webhook Integration</summary>
+                    <form data-sem-create-resource="integrations" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                        <input name="name" type="text" required maxlength="100" class="form-control input-sm" placeholder="Integration name (e.g. LibreNMS Alert Hook)">
+                        <select name="template_id" required class="form-control input-sm">
+                            @foreach($tplList as $t)
+                                <option value="{{ $t['id'] }}">{{ $t['name'] }}</option>
+                            @endforeach
+                        </select>
+                        <button type="submit" class="btn btn-primary btn-xs">Create integration</button>
+                    </form>
+                </details>
+            @endif
         </div>
 
         <div style="border:1px solid var(--sem-border);border-radius:7px;padding:12px 14px;background:var(--sem-stripe)">
-            <strong style="font-size:12px">System &amp; Runners ({{ count($runners) }})</strong>
+            <strong style="font-size:12px">Project Team ({{ count($projUsers) }})</strong>
+            @forelse($projUsers as $pu)
+                <div style="margin-top:6px;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:6px">
+                    <div>
+                        <strong>{{ $pu['name'] ?: ($pu['username'] ?: 'User #'.$pu['id']) }}</strong>
+                        @if($pu['username'] !== '')<span class="sem-sub">({{ $pu['username'] }})</span>@endif
+                    </div>
+                    <div style="display:inline-flex;align-items:center;gap:4px">
+                        @if($allowManage && (int) $pu['id'] > 0)
+                            <select class="form-control input-sm" style="height:22px;padding:0 4px;font-size:11px;width:auto" data-sem-user-role="{{ $pu['id'] }}">
+                                @foreach(['owner', 'manager', 'task_runner', 'guest'] as $rOpt)
+                                    <option value="{{ $rOpt }}" @selected($pu['role'] === $rOpt)>{{ $rOpt }}</option>
+                                @endforeach
+                            </select>
+                            <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0" data-sem-del-resource="users" data-sem-del-id="{{ $pu['id'] }}" data-sem-del-label="{{ $pu['username'] ?: 'User #'.$pu['id'] }}" title="Remove member">&times;</button>
+                        @else
+                            <span class="sem-badge sem-badge-muted">{{ $pu['role'] ?: 'member' }}</span>
+                        @endif
+                    </div>
+                </div>
+            @empty
+                <div class="sem-sub" style="margin-top:6px">No project team members returned.</div>
+            @endforelse
+            @if($allowManage)
+                <details style="margin-top:10px;font-size:12px">
+                    <summary style="cursor:pointer;font-weight:600">+ Add Team Member</summary>
+                    <form data-sem-create-resource="users" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
+                        <input name="user_id" type="number" min="1" required class="form-control input-sm" placeholder="Semaphore User ID">
+                        <select name="role" class="form-control input-sm">
+                            <option value="task_runner">task_runner</option>
+                            <option value="manager">manager</option>
+                            <option value="owner">owner</option>
+                            <option value="guest">guest</option>
+                        </select>
+                        <button type="submit" class="btn btn-primary btn-xs">Add member</button>
+                    </form>
+                </details>
+            @endif
+        </div>
+
+        <div style="border:1px solid var(--sem-border);border-radius:7px;padding:12px 14px;background:var(--sem-stripe)">
+            <strong style="font-size:12px">System, Runners &amp; Secret Storages</strong>
             @if(($sysInfo['version'] ?? '') !== '' || ($sysInfo['ansible'] ?? '') !== '')
                 <div class="sem-sub" style="margin-top:4px">
                     @if(($sysInfo['version'] ?? '') !== '')Semaphore <code>{{ $sysInfo['version'] }}</code>@endif
@@ -199,6 +320,17 @@
             @empty
                 <div class="sem-sub" style="margin-top:6px">Built-in local Semaphore runner (no remote runners configured).</div>
             @endforelse
+            @if(count($secretStorages) > 0)
+                <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--sem-border)">
+                    <strong style="font-size:11px">Secret Storages ({{ count($secretStorages) }})</strong>
+                    @foreach($secretStorages as $ss)
+                        <div style="margin-top:4px;font-size:12px">
+                            <strong>{{ $ss['name'] ?: 'Storage #'.$ss['id'] }}</strong>
+                            @if(($ss['type'] ?? '') !== '')<span class="sem-badge sem-badge-muted" style="margin-left:4px">{{ $ss['type'] }}</span>@endif
+                        </div>
+                    @endforeach
+                </div>
+            @endif
         </div>
     </div>
 </div>

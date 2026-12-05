@@ -49,6 +49,8 @@
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
      data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
      data-sem-stop-url-template="{{ route('semaphore.tasks.stop', ['task' => 999999]) }}"
+     data-sem-task-delete-url-template="{{ route('semaphore.tasks.destroy', ['task' => 999999]) }}"
+     data-sem-tpl-stop-all-url-template="{{ route('semaphore.templates.stop_all', ['template' => 999999]) }}"
      data-sem-schedule-create-url="{{ route('semaphore.schedules.store') }}"
      data-sem-schedule-url-template="{{ route('semaphore.schedules.toggle', ['schedule' => 999999]) }}"
      data-sem-schedule-delete-url-template="{{ route('semaphore.schedules.destroy', ['schedule' => 999999]) }}"
@@ -59,6 +61,11 @@
      data-sem-manage-inventories-url="{{ route('semaphore.inventories.store') }}"
      data-sem-manage-environments-url="{{ route('semaphore.environments.store') }}"
      data-sem-manage-keys-url="{{ route('semaphore.keys.store') }}"
+     data-sem-manage-integrations-url="{{ route('semaphore.integrations.store') }}"
+     data-sem-manage-project-url="{{ route('semaphore.project.update') }}"
+     data-sem-manage-projects-url="{{ route('semaphore.projects.store') }}"
+     data-sem-manage-restore-url="{{ route('semaphore.projects.restore') }}"
+     data-sem-manage-users-url="{{ route('semaphore.users.store') }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
     <style>
@@ -461,6 +468,9 @@
                                                 @endif
                                                 @if(!empty($task['url']))
                                                     <a href="{{ $task['url'] }}" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs">Semaphore</a>
+                                                @endif
+                                                @if($canRun)
+                                                    <button type="button" class="btn btn-link btn-xs" style="color:#b42318;padding:0 4px" data-sem-delete-task="{{ $task['id'] }}" title="Delete task from Semaphore history">&times;</button>
                                                 @endif
                                             </td>
                                         </tr>

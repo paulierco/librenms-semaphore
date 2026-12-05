@@ -370,6 +370,24 @@ final class TaskService
         $this->client->post("project/{$proj}/tasks/{$taskId}/stop");
     }
 
+    public function deleteTask(int $taskId, ?int $projectId = null): void
+    {
+        if ($taskId <= 0) {
+            throw new InvalidArgumentException('Invalid task ID.');
+        }
+        $proj = $this->resolveProjectId($projectId);
+        $this->client->delete("project/{$proj}/tasks/{$taskId}");
+    }
+
+    public function stopTemplateTasks(int $templateId, ?int $projectId = null): void
+    {
+        if ($templateId <= 0 || ! SemaphorePolicy::isTemplateAllowed($templateId)) {
+            throw new InvalidArgumentException('Selected template is not allowed.');
+        }
+        $proj = $this->resolveProjectId($projectId);
+        $this->client->post("project/{$proj}/templates/{$templateId}/stop_all_tasks");
+    }
+
     /**
      * Fetch Semaphore cron schedules for a project.
      * @param list<array<string,mixed>> $templates
@@ -579,6 +597,39 @@ final class TaskService
             'ansible' => trim((string) ($rawInfo['ansible'] ?? '')),
         ];
 
+        $rawProj = $safeGet("project/{$proj}");
+        $project = [
+            'id' => (int) ($rawProj['id'] ?? $proj),
+            'name' => trim((string) ($rawProj['name'] ?? '')),
+            'alert' => ! empty($rawProj['alert']),
+            'alert_chat' => trim((string) ($rawProj['alert_chat'] ?? '')),
+            'max_parallel_tasks' => (int) ($rawProj['max_parallel_tasks'] ?? 0),
+        ];
+
+        $users = [];
+        foreach ($safeGet("project/{$proj}/users") as $u) {
+            if (! is_array($u)) { continue; }
+            $users[] = [
+                'id' => (int) ($u['id'] ?? 0),
+                'name' => trim((string) ($u['name'] ?? '')),
+                'username' => trim((string) ($u['username'] ?? '')),
+                'role' => trim((string) ($u['role'] ?? '')),
+            ];
+        }
+
+        $rawRole = $safeGet("project/{$proj}/role");
+        $currentRole = trim((string) ($rawRole['role'] ?? ''));
+
+        $secretStorages = [];
+        foreach ($safeGet("project/{$proj}/secret_storages") as $ss) {
+            if (! is_array($ss)) { continue; }
+            $secretStorages[] = [
+                'id' => (int) ($ss['id'] ?? 0),
+                'name' => trim((string) ($ss['name'] ?? '')),
+                'type' => trim((string) ($ss['type'] ?? '')),
+            ];
+        }
+
         return [
             'repositories' => $repos,
             'inventories' => $inventories,
@@ -587,6 +638,10 @@ final class TaskService
             'integrations' => $integrations,
             'runners' => $runners,
             'system' => $system,
+            'project' => $project,
+            'users' => $users,
+            'currentRole' => $currentRole,
+            'secretStorages' => $secretStorages,
         ];
     }
 

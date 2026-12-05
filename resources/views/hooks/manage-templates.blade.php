@@ -137,6 +137,7 @@
                             <td>
                                 @if(!empty($canManage))
                                     <button type="button" class="btn btn-default btn-xs" data-sem-edit-tpl="{{ $t['id'] }}">Edit</button>
+                                    <button type="button" class="btn btn-warning btn-xs" data-sem-stop-all-tpl="{{ $t['id'] }}" data-sem-stop-all-label="{{ $t['name'] }}" title="Stop all currently running tasks for this template">Stop all</button>
                                     <button type="button" class="btn btn-danger btn-xs" data-sem-del-resource="templates" data-sem-del-id="{{ $t['id'] }}" data-sem-del-label="{{ $t['name'] }}">Delete</button>
                                 @else
                                     <span class="text-muted">Read-only</span>

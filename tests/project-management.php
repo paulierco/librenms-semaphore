@@ -60,6 +60,17 @@ final class FakeManageClient extends SemaphoreClient
             'DELETE project/3/environment/6' => [],
             'POST project/3/keys' => ['id' => 7, 'name' => $payload['name'], 'type' => $payload['type'], 'ssh' => ['private_key' => 'SECRET']],
             'DELETE project/3/keys/7' => [],
+            'PUT project/3/repositories/4' => [],
+            'PUT project/3/inventory/5' => [],
+            'PUT project/3/environment/6' => [],
+            'POST project/3/integrations' => ['id' => 8, 'name' => $payload['name'], 'template_id' => $payload['template_id']],
+            'DELETE project/3/integrations/8' => [],
+            'PUT project/3' => [],
+            'POST projects' => ['id' => 10, 'name' => $payload['name']],
+            'POST projects/restore' => ['id' => 11, 'name' => 'Restored Switches'],
+            'POST project/3/users' => [],
+            'PUT project/3/users/42' => [],
+            'DELETE project/3/users/42' => [],
             default => throw new RuntimeException("Unexpected call: {$method} {$path}"),
         };
     }
@@ -138,4 +149,40 @@ assertOk($key['id'] === 7 && $key['type'] === 'ssh' && ! array_key_exists('ssh',
 $mgmt->deleteKey(7, 3);
 assertOk(end($client->calls)['path'] === 'project/3/keys/7', 'deleteKey() deletes Semaphore key');
 
-echo "All ProjectManagementService v0.6.0 tests passed.\n";
+// 7. v0.7.0 Repository / Inventory / Environment updates.
+$updRepo = $mgmt->updateRepository(4, ['name' => 'Net Repo v2', 'git_url' => 'https://git.example/net.git', 'git_branch' => 'release', 'ssh_key_id' => 7], 3);
+assertOk($updRepo['git_branch'] === 'release' && end($client->calls)['method'] === 'PUT', 'updateRepository() updates repo branch via PUT');
+$updInv = $mgmt->updateInventory(5, ['name' => 'Switches v2', 'type' => 'static', 'inventory' => "[sw]\nsw2.lan", 'ssh_key_id' => 7], 3);
+assertOk($updInv['name'] === 'Switches v2' && end($client->calls)['method'] === 'PUT', 'updateInventory() updates inventory via PUT');
+$updEnv = $mgmt->updateEnvironment(6, ['name' => 'Prod Vars v2', 'json' => '{"a":1}'], 3);
+assertOk($updEnv['name'] === 'Prod Vars v2' && ! array_key_exists('json', $updEnv), 'updateEnvironment() updates variable group without echoing secrets');
+
+// 8. v0.7.0 Integrations CRUD.
+$intg = $mgmt->createIntegration(['name' => 'LibreNMS Hook', 'template_id' => 21], 3);
+assertOk($intg['id'] === 8 && $intg['template_id'] === 21, 'createIntegration() creates webhook integration');
+$mgmt->deleteIntegration(8, 3);
+assertOk(end($client->calls)['path'] === 'project/3/integrations/8', 'deleteIntegration() deletes webhook integration');
+
+// 9. v0.7.0 Project settings, create, and restore.
+$updProj = $mgmt->updateProject(['name' => 'Core Switches', 'max_parallel_tasks' => 3, 'alert' => true], 3);
+assertOk($updProj['max_parallel_tasks'] === 3 && end($client->calls)['path'] === 'project/3', 'updateProject() updates project settings');
+$newProj = $mgmt->createProject(['name' => 'Branch Routers', 'max_parallel_tasks' => 2]);
+assertOk($newProj['id'] === 10 && $newProj['name'] === 'Branch Routers', 'createProject() creates new Semaphore project');
+$restored = $mgmt->restoreProject('{"meta":{"name":"Restored Switches"},"templates":[]}');
+assertOk($restored['id'] === 11, 'restoreProject() restores project from valid backup JSON');
+try {
+    $mgmt->restoreProject('{"invalid":true}');
+    assertOk(false, 'invalid backup JSON without meta must be rejected');
+} catch (InvalidArgumentException) {
+    assertOk(true, 'rejected backup JSON missing meta');
+}
+
+// 10. v0.7.0 Project Team / Members & Roles.
+$mgmt->addProjectUser(42, 'manager', 3);
+assertOk(end($client->calls)['path'] === 'project/3/users' && end($client->calls)['payload']['role'] === 'manager', 'addProjectUser() links user with validated role');
+$mgmt->updateProjectUserRole(42, 'task_runner', 3);
+assertOk(end($client->calls)['method'] === 'PUT' && end($client->calls)['path'] === 'project/3/users/42', 'updateProjectUserRole() updates user role');
+$mgmt->removeProjectUser(42, 3);
+assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'project/3/users/42', 'removeProjectUser() removes user from project');
+
+echo "All ProjectManagementService v0.7.0 tests passed.\n";

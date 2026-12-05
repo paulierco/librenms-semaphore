@@ -93,6 +93,8 @@ final class FakeSemaphoreClient extends SemaphoreClient
                 ['time' => '2026-12-05T12:00:45Z', 'output' => 'ok=3 changed=1 failed=0'],
             ],
             'POST project/3/tasks/105/stop' => [],
+            'DELETE project/3/tasks/105' => [],
+            'POST project/3/templates/2/stop_all_tasks' => [],
             'GET project/3/schedules' => [
                 ['id' => 11, 'template_id' => 1, 'name' => 'Nightly backup', 'cron_format' => '0 2 * * *', 'active' => true],
                 ['id' => 12, 'template_id' => 9, 'name' => 'Hidden schedule', 'cron_format' => '0 3 * * *', 'active' => true],
@@ -107,6 +109,10 @@ final class FakeSemaphoreClient extends SemaphoreClient
             'GET project/3/integrations' => [['id' => 6, 'name' => 'GitHub Webhook', 'template_id' => 1]],
             'GET project/3/runners' => [['id' => 7, 'name' => 'dc1-runner', 'active' => true, 'state' => 'online', 'tag' => 'dc1', 'token' => 'MUST-NOT-LEAK']],
             'GET info' => ['version' => 'v2.12.14', 'ansible' => '2.17.5'],
+            'GET project/3' => ['id' => 3, 'name' => 'Switches', 'alert' => true, 'max_parallel_tasks' => 2],
+            'GET project/3/users' => [['id' => 1, 'name' => 'Alice', 'username' => 'alice', 'role' => 'owner']],
+            'GET project/3/role' => ['role' => 'owner'],
+            'GET project/3/secret_storages' => [['id' => 9, 'name' => 'Prod Vault', 'type' => 'vault', 'params' => ['token' => 'SECRET']]],
             'GET project/3/views' => [
                 ['id' => 8, 'title' => 'Upgrades', 'position' => 2],
                 ['id' => 7, 'title' => 'Backups', 'position' => 1],
@@ -204,8 +210,11 @@ assertOk(count($info['repositories']) === 1 && $info['repositories'][0]['git_bra
     && count($info['keys']) === 1 && $info['keys'][0]['type'] === 'ssh' && ! array_key_exists('ssh', $info['keys'][0])
     && count($info['integrations']) === 1 && $info['integrations'][0]['template_id'] === 1
     && count($info['runners']) === 1 && $info['runners'][0]['state'] === 'online' && ! array_key_exists('token', $info['runners'][0])
-    && ($info['system']['version'] ?? '') === 'v2.12.14',
-    'projectInfo() returns repos/inventories/env/keys/integrations/runners/system without leaking secret payloads');
+    && ($info['system']['version'] ?? '') === 'v2.12.14'
+    && ($info['project']['max_parallel_tasks'] ?? 0) === 2
+    && count($info['users']) === 1 && $info['currentRole'] === 'owner'
+    && count($info['secretStorages']) === 1 && ! array_key_exists('params', $info['secretStorages'][0]),
+    'projectInfo() returns full project metadata, team, role, and secret storages without leaking secrets');
 
 $views = $service->views(3);
 assertOk(count($views) === 2 && $views[0]['title'] === 'Backups' && $views[1]['title'] === 'Upgrades',
@@ -248,4 +257,12 @@ $service->stopTask(105, 3);
 assertOk(end($client->calls)['path'] === 'project/3/tasks/105/stop',
     'stopTask() posts to Semaphore stop endpoint');
 
-echo "All TaskService v0.5.0 tests passed.\n";
+$service->deleteTask(105, 3);
+assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'project/3/tasks/105',
+    'deleteTask() deletes task from Semaphore history');
+
+$service->stopTemplateTasks(2, 3);
+assertOk(end($client->calls)['method'] === 'POST' && end($client->calls)['path'] === 'project/3/templates/2/stop_all_tasks',
+    'stopTemplateTasks() posts to Semaphore stop_all_tasks endpoint');
+
+echo "All TaskService v0.7.0 tests passed.\n";

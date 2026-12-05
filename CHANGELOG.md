@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.0
+
+- Add **Project Settings, Create & Restore** (`PUT /api/project/{id}`, `POST /api/projects`, `POST /api/projects/restore`) inside **Project info** — edit project name, `max_parallel_tasks` (throttle concurrent switch upgrades), and alert settings, create new projects, or restore a project from a Backup JSON snapshot.
+- Add **Project Team / Members & Roles** (`GET/POST/PUT/DELETE /api/project/{id}/users`, `GET /api/project/{id}/role`) — view the current API user's Semaphore role, add/remove project members, and switch roles (`owner`, `manager`, `task_runner`, `guest`) inline.
+- Add **Webhook Integrations CRUD** (`POST/DELETE /api/project/{id}/integrations`) inside **Project info**.
+- Add **Task Delete & Emergency "Stop All Tasks"** (`DELETE /api/project/{id}/tasks/{id}`, `POST /api/project/{id}/templates/{id}/stop_all_tasks`) — clean up old runs from history or halt all running tasks for a template with one click.
+- Add **In-Place Edit** for **Repositories, Inventories & Variable Groups** (`PUT /api/project/{id}/repositories/{id}`, `/inventory/{id}`, `/environment/{id}`).
+- Add read-only **External Secret Storages** summary (`/api/project/{id}/secret_storages`) in **Project info** (names & types only, zero secrets).
+
 ## v0.6.0
 
 - Add **Full Task Template CRUD** directly inside LibreNMS (**Manage templates** tab on both the device Automation tab and the Global page): create, edit, and delete Semaphore Task Templates (name, playbook path, Repository, Inventory, Variable Group, View, Type, `--limit`/`--tags`/`--skip-tags`/`git_branch` override flags, and a dynamic **Survey Variables** builder) with `allow_override_limit` enabled by default.

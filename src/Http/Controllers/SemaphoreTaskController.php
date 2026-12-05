@@ -401,6 +401,42 @@ final class SemaphoreTaskController
         }
     }
 
+    public function destroyTask(int $task, Request $request, TaskService $service): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        try {
+            $service->deleteTask($task, $this->requestedProject($request));
+            $username = (string) ($request->user()?->username ?: 'user');
+            AuditLogger::recordResourceChange($username, 'deleted', 'task', $task);
+
+            return response()->json(['ok' => true, 'task_id' => $task]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+        }
+    }
+
+    public function stopTemplateTasks(int $template, Request $request, TaskService $service): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        try {
+            $service->stopTemplateTasks($template, $this->requestedProject($request));
+            $username = (string) ($request->user()?->username ?: 'user');
+            AuditLogger::recordResourceChange($username, 'stopped all running tasks for', 'template', $template);
+
+            return response()->json(['ok' => true, 'template_id' => $template]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+        }
+    }
+
     public function storeSchedule(Request $request, TaskService $service): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);

@@ -308,6 +308,268 @@ final class ProjectManagementService
     }
 
     /**
+     * Update an existing Semaphore Repository (name, Git URL, branch, key).
+     * @param array<string,mixed> $input
+     * @return array{id:int,name:string,git_url:string,git_branch:string}
+     */
+    public function updateRepository(int $repoId, array $input, ?int $projectId = null): array
+    {
+        if ($repoId <= 0) {
+            throw new InvalidArgumentException('Invalid repository ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Repository name', 100);
+        $gitUrl = trim((string) ($input['git_url'] ?? ''));
+        if ($gitUrl === '' || strlen($gitUrl) > 300 || preg_match('/[\x00-\x1F\x7F\s]/', $gitUrl)) {
+            throw new InvalidArgumentException('Valid Git URL or repository path is required.');
+        }
+        $branch = SemaphorePolicy::validateGitBranch((string) ($input['git_branch'] ?? 'main'));
+        $sshKeyId = (int) ($input['ssh_key_id'] ?? 0);
+        if ($sshKeyId <= 0) {
+            throw new InvalidArgumentException('Select an Access Key from the Key Store.');
+        }
+
+        $this->client->put("project/{$proj}/repositories/{$repoId}", [
+            'id' => $repoId,
+            'project_id' => $proj,
+            'name' => $name,
+            'git_url' => $gitUrl,
+            'git_branch' => $branch !== '' ? $branch : 'main',
+            'ssh_key_id' => $sshKeyId,
+        ]);
+
+        return [
+            'id' => $repoId,
+            'name' => $name,
+            'git_url' => $gitUrl,
+            'git_branch' => $branch !== '' ? $branch : 'main',
+        ];
+    }
+
+    /**
+     * Update an existing Semaphore Inventory.
+     * @param array<string,mixed> $input
+     * @return array{id:int,name:string,type:string}
+     */
+    public function updateInventory(int $inventoryId, array $input, ?int $projectId = null): array
+    {
+        if ($inventoryId <= 0) {
+            throw new InvalidArgumentException('Invalid inventory ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Inventory name', 100);
+        $type = strtolower(trim((string) ($input['type'] ?? 'static')));
+        if (! in_array($type, ['static', 'static-yaml', 'file'], true)) {
+            throw new InvalidArgumentException('Inventory type must be static, static-yaml, or file.');
+        }
+        $inventoryContent = trim((string) ($input['inventory'] ?? ''));
+        if ($inventoryContent === '' || strlen($inventoryContent) > 65000) {
+            throw new InvalidArgumentException('Inventory content or file path is required.');
+        }
+        $sshKeyId = (int) ($input['ssh_key_id'] ?? 0);
+        if ($sshKeyId <= 0) {
+            throw new InvalidArgumentException('Select an SSH / Access Key from the Key Store.');
+        }
+
+        $this->client->put("project/{$proj}/inventory/{$inventoryId}", [
+            'id' => $inventoryId,
+            'project_id' => $proj,
+            'name' => $name,
+            'type' => $type,
+            'inventory' => $inventoryContent,
+            'ssh_key_id' => $sshKeyId,
+        ]);
+
+        return ['id' => $inventoryId, 'name' => $name, 'type' => $type];
+    }
+
+    /**
+     * Update an existing Variable Group (write-only JSON).
+     * @param array<string,mixed> $input
+     * @return array{id:int,name:string}
+     */
+    public function updateEnvironment(int $envId, array $input, ?int $projectId = null): array
+    {
+        if ($envId <= 0) {
+            throw new InvalidArgumentException('Invalid variable group ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Variable group name', 100);
+        $jsonStr = trim((string) ($input['json'] ?? '{}')) ?: '{}';
+        $envStr = trim((string) ($input['env'] ?? '{}')) ?: '{}';
+        if (! is_array(json_decode($jsonStr, true))) {
+            throw new InvalidArgumentException('Extra variables must be valid JSON.');
+        }
+        if (! is_array(json_decode($envStr, true))) {
+            throw new InvalidArgumentException('Environment variables must be valid JSON.');
+        }
+
+        $this->client->put("project/{$proj}/environment/{$envId}", [
+            'id' => $envId,
+            'project_id' => $proj,
+            'name' => $name,
+            'json' => $jsonStr,
+            'env' => $envStr,
+        ]);
+
+        return ['id' => $envId, 'name' => $name];
+    }
+
+    /**
+     * Create a Semaphore Webhook Integration.
+     * @param array<string,mixed> $input
+     * @return array{id:int,name:string,template_id:int}
+     */
+    public function createIntegration(array $input, ?int $projectId = null): array
+    {
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Integration name', 100);
+        $tplId = (int) ($input['template_id'] ?? 0);
+        if ($tplId <= 0 || ! SemaphorePolicy::isTemplateAllowed($tplId)) {
+            throw new InvalidArgumentException('Select an allowlisted Task Template for this integration.');
+        }
+
+        $created = $this->client->post("project/{$proj}/integrations", [
+            'project_id' => $proj,
+            'name' => $name,
+            'template_id' => $tplId,
+        ]);
+
+        return [
+            'id' => (int) ($created['id'] ?? 0),
+            'name' => (string) ($created['name'] ?? $name),
+            'template_id' => (int) ($created['template_id'] ?? $tplId),
+        ];
+    }
+
+    public function deleteIntegration(int $integrationId, ?int $projectId = null): void
+    {
+        if ($integrationId <= 0) {
+            throw new InvalidArgumentException('Invalid integration ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->delete("project/{$proj}/integrations/{$integrationId}");
+    }
+
+    /**
+     * Update Semaphore project settings (name, max_parallel_tasks, alert toggle/chat).
+     * @param array<string,mixed> $input
+     * @return array{id:int,name:string,max_parallel_tasks:int,alert:bool}
+     */
+    public function updateProject(array $input, ?int $projectId = null): array
+    {
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Project name', 100);
+        $maxParallel = max(0, min(100, (int) ($input['max_parallel_tasks'] ?? 0)));
+        $alert = ! empty($input['alert']);
+        $alertChat = trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($input['alert_chat'] ?? '')));
+
+        $payload = [
+            'id' => $proj,
+            'name' => $name,
+            'alert' => $alert,
+            'max_parallel_tasks' => $maxParallel,
+        ];
+        if ($alertChat !== '') {
+            $payload['alert_chat'] = $alertChat;
+        }
+        $this->client->put("project/{$proj}", $payload);
+
+        return [
+            'id' => $proj,
+            'name' => $name,
+            'max_parallel_tasks' => $maxParallel,
+            'alert' => $alert,
+        ];
+    }
+
+    /**
+     * Create a new Semaphore project.
+     * @param array<string,mixed> $input
+     * @return array{id:int,name:string}
+     */
+    public function createProject(array $input): array
+    {
+        $name = $this->requireName((string) ($input['name'] ?? ''), 'Project name', 100);
+        $maxParallel = max(0, min(100, (int) ($input['max_parallel_tasks'] ?? 0)));
+        $created = $this->client->post('projects', [
+            'name' => $name,
+            'alert' => ! empty($input['alert']),
+            'max_parallel_tasks' => $maxParallel,
+        ]);
+
+        return [
+            'id' => (int) ($created['id'] ?? 0),
+            'name' => (string) ($created['name'] ?? $name),
+        ];
+    }
+
+    /**
+     * Restore a Semaphore project from a Backup JSON string.
+     * @return array{id:int,name:string}
+     */
+    public function restoreProject(string $backupJson): array
+    {
+        $raw = trim($backupJson);
+        if ($raw === '' || strlen($raw) > 2_000_000) {
+            throw new InvalidArgumentException('Backup JSON is required (maximum 2 MB).');
+        }
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded) || ! isset($decoded['meta'])) {
+            throw new InvalidArgumentException('Invalid Semaphore backup JSON (missing top-level "meta" object).');
+        }
+        $created = $this->client->post('projects/restore', $decoded);
+
+        return [
+            'id' => (int) ($created['id'] ?? 0),
+            'name' => (string) ($created['name'] ?? ($decoded['meta']['name'] ?? 'Restored Project')),
+        ];
+    }
+
+    /** Link a Semaphore user to the project with a validated role. */
+    public function addProjectUser(int $userId, string $role, ?int $projectId = null): void
+    {
+        if ($userId <= 0) {
+            throw new InvalidArgumentException('Valid Semaphore User ID is required.');
+        }
+        $cleanRole = $this->validateProjectRole($role);
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->post("project/{$proj}/users", [
+            'user_id' => $userId,
+            'role' => $cleanRole,
+        ]);
+    }
+
+    public function updateProjectUserRole(int $userId, string $role, ?int $projectId = null): void
+    {
+        if ($userId <= 0) {
+            throw new InvalidArgumentException('Invalid Semaphore User ID.');
+        }
+        $cleanRole = $this->validateProjectRole($role);
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->put("project/{$proj}/users/{$userId}", ['role' => $cleanRole]);
+    }
+
+    public function removeProjectUser(int $userId, ?int $projectId = null): void
+    {
+        if ($userId <= 0) {
+            throw new InvalidArgumentException('Invalid Semaphore User ID.');
+        }
+        $proj = $this->tasks->resolveProjectId($projectId);
+        $this->client->delete("project/{$proj}/users/{$userId}");
+    }
+
+    private function validateProjectRole(string $role): string
+    {
+        $r = strtolower(trim($role));
+        if (! in_array($r, ['owner', 'manager', 'task_runner', 'guest'], true)) {
+            throw new InvalidArgumentException('Role must be owner, manager, task_runner, or guest.');
+        }
+
+        return $r;
+    }
+
+    /**
      * @param array<string,mixed> $input
      * @return array<string,mixed>
      */

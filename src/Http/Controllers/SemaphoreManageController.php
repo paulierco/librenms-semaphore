@@ -192,6 +192,152 @@ final class SemaphoreManageController
         });
     }
 
+    public function updateRepository(int $repository, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($repository, $request, $mgmt, $username): array {
+            $updated = $mgmt->updateRepository($repository, $request->all(), $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'updated', 'repository', $repository, (string) $updated['name']);
+
+            return ['ok' => true, 'repository' => $updated];
+        });
+    }
+
+    public function updateInventory(int $inventory, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($inventory, $request, $mgmt, $username): array {
+            $updated = $mgmt->updateInventory($inventory, $request->all(), $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'updated', 'inventory', $inventory, (string) $updated['name']);
+
+            return ['ok' => true, 'inventory' => $updated];
+        });
+    }
+
+    public function updateEnvironment(int $environment, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($environment, $request, $mgmt, $username): array {
+            $updated = $mgmt->updateEnvironment($environment, $request->all(), $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'updated', 'environment', $environment, (string) $updated['name']);
+
+            return ['ok' => true, 'environment' => $updated];
+        });
+    }
+
+    public function storeIntegration(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($request, $mgmt, $username): array {
+            $created = $mgmt->createIntegration($request->all(), $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'created', 'integration', (int) $created['id'], (string) $created['name']);
+
+            return ['ok' => true, 'integration' => $created];
+        });
+    }
+
+    public function destroyIntegration(int $integration, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($integration, $request, $mgmt, $username): array {
+            $mgmt->deleteIntegration($integration, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'deleted', 'integration', $integration);
+
+            return ['ok' => true, 'integration_id' => $integration];
+        });
+    }
+
+    public function updateProject(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($request, $mgmt, $username): array {
+            $updated = $mgmt->updateProject($request->all(), $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'updated', 'project', (int) $updated['id'], (string) $updated['name']);
+
+            return ['ok' => true, 'project' => $updated];
+        });
+    }
+
+    public function storeProject(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($request, $mgmt, $username): array {
+            $created = $mgmt->createProject($request->all());
+            AuditLogger::recordResourceChange($username, 'created', 'project', (int) $created['id'], (string) $created['name']);
+
+            return ['ok' => true, 'project' => $created];
+        });
+    }
+
+    public function restoreProject(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($request, $mgmt, $username): array {
+            $restored = $mgmt->restoreProject((string) $request->input('backup_json', ''));
+            AuditLogger::recordResourceChange($username, 'restored', 'project', (int) $restored['id'], (string) $restored['name']);
+
+            return ['ok' => true, 'project' => $restored];
+        });
+    }
+
+    public function storeProjectUser(Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($request, $mgmt, $username): array {
+            $uid = (int) $request->input('user_id', 0);
+            $role = (string) $request->input('role', 'task_runner');
+            $mgmt->addProjectUser($uid, $role, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, "added (role={$role})", 'project_user', $uid);
+
+            return ['ok' => true, 'user_id' => $uid, 'role' => $role];
+        });
+    }
+
+    public function updateProjectUser(int $user, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($user, $request, $mgmt, $username): array {
+            $role = (string) $request->input('role', 'task_runner');
+            $mgmt->updateProjectUserRole($user, $role, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, "updated role to {$role}", 'project_user', $user);
+
+            return ['ok' => true, 'user_id' => $user, 'role' => $role];
+        });
+    }
+
+    public function destroyProjectUser(int $user, Request $request, ProjectManagementService $mgmt): JsonResponse
+    {
+        $this->authorizeManage();
+        $username = (string) ($request->user()?->username ?: 'user');
+
+        return $this->handle(function () use ($user, $request, $mgmt, $username): array {
+            $mgmt->removeProjectUser($user, $this->requestedProject($request));
+            AuditLogger::recordResourceChange($username, 'removed', 'project_user', $user);
+
+            return ['ok' => true, 'user_id' => $user];
+        });
+    }
+
     private function authorizeManage(): void
     {
         abort_unless(
