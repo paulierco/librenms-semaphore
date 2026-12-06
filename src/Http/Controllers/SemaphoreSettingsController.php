@@ -1,0 +1,79 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Semaphore\Http\Controllers;
+
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\SettingsService;
+
+/**
+ * Admin-only settings page & API for configuring Semaphore right inside LibreNMS
+ * (Overview -> Plugins -> Semaphore Settings, and Plugin Admin -> Settings).
+ */
+final class SemaphoreSettingsController
+{
+    public function show(SettingsService $settings): mixed
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled(), 404);
+        Gate::authorize('plugin.admin');
+
+        return view('semaphore::settings.index', $settings->viewData() + ['embedded' => false]);
+    }
+
+    public function update(Request $request, SettingsService $settings): RedirectResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled(), 404);
+        Gate::authorize('plugin.admin');
+
+        try {
+            $settings->save($request->all());
+            $username = (string) ($request->user()?->username ?: 'admin');
+            AuditLogger::recordResourceChange($username, 'updated', 'plugin_settings', 0, 'semaphore');
+
+            return redirect()->back()->with('semaphore_settings_ok', 'Semaphore plugin settings saved.');
+        } catch (InvalidArgumentException $e) {
+            return redirect()->back()->withInput($request->except('token'))->with('semaphore_settings_err', $e->getMessage());
+        } catch (\Throwable $e) {
+            return redirect()->back()->withInput($request->except('token'))->with('semaphore_settings_err', 'Failed to save settings: '.$e->getMessage());
+        }
+    }
+
+    public function reset(Request $request, SettingsService $settings): RedirectResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled(), 404);
+        Gate::authorize('plugin.admin');
+
+        $settings->resetToEnv();
+        $username = (string) ($request->user()?->username ?: 'admin');
+        AuditLogger::recordResourceChange($username, 'reset to .env defaults', 'plugin_settings', 0, 'semaphore');
+
+        return redirect()->back()->with('semaphore_settings_ok', 'Cleared database overrides — Semaphore plugin is now using .env defaults.');
+    }
+
+    public function test(Request $request, SettingsService $settings): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled(), 404);
+        Gate::authorize('plugin.admin');
+
+        try {
+            $result = $settings->testConnection(
+                (string) $request->input('url', ''),
+                (bool) $request->boolean('allow_http', false),
+                is_string($request->input('token')) ? $request->input('token') : null
+            );
+
+            return response()->json(['ok' => true] + $result);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+        }
+    }
+}

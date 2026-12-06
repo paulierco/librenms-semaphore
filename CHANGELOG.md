@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.10.0
+
+- Add **In-UI Semaphore Settings Page** directly under **Overview → Plugins → Semaphore Settings** (and also via the native **Plugin Admin → Settings** gear icon): configure every `SEMAPHORE_*` option in LibreNMS without editing `.env` or running `config:clear`.
+- Store saved settings in LibreNMS's native `plugins.settings` JSON column with the **API Bearer Token encrypted at rest** (`Crypt::encryptString()`, never echoed back in forms) and transparent fallback to `.env` for any unset key.
+- Add a live **Test Connection & List Projects** button on the Settings page that checks Semaphore API reachability, shows Semaphore/Ansible versions, and lists clickable project chips to fill in `SEMAPHORE_PROJECT_ID`.
+- Add a **Reset to `.env` defaults** action and restrict all settings routes strictly to LibreNMS admins (`plugin.admin`), with Eventlog audit entries on changes.
+
 ## v0.9.0
 
 - Add **Webhook Integration Details — Aliases, Matchers & Extracted Values** (`GET/POST/DELETE /api/project/{id}/integrations/{id}/aliases`, `/matchers`, `/values`): click **Configure** on any integration in **Project info** to generate callable webhook URLs (`<SEMAPHORE_URL>/api/integrations/<alias>`), add payload/header matchers, and extract webhook JSON fields into Ansible variables (ideal for LibreNMS Alert Transport → Semaphore auto-remediation).

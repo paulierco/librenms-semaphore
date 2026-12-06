@@ -55,13 +55,15 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.9.0
+./lnms plugin:add community/librenms-semaphore 0.10.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
 ```
 
-Enable **semaphore** in LibreNMS **Plugins → Plugin Admin**, then add to `/opt/librenms/.env`:
+Enable **semaphore** in LibreNMS **Plugins → Plugin Admin**, then configure it directly in the UI at **Overview → Plugins → Semaphore Settings** (or via the **Settings** icon in Plugin Admin) — no `.env` editing required! API tokens saved in the UI are encrypted at rest in LibreNMS's `plugins.settings` column, and you can click **Test connection & list projects** right on the settings page.
+
+Alternatively, you can still configure via `/opt/librenms/.env` (UI settings override `.env` when saved, and can be reset to `.env` defaults anytime):
 
 ```dotenv
 SEMAPHORE_URL=https://semaphore.example.net

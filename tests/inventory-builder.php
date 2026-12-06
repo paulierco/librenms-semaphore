@@ -68,6 +68,11 @@ expectTrue(str_contains($mgmtCtrlSrc, "Gate::authorize('update', Device::class)"
     && str_contains($mgmtCtrlSrc, "'Cache-Control', 'no-store, private'"),
     'SemaphoreManageController enforces update RBAC, manage_project/manage_users guards, and no-store on tokens');
 
+$settingsCtrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreSettingsController.php');
+expectTrue(str_contains($settingsCtrlSrc, "Gate::authorize('plugin.admin')")
+    && str_contains($settingsCtrlSrc, "except('token')"),
+    'SemaphoreSettingsController enforces plugin.admin RBAC and never flashes token back');
+
 $iniBuilt = InventoryBuilder::buildIni($devices, 'Core Switches');
 expectTrue($iniBuilt['hostCount'] === 2
     && str_contains($iniBuilt['ini'], 'core-rtr1.lan ansible_host=192.0.2.1 ansible_network_os=community.routeros.routeros')

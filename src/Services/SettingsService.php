@@ -1,0 +1,368 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Semaphore\Services;
+
+use App\Models\Plugin;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Http;
+use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use RuntimeException;
+
+/**
+ * Manages Semaphore plugin settings stored in LibreNMS's native `plugins.settings`
+ * JSON column with transparent fallback to `.env` (`config/semaphore.php`).
+ *
+ * API tokens are encrypted at rest with Laravel's Crypt facade and never echoed
+ * back into HTML forms.
+ */
+final class SettingsService
+{
+    public const BOOL_KEYS = [
+        'allow_http',
+        'device_tab',
+        'overview_panel',
+        'show_direct_link',
+        'inventory_enabled',
+        'manage_project',
+        'manage_users',
+    ];
+
+    public const INT_KEYS = [
+        'timeout_seconds' => [2, 30, 10],
+        'template_cache_seconds' => [0, 600, 60],
+        'max_group_hosts' => [1, 200, 50],
+    ];
+
+    public const STRING_KEYS = [
+        'url',
+        'project_id',
+        'allowed_templates',
+        'confirm_keywords',
+        'target_field',
+    ];
+
+    /**
+     * Load saved DB settings from `plugins.settings` and merge them into Laravel's
+     * runtime `semaphore.*` config (leaving `.env` values intact for unset keys).
+     */
+    public static function hydrateConfig(?array $overrideSettings = null): void
+    {
+        $saved = $overrideSettings ?? self::loadRawDbSettings();
+        if ($saved === []) {
+            return;
+        }
+
+        $merged = self::resolveEffectiveConfig($saved, [
+            'url' => (string) config('semaphore.url', ''),
+            'token' => (string) config('semaphore.token', ''),
+            'project_id' => (string) config('semaphore.project_id', '0'),
+            'allow_http' => (bool) config('semaphore.allow_http', false),
+            'timeout_seconds' => (int) config('semaphore.timeout_seconds', 10),
+            'template_cache_seconds' => (int) config('semaphore.template_cache_seconds', 60),
+            'device_tab' => (bool) config('semaphore.device_tab', true),
+            'overview_panel' => (bool) config('semaphore.overview_panel', false),
+            'allowed_templates' => (string) config('semaphore.allowed_templates', ''),
+            'confirm_keywords' => (string) config('semaphore.confirm_keywords', 'upgrade,firmware,reboot,reload,reset,wipe,factory'),
+            'max_group_hosts' => (int) config('semaphore.max_group_hosts', 50),
+            'show_direct_link' => (bool) config('semaphore.show_direct_link', true),
+            'inventory_enabled' => (bool) config('semaphore.inventory_enabled', false),
+            'target_field' => (string) config('semaphore.target_field', 'hostname'),
+            'manage_project' => (bool) config('semaphore.manage_project', true),
+            'manage_users' => (bool) config('semaphore.manage_users', true),
+        ]);
+
+        foreach ($merged as $k => $v) {
+            config(["semaphore.{$k}" => $v]);
+        }
+    }
+
+    /**
+     * Pure merge of DB settings over `.env` defaults (easily unit-testable without DB).
+     *
+     * @param array<string,mixed> $saved
+     * @param array<string,mixed> $defaults
+     * @param ?callable(string):string $decryptor
+     * @return array<string,mixed>
+     */
+    public static function resolveEffectiveConfig(array $saved, array $defaults, ?callable $decryptor = null): array
+    {
+        $out = $defaults;
+        foreach (self::STRING_KEYS as $key) {
+            if (isset($saved[$key]) && is_string($saved[$key])) {
+                $val = trim($saved[$key]);
+                if ($key === 'url') {
+                    $val = rtrim($val, '/');
+                    if ($val !== '') {
+                        $out[$key] = $val;
+                    }
+                } elseif ($key === 'project_id') {
+                    if ($val !== '') {
+                        $out[$key] = $val;
+                    }
+                } else {
+                    $out[$key] = $val;
+                }
+            }
+        }
+        foreach (self::BOOL_KEYS as $key) {
+            if (array_key_exists($key, $saved)) {
+                $out[$key] = (bool) $saved[$key];
+            }
+        }
+        foreach (self::INT_KEYS as $key => [$min, $max, $fallback]) {
+            if (array_key_exists($key, $saved) && is_numeric($saved[$key])) {
+                $out[$key] = max($min, min($max, (int) $saved[$key]));
+            }
+        }
+        if (! empty($saved['token_encrypted']) && is_string($saved['token_encrypted'])) {
+            $plain = self::decryptToken($saved['token_encrypted'], $decryptor);
+            if ($plain !== '') {
+                $out['token'] = $plain;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Validate and normalize submitted form values into a safe `plugins.settings` array.
+     *
+     * @param array<string,mixed> $input
+     * @param array<string,mixed> $existing
+     * @param ?callable(string):string $encryptor
+     * @return array<string,mixed>
+     */
+    public static function normalizeForSave(array $input, array $existing = [], ?callable $encryptor = null): array
+    {
+        $allowHttp = ! empty($input['allow_http']);
+        $url = rtrim(trim((string) ($input['url'] ?? '')), '/');
+        if ($url !== '') {
+            $url = SemaphoreClient::validatedBaseUrl($url, $allowHttp);
+        }
+
+        $projectId = trim((string) ($input['project_id'] ?? ''));
+        if ($projectId !== '' && strtolower($projectId) !== 'auto') {
+            $ids = SemaphorePolicy::configuredProjectIds($projectId);
+            if ($ids === []) {
+                throw new InvalidArgumentException('Project ID must be a positive number (e.g. 1), comma-separated list (1,2), or "auto".');
+            }
+            $projectId = implode(',', $ids);
+        } elseif (strtolower($projectId) === 'auto') {
+            $projectId = 'auto';
+        }
+
+        $allowedTemplates = trim((string) ($input['allowed_templates'] ?? ''));
+        if ($allowedTemplates !== '') {
+            $tplIds = [];
+            foreach (explode(',', $allowedTemplates) as $part) {
+                $p = trim($part);
+                if ($p === '') {
+                    continue;
+                }
+                if (! ctype_digit($p) || (int) $p <= 0) {
+                    throw new InvalidArgumentException("Invalid template ID in allowlist: {$p}");
+                }
+                $tplIds[(int) $p] = true;
+            }
+            $allowedTemplates = implode(',', array_keys($tplIds));
+        }
+
+        $confirmKeywords = trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($input['confirm_keywords'] ?? '')));
+        $targetField = strtolower(trim((string) ($input['target_field'] ?? 'hostname')));
+        if (! in_array($targetField, ['hostname', 'ip'], true)) {
+            $targetField = 'hostname';
+        }
+
+        $saved = [
+            'url' => $url,
+            'project_id' => $projectId,
+            'allow_http' => $allowHttp,
+            'timeout_seconds' => max(2, min(30, (int) ($input['timeout_seconds'] ?? 10))),
+            'template_cache_seconds' => max(0, min(600, (int) ($input['template_cache_seconds'] ?? 60))),
+            'device_tab' => ! empty($input['device_tab']),
+            'overview_panel' => ! empty($input['overview_panel']),
+            'allowed_templates' => $allowedTemplates,
+            'confirm_keywords' => $confirmKeywords,
+            'max_group_hosts' => max(1, min(200, (int) ($input['max_group_hosts'] ?? 50))),
+            'show_direct_link' => ! empty($input['show_direct_link']),
+            'inventory_enabled' => ! empty($input['inventory_enabled']),
+            'target_field' => $targetField,
+            'manage_project' => ! empty($input['manage_project']),
+            'manage_users' => ! empty($input['manage_users']),
+        ];
+
+        $clearToken = ! empty($input['clear_token']);
+        $newToken = trim((string) ($input['token'] ?? ''));
+        if ($clearToken) {
+            // Explicitly cleared; falls back to .env if set.
+        } elseif ($newToken !== '') {
+            $saved['token_encrypted'] = self::encryptToken($newToken, $encryptor);
+        } elseif (! empty($existing['token_encrypted']) && is_string($existing['token_encrypted'])) {
+            $saved['token_encrypted'] = $existing['token_encrypted'];
+        }
+
+        return $saved;
+    }
+
+    /**
+     * Save validated settings into LibreNMS's `plugins.settings` column and refresh runtime config.
+     *
+     * @param array<string,mixed> $input
+     * @return array<string,mixed>
+     */
+    public function save(array $input): array
+    {
+        $plugin = Plugin::query()->where('plugin_name', SemaphoreServiceProvider::NAME)->first();
+        if ($plugin === null) {
+            throw new RuntimeException('Semaphore plugin record was not found in the LibreNMS plugins table.');
+        }
+
+        $existing = is_array($plugin->settings) ? $plugin->settings : [];
+        $normalized = self::normalizeForSave($input, $existing);
+        $plugin->settings = $normalized;
+        $plugin->save();
+
+        self::hydrateConfig($normalized);
+
+        return $normalized;
+    }
+
+    /** Clear all DB overrides so `.env` defaults apply again. */
+    public function resetToEnv(): void
+    {
+        $plugin = Plugin::query()->where('plugin_name', SemaphoreServiceProvider::NAME)->first();
+        if ($plugin !== null) {
+            $plugin->settings = [];
+            $plugin->save();
+        }
+    }
+
+    /**
+     * Build the safe view model for the Settings form (never exposes plaintext API token).
+     *
+     * @return array<string,mixed>
+     */
+    public function viewData(): array
+    {
+        $dbSettings = self::loadRawDbSettings();
+        $hasDbToken = ! empty($dbSettings['token_encrypted']);
+        $hasEnvToken = trim((string) env('SEMAPHORE_TOKEN', '')) !== '';
+
+        return [
+            'values' => [
+                'url' => (string) config('semaphore.url', ''),
+                'project_id' => (string) config('semaphore.project_id', '0'),
+                'allow_http' => (bool) config('semaphore.allow_http', false),
+                'timeout_seconds' => (int) config('semaphore.timeout_seconds', 10),
+                'template_cache_seconds' => (int) config('semaphore.template_cache_seconds', 60),
+                'device_tab' => (bool) config('semaphore.device_tab', true),
+                'overview_panel' => (bool) config('semaphore.overview_panel', false),
+                'allowed_templates' => (string) config('semaphore.allowed_templates', ''),
+                'confirm_keywords' => (string) config('semaphore.confirm_keywords', 'upgrade,firmware,reboot,reload,reset,wipe,factory'),
+                'max_group_hosts' => (int) config('semaphore.max_group_hosts', 50),
+                'show_direct_link' => (bool) config('semaphore.show_direct_link', true),
+                'inventory_enabled' => (bool) config('semaphore.inventory_enabled', false),
+                'target_field' => (string) config('semaphore.target_field', 'hostname'),
+                'manage_project' => (bool) config('semaphore.manage_project', true),
+                'manage_users' => (bool) config('semaphore.manage_users', true),
+            ],
+            'hasDbSettings' => $dbSettings !== [],
+            'hasDbToken' => $hasDbToken,
+            'hasEnvToken' => $hasEnvToken,
+            'tokenSource' => $hasDbToken ? 'database (encrypted)' : ($hasEnvToken ? '.env' : 'not set'),
+        ];
+    }
+
+    /**
+     * Test connectivity against a Semaphore URL + token (returning version and project list).
+     *
+     * @return array{version:string,ansible:string,projects:list<array{id:int,name:string}>}
+     */
+    public function testConnection(string $url, bool $allowHttp, ?string $tokenOverride = null): array
+    {
+        $base = SemaphoreClient::validatedBaseUrl($url, $allowHttp);
+        $token = trim((string) ($tokenOverride ?? ''));
+        if ($token === '') {
+            $token = trim((string) config('semaphore.token', ''));
+        }
+        if ($token === '') {
+            throw new InvalidArgumentException('Enter a Semaphore API token (or save one first) to test the connection.');
+        }
+
+        $timeout = max(2, min(15, (int) config('semaphore.timeout_seconds', 10)));
+        $http = Http::acceptJson()->withToken($token)->timeout($timeout)->connectTimeout(min(5, $timeout));
+
+        $projResp = $http->get($base.'/api/projects');
+        if (! $projResp->successful()) {
+            throw new RuntimeException("Semaphore API returned HTTP {$projResp->status()} on /api/projects.");
+        }
+        $rawProjects = $projResp->json();
+        $projects = [];
+        if (is_array($rawProjects)) {
+            foreach ($rawProjects as $p) {
+                if (! is_array($p)) {
+                    continue;
+                }
+                $id = (int) ($p['id'] ?? 0);
+                if ($id > 0) {
+                    $projects[] = ['id' => $id, 'name' => trim((string) ($p['name'] ?? "Project #{$id}"))];
+                }
+            }
+        }
+
+        $version = '';
+        $ansible = '';
+        try {
+            $infoResp = $http->get($base.'/api/info');
+            if ($infoResp->successful() && is_array($infoResp->json())) {
+                $info = $infoResp->json();
+                $version = trim((string) ($info['version'] ?? ''));
+                $ansible = trim((string) ($info['ansible'] ?? ''));
+            }
+        } catch (\Throwable) {
+            // /api/info is optional on older Semaphore builds.
+        }
+
+        return ['version' => $version, 'ansible' => $ansible, 'projects' => $projects];
+    }
+
+    /** @return array<string,mixed> */
+    public static function loadRawDbSettings(): array
+    {
+        try {
+            if (! class_exists(Plugin::class)) {
+                return [];
+            }
+            $settings = Plugin::query()->where('plugin_name', SemaphoreServiceProvider::NAME)->value('settings');
+
+            return is_array($settings) ? $settings : [];
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    private static function encryptToken(string $plain, ?callable $encryptor = null): string
+    {
+        if ($encryptor !== null) {
+            return (string) $encryptor($plain);
+        }
+
+        return Crypt::encryptString($plain);
+    }
+
+    private static function decryptToken(string $cipher, ?callable $decryptor = null): string
+    {
+        try {
+            if ($decryptor !== null) {
+                return trim((string) $decryptor($cipher));
+            }
+
+            return trim((string) Crypt::decryptString($cipher));
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+}

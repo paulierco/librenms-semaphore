@@ -7,6 +7,7 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreSettingsController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
 
 Route::middleware(['web', 'auth'])->group(function (): void {
@@ -16,6 +17,15 @@ Route::middleware(['web', 'auth'])->group(function (): void {
 
     Route::get('/plugin/semaphore', SemaphoreGlobalController::class)
         ->name('semaphore.global');
+
+    Route::get('/plugin/semaphore/settings', [SemaphoreSettingsController::class, 'show'])
+        ->name('semaphore.settings');
+    Route::post('/plugin/semaphore/settings', [SemaphoreSettingsController::class, 'update'])
+        ->name('semaphore.settings.update');
+    Route::post('/plugin/semaphore/settings/reset', [SemaphoreSettingsController::class, 'reset'])
+        ->name('semaphore.settings.reset');
+    Route::post('/plugin/semaphore/settings/test', [SemaphoreSettingsController::class, 'test'])
+        ->name('semaphore.settings.test');
 
     Route::post('/plugin/semaphore/device/{device}/run', [SemaphoreTaskController::class, 'runDevice'])
         ->whereNumber('device')

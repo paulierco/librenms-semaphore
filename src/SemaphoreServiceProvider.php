@@ -8,9 +8,13 @@ use App\View\Components\Device\PageTabs;
 use Illuminate\Support\ServiceProvider;
 use LibreNMS\Interfaces\Plugins\Hooks\DeviceOverviewHook;
 use LibreNMS\Interfaces\Plugins\Hooks\MenuEntryHook;
+use LibreNMS\Interfaces\Plugins\Hooks\SettingsHook;
 use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
 use LibreNMS\Plugins\Semaphore\Hooks\DeviceOverview;
 use LibreNMS\Plugins\Semaphore\Hooks\SemaphoreMenu;
+use LibreNMS\Plugins\Semaphore\Hooks\SemaphoreSettings;
+use LibreNMS\Plugins\Semaphore\Hooks\SemaphoreSettingsMenu;
+use LibreNMS\Plugins\Semaphore\Services\SettingsService;
 use LibreNMS\Plugins\Semaphore\Tabs\SemaphoreTab;
 
 final class SemaphoreServiceProvider extends ServiceProvider
@@ -24,6 +28,8 @@ final class SemaphoreServiceProvider extends ServiceProvider
 
     public function boot(PluginManagerInterface $plugins): void
     {
+        SettingsService::hydrateConfig();
+
         $this->loadViewsFrom(__DIR__.'/../resources/views', self::NAME);
         $this->app['view']->addLocation(__DIR__.'/../resources/views');
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
@@ -38,6 +44,11 @@ final class SemaphoreServiceProvider extends ServiceProvider
 
         if (class_exists(\App\Plugins\Hooks\MenuEntryHook::class) && interface_exists(MenuEntryHook::class)) {
             $plugins->publishHook(self::NAME, MenuEntryHook::class, SemaphoreMenu::class);
+            $plugins->publishHook(self::NAME, MenuEntryHook::class, SemaphoreSettingsMenu::class);
+        }
+
+        if (class_exists(\App\Plugins\Hooks\SettingsHook::class) && interface_exists(SettingsHook::class)) {
+            $plugins->publishHook(self::NAME, SettingsHook::class, SemaphoreSettings::class);
         }
     }
 
