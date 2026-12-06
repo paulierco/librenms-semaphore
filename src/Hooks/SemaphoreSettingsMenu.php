@@ -17,8 +17,15 @@ final class SemaphoreSettingsMenu extends \App\Plugins\Hooks\MenuEntryHook
 
     public function authorize(User $user): bool
     {
-        return SemaphoreServiceProvider::isEnabled()
-            && Gate::forUser($user)->allows('plugin.admin');
+        if (! SemaphoreServiceProvider::isEnabled()) {
+            return false;
+        }
+
+        // PluginManager::call(MenuEntryHook::class) resolves User from the container
+        // (an empty User instance) rather than Auth::user(), so check Gate::allows().
+        return $user->exists
+            ? Gate::forUser($user)->allows('plugin.admin')
+            : Gate::allows('plugin.admin');
     }
 
     /** @return array<string,mixed> */

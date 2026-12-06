@@ -17,7 +17,9 @@ final class SemaphoreSettings extends \App\Plugins\Hooks\SettingsHook
 
     public function authorize(User $user): bool
     {
-        return Gate::forUser($user)->allows('plugin.admin');
+        return $user->exists
+            ? Gate::forUser($user)->allows('plugin.admin')
+            : Gate::allows('plugin.admin');
     }
 
     /** @return array<string,mixed> */

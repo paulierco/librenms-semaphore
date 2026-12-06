@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.10.1
+
+- Fix **Overview → Plugins → Semaphore Settings** (and **Plugin Admin → Settings**) hook visibility: `PluginManager::call(MenuEntryHook::class)` injects a container-instantiated empty `User` into `authorize(User $user)` instead of the authenticated user, so `Gate::forUser($user)` always evaluated `false`. Now uses `Gate::allows('plugin.admin')` when `$user` is not a persisted user instance.
+
 ## v0.10.0
 
 - Add **In-UI Semaphore Settings Page** directly under **Overview → Plugins → Semaphore Settings** (and also via the native **Plugin Admin → Settings** gear icon): configure every `SEMAPHORE_*` option in LibreNMS without editing `.env` or running `config:clear`.
