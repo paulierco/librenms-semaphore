@@ -1,25 +1,65 @@
 # LibreNMS Semaphore
 
-A LibreNMS plugin that integrates **Ansible** via **Semaphore UI**—letting you run switch upgrades, config backups, and maintenance playbooks directly from a device's **Automation** tab or across **LibreNMS Device Groups**, with live console log streaming, RBAC, audit logging, and an opt-in Ansible dynamic inventory feed.
+A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features
+## Features (up to `v0.10.1`)
 
-- **Device `Automation` tab:** KPI summary strip (**Recent runs**, **Success rate**, **Failed**, **Running now**, **Active schedules**), **Semaphore Views** filter pills, Semaphore-style template cards with live search, OS matching, **Template Inspector** (linked repo/inventory/env + per-template history), dynamic **Survey Variables (`survey_vars`)**, **Dry run (`--check`)**, **Diff (`--diff`)**, **Tags / Skip tags**, **Git branch override**, colored ANSI live console logs with **Ansible `PLAY RECAP` per-host summary table**, search & `.log` download, one-click **Force LibreNMS discovery** after successful upgrades, **Full Parameter Replay** on Re-run, **Activity** audit events tab, and **Schedules** management with human-readable cron & next-run countdowns.
-- **Multi-project support:** Configure a single project (`SEMAPHORE_PROJECT_ID=1`), multiple projects (`1,2,3`), or `auto` to switch projects right from LibreNMS.
-- **Auto-Maintenance Mode (Silence Alerts):** Pick `15m`, `30m`, `60m`, or `2h` right on the Run form to automatically schedule a native LibreNMS Maintenance Window (`alert_schedule`) for the targeted switch or group before launching an upgrade or reboot.
-- **LibreNMS Device Group & Ad-Hoc Switch Runner (`Plugins → Semaphore Automation`):** Pick any authorized LibreNMS Device Group with the **Selective / Canary Host Picker** (*Select all / None / Pick 1 canary*), or switch to **Ad-hoc Switches** to filter switches by **OS**, **Location**, or search and run a playbook on any ad-hoc selection.
-- **Full Semaphore Project & Template Management (CRUD):** Create, edit, clone, and delete **Task Templates** (with Survey Variables builder, auto-enabled `--limit` override, and emergency **Stop all running tasks**), **Views**, **Repositories**, **Inventories** (including one-click **Sync from LibreNMS** to push any Device Group as a static INI inventory), **Variable Groups**, **Webhook Integrations** (including webhook URL **Aliases**, **Matchers**, and **Extracted Values**), **Remote Runners** (pause/resume/delete), write-only **Key Store** entries, **Project Team / Roles** (with Semaphore user picker), **Project Settings** (`max_parallel_tasks` & alerts), **Create / Restore Project from Backup JSON**, **Global Semaphore Users & API Tokens**, and **Task Delete** directly inside LibreNMS (read-write/admin only, logged to LibreNMS Eventlog, can be locked down via `SEMAPHORE_MANAGE_PROJECT=false` / `SEMAPHORE_MANAGE_USERS=false`).
-- **Schedules, Activity & Project Info:** Create, pause/resume, and delete Semaphore cron schedules with human-readable next-run previews, browse project **Activity** audit events, inspect repositories/inventories/variable group names/key store types/webhook integrations/Semaphore version & runner health (never secrets), download admin-only **Project Backup JSON** snapshots, and auto-refresh job history when tasks finish.
-- **Opt-in Overview Card & Alert Template Link:** Enable `SEMAPHORE_OVERVIEW_PANEL=true` for a compact last-job status card on the device Overview page, or include `@includeIf('semaphore::alerts.device-action', ['alert' => $alert, 'html' => true])` in LibreNMS alert templates.
-- **Role-based access control (RBAC):**
-  - **Read-write / admin** users (`update` permission on the device/group) can trigger and stop Ansible jobs.
-  - **Read-only** users can view job history and console logs, but cannot execute or stop tasks.
-- **Safety guardrails:**
-  - Optional template ID allowlist (`SEMAPHORE_ALLOWED_TEMPLATES`).
-  - Typed confirmation prompt (type the hostname or group name) for templates matching disruptive keywords like `upgrade`, `firmware`, `reboot`, `reload` (bypassed automatically in Dry run mode).
-  - CSRF protection, strict Ansible target host validation, and zero shell execution in PHP.
-  - Every triggered or stopped task is logged in LibreNMS **Eventlog** and tagged in Semaphore's task message (`[LibreNMS:<username>]`).
-- **Dynamic Ansible Inventory endpoint (`/plugin/semaphore/inventory`):** Opt-in Sanctum-authenticated JSON feed that exports authorized LibreNMS devices, management IPs (`ansible_host`), `ansible_network_os` (`routeros`, `aos`, `ios`, `eos`, `junos`, etc.), `os_*` groups, and LibreNMS Device Groups (`group_*`). Includes a drop-in [`scripts/librenms_inventory.py`](scripts/librenms_inventory.py) script.
+### Device `Automation` Tab
+- **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
+- **Semaphore Views & Template Cards:** Category filter pills mirroring your Semaphore UI **Views**, live search, automatic vendor/OS matching badges (RouterOS, Cisco IOS/NX-OS, Arista EOS, Junos, Alcatel AOS, ArubaOS-CX, FortiOS, VyOS), last-run status badges, and one-click **Quick dry run** (`--check --diff`).
+- **Per-Template Inspector & Run History:** Click **Inspect** on any Template Card to view its linked Repository, Inventory, Variable Group, Survey Variables, and recent runs for that template with one-click **View log**.
+- **Dynamic Survey Variables (`survey_vars`):** Renders string, integer, enum dropdown, and secret inputs with strict server-side schema validation.
+- **Full Ansible Run Controls:** Toggle **Dry run (`--check`)**, **Diff (`--diff`)**, **Verbose**, **Tags (`--tags`)**, **Skip tags (`--skip-tags`)**, and **Git branch override**.
+- **Full Parameter Replay on Re-run:** Clicking **Re-run** on any past job restores the template plus its previous `dry_run`, `diff`, `debug`, `--tags`, `--skip-tags`, `git_branch`, and non-secret `survey_vars` (secret fields are never echoed).
+
+### Live Console Viewer & Post-Run Actions
+- **Colored ANSI Output:** Safe DOM-only ANSI renderer (green `ok`, yellow `changed`, red `failed`, cyan `skipping`) with **in-log search**, **Auto-scroll** toggle, live elapsed timer, **Copy log**, **Download `.log`**, and **Stop task**.
+- **Ansible `PLAY RECAP` Summary Table:** Automatically parses `PLAY RECAP` above the console (`Host · ok · changed · unreachable · failed · skipped`); click any host to filter the console output to that switch.
+- **Task Completion Tab-Title Badge & Desktop Notifications:** Updates the browser tab title while a job runs (`⏳ #105 running` → `✓ #105 success` / `✗ #105 failed`) with an optional **Notify when done** browser notification toggle.
+- **One-Click Force LibreNMS Discovery:** Appears automatically when a device task finishes with `success` so LibreNMS refreshes OS/firmware details immediately after an upgrade.
+- **Live Job History Auto-Refresh & Cleanup:** Automatically refreshes history tables when tasks complete, with status filter pills (**All**, **Running**, **Success**, **Failed**), text search, and task deletion (`×`).
+
+### Device Group & Ad-Hoc Switch Runner (`Overview → Plugins → Semaphore Automation`)
+- **LibreNMS Device Groups + Selective / Canary Host Picker:** Run playbooks across any authorized LibreNMS Device Group with per-switch checkboxes and **Select all / None / Pick 1 canary** controls.
+- **Ad-Hoc Multi-Switch Picker:** Filter authorized switches by **OS**, **Location**, or hostname search and run playbooks on any ad-hoc selection without creating a Device Group first.
+- **Multi-Project Switcher:** Configure a single project (`1`), multiple projects (`1,2,3`), or `auto` to switch Semaphore projects right from LibreNMS.
+
+### Full Semaphore Project & Resource Management (CRUD)
+Available to read-write/admin users (toggleable via `SEMAPHORE_MANAGE_PROJECT` / `SEMAPHORE_MANAGE_USERS`):
+- **Task Templates (`Manage templates` tab):** Create, edit, **Clone**, and delete Semaphore Task Templates (with a dynamic **Survey Variables** builder and `allow_override_limit` enabled by default), plus an emergency **Stop all** button to halt all running tasks for a template.
+- **Semaphore Views:** Create and delete Views directly from the Manage templates tab.
+- **Repositories, Inventories & Variable Groups:** Create, edit in place, and delete Git repositories, static INI / static YAML / file inventories, and JSON-validated variable groups.
+- **Key Store:** Write-only creation and deletion of `none`, `login_password`, and `ssh` keys (private keys and passwords are sent to Semaphore and never echoed back).
+- **Webhook Integrations:** Create and delete integrations, plus click **Configure** to manage callable webhook URL **Aliases**, payload/header **Matchers**, and **Extracted Values** (ideal for LibreNMS Alert Transport → Semaphore auto-remediation).
+- **Remote Runners & System Info:** View Semaphore/Ansible versions, pause/resume or delete remote project runners, and view read-only external **Secret Storages** (Vault/OpenBao).
+- **Project Settings, Backup & Restore:** Edit project name, `max_parallel_tasks` (throttle concurrent upgrades), and alert settings; create new projects; download admin-only **Project Backup JSON** snapshots (`Cache-Control: no-store`); or **Restore a Project** from a backup JSON.
+- **Project Team & Global Users / API Tokens:** View your API user's Semaphore role, add/remove project members (with a Semaphore user picker dropdown) and change roles inline (`owner`, `manager`, `task_runner`, `guest`), plus create/delete global Semaphore users and generate/revoke API tokens (shown once, uncached).
+
+### Schedules & Activity
+- **Cron Schedules:** Create (with friendly presets), pause/resume, and delete Semaphore cron schedules with **human-readable descriptions & next-run countdowns** (e.g. `Daily at 02:00 UTC · next in 4h 12m`).
+- **Project Activity Feed:** Browse Semaphore project audit/activity events directly inside LibreNMS.
+
+### In-UI Plugin Settings (`Overview → Plugins → Semaphore Settings`)
+- Configure every `SEMAPHORE_*` setting right inside LibreNMS (also accessible via **Plugin Admin → Settings**) without editing `.env` or running `config:clear`.
+- Saved in LibreNMS's native `plugins.settings` column with the **API Bearer Token encrypted at rest** (`Crypt::encryptString()`, never echoed back), automatic fallback to `.env`, and a one-click **Reset to `.env` defaults** button.
+- Built-in **Test connection & list projects** button that verifies connectivity, shows Semaphore/Ansible versions, and displays clickable project chips to fill in `SEMAPHORE_PROJECT_ID`.
+
+### LibreNMS-Native Integrations
+- **Auto-Maintenance Mode (Silence Alerts):** Pick `15m`, `30m`, `60m`, or `2h` on the Run form to automatically schedule a native LibreNMS Maintenance Window (`alert_schedule`) for the targeted switch(es) before running upgrades or reboots.
+- **Device Overview Status Card (Opt-in):** Enable `SEMAPHORE_OVERVIEW_PANEL=true` (or toggle in Settings) for a compact last-job status card on the device Overview page.
+- **Alert Template Action Partial:** Include `@includeIf('semaphore::alerts.device-action', ['alert' => $alert, 'html' => true])` in LibreNMS alert templates to link directly into a device's Automation tab.
+
+### Dynamic Ansible Inventory & One-Click Sync
+- **One-Click "Sync from LibreNMS":** Push any authorized LibreNMS Device Group (or all devices) directly into Semaphore as a static INI inventory with `ansible_host`, `ansible_network_os`, `os_*`, and `group_*` groups — create new or overwrite existing inventories in one click.
+- **Dynamic Inventory Endpoint (`/plugin/semaphore/inventory`):** Opt-in Sanctum-authenticated JSON feed exporting authorized LibreNMS devices, IPs, `ansible_network_os`, `os_*` groups, and `group_*` Device Groups, with drop-in [`scripts/librenms_inventory.py`](scripts/librenms_inventory.py).
+
+### Security, RBAC & Audit Trail
+- **LibreNMS RBAC:**
+  - **Admins (`plugin.admin`)** can access **Semaphore Settings**.
+  - **Read-write / admin** users (`update` permission on the device/group) can trigger/stop/delete jobs and manage Semaphore resources.
+  - **Read-only** users can inspect job history, console logs, schedules, and activity, but cannot execute, stop, or modify anything.
+- **Safety Guardrails:** Optional template allowlist (`SEMAPHORE_ALLOWED_TEMPLATES`), typed confirmation prompt for disruptive/upgrade keywords (bypassed in Dry run), CSRF protection, strict host/input validation, zero shell execution in PHP, and zero secret exposure.
+- **Audit Logging:** Every job trigger, stop, rediscovery, schedule change, resource CRUD action, and settings update is recorded in LibreNMS **Eventlog** and tagged in Semaphore task messages (`[LibreNMS:<username>]`).
 
 ## Quick Start: Install Semaphore UI (Docker)
 
@@ -47,7 +87,7 @@ volumes:
 
 Generate the encryption key with `head -c32 /dev/urandom | base64`, start Semaphore (`docker compose up -d`), create a Project + Task Templates, and generate an API token in **User Profile → API Tokens**.
 
-> **Tip:** In each Semaphore Task Template that you want to run per-switch or per-group from LibreNMS, enable **Allow overriding `limit` in task** (or `Prompt` for Limit) in the template settings.
+> **Tip:** In each Semaphore Task Template that you want to run per-switch or per-group from LibreNMS, enable **Allow overriding `limit` in task** (or `Prompt` for Limit) in the template settings. Templates created from LibreNMS enable this automatically.
 
 ## Install the Plugin in LibreNMS
 
@@ -96,7 +136,7 @@ If LibreNMS caches config, run `php artisan config:clear`.
 
 ## Dynamic Inventory Setup (Optional)
 
-1. Set `SEMAPHORE_INVENTORY_ENABLED=true` in `/opt/librenms/.env` and run `php artisan config:clear`.
+1. Enable **Dynamic Inventory** in **Overview → Plugins → Semaphore Settings** (or set `SEMAPHORE_INVENTORY_ENABLED=true` in `/opt/librenms/.env`).
 2. Create a LibreNMS API token (Sanctum) for a read-only user that has access to the devices you want in Ansible.
 3. Place [`scripts/librenms_inventory.py`](scripts/librenms_inventory.py) in your Ansible repo (`chmod +x`), configure a Semaphore **Inventory** of type *File* pointing to it, and set `LIBRENMS_URL` + `LIBRENMS_TOKEN` in the Semaphore Environment.
 
