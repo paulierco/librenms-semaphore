@@ -42,6 +42,10 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::post('/plugin/semaphore/adhoc/run', [SemaphoreTaskController::class, 'runAdhoc'])
         ->name('semaphore.adhoc.run');
 
+    Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
+        ->whereNumber('schedule')
+        ->name('semaphore.maintenance.end');
+
     Route::get('/plugin/semaphore/tasks/{task}', [SemaphoreTaskController::class, 'show'])
         ->whereNumber('task')
         ->name('semaphore.tasks.show');

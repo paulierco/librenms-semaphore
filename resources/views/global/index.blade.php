@@ -19,6 +19,7 @@
      data-sem-project-id="{{ $activeProjectId }}"
      data-sem-group-run-url-template="{{ route('semaphore.group.run', ['group' => 999999]) }}"
      data-sem-adhoc-run-url="{{ route('semaphore.adhoc.run') }}"
+     data-sem-end-maint-url-template="{{ route('semaphore.maintenance.end', ['schedule' => 999999]) }}"
      data-sem-history-url="{{ route('semaphore.history') }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
      data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
@@ -177,13 +178,17 @@
                         </div>
                         <div class="form-group" style="margin-bottom:0">
                             <label for="sem-maint" style="display:block;font-size:12px">Maintenance mode</label>
+                            @php $defMaint = (int) ($defaultMaintMinutes ?? 0); @endphp
                             <select id="sem-maint" name="maintenance_minutes" class="form-control input-sm" title="Silence LibreNMS alerts for selected hosts during upgrades/reboots">
-                                <option value="0">Alerts: Normal</option>
-                                <option value="15">Silence alerts: 15m</option>
-                                <option value="30">Silence alerts: 30m</option>
-                                <option value="60">Silence alerts: 60m</option>
-                                <option value="120">Silence alerts: 2h</option>
+                                <option value="0" @selected($defMaint === 0)>Alerts: Normal</option>
+                                <option value="15" @selected($defMaint === 15)>Silence alerts: 15m</option>
+                                <option value="30" @selected($defMaint === 30)>Silence alerts: 30m</option>
+                                <option value="60" @selected($defMaint === 60)>Silence alerts: 60m</option>
+                                <option value="120" @selected($defMaint === 120)>Silence alerts: 2h</option>
                             </select>
+                        </div>
+                        <div class="checkbox" style="margin:0 4px 5px">
+                            <label style="font-size:12px" title="Skip switches that already have an active LibreNMS Scheduled Maintenance window"><input type="checkbox" name="exclude_in_maintenance" value="1" @checked(!empty($defaultExcludeInMaintenance))> Exclude in-maintenance</label>
                         </div>
                         <div class="checkbox" style="margin:0 4px 5px">
                             <label style="font-size:12px"><input type="checkbox" name="dry_run" value="1" data-sem-dry-run> Dry run (<code>--check</code>)</label>
@@ -266,6 +271,7 @@
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                 @if($canRun)
+                    <button type="button" class="btn btn-warning btn-xs" data-sem-end-maint hidden title="End the auto-created LibreNMS maintenance window now and resume alerts"><i class="fa fa-bell"></i> End maintenance now</button>
                     <button type="button" class="btn btn-danger btn-xs" data-sem-stop hidden><i class="fa fa-stop"></i> Stop task</button>
                 @endif
                 <button type="button" class="btn btn-default btn-xs" data-sem-copy-log>Copy log</button>

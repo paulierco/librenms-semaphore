@@ -28,12 +28,15 @@ final class SettingsService
         'inventory_enabled',
         'manage_project',
         'manage_users',
+        'require_maintenance',
+        'exclude_in_maintenance',
     ];
 
     public const INT_KEYS = [
         'timeout_seconds' => [2, 30, 10],
         'template_cache_seconds' => [0, 600, 60],
         'max_group_hosts' => [1, 200, 50],
+        'auto_maintenance_minutes' => [0, 120, 0],
     ];
 
     public const STRING_KEYS = [
@@ -72,6 +75,9 @@ final class SettingsService
             'target_field' => (string) config('semaphore.target_field', 'hostname'),
             'manage_project' => (bool) config('semaphore.manage_project', true),
             'manage_users' => (bool) config('semaphore.manage_users', true),
+            'auto_maintenance_minutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
+            'require_maintenance' => (bool) config('semaphore.require_maintenance', false),
+            'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
         ]);
 
         foreach ($merged as $k => $v) {
@@ -114,7 +120,9 @@ final class SettingsService
         }
         foreach (self::INT_KEYS as $key => [$min, $max, $fallback]) {
             if (array_key_exists($key, $saved) && is_numeric($saved[$key])) {
-                $out[$key] = max($min, min($max, (int) $saved[$key]));
+                $out[$key] = $key === 'auto_maintenance_minutes'
+                    ? SemaphorePolicy::validateMaintenanceMinutes($saved[$key])
+                    : max($min, min($max, (int) $saved[$key]));
             }
         }
         if (! empty($saved['token_encrypted']) && is_string($saved['token_encrypted'])) {
@@ -192,6 +200,9 @@ final class SettingsService
             'target_field' => $targetField,
             'manage_project' => ! empty($input['manage_project']),
             'manage_users' => ! empty($input['manage_users']),
+            'auto_maintenance_minutes' => SemaphorePolicy::validateMaintenanceMinutes($input['auto_maintenance_minutes'] ?? 0),
+            'require_maintenance' => ! empty($input['require_maintenance']),
+            'exclude_in_maintenance' => ! empty($input['exclude_in_maintenance']),
         ];
 
         $clearToken = ! empty($input['clear_token']);
@@ -268,6 +279,9 @@ final class SettingsService
                 'target_field' => (string) config('semaphore.target_field', 'hostname'),
                 'manage_project' => (bool) config('semaphore.manage_project', true),
                 'manage_users' => (bool) config('semaphore.manage_users', true),
+                'auto_maintenance_minutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
+                'require_maintenance' => (bool) config('semaphore.require_maintenance', false),
+                'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
             ],
             'hasDbSettings' => $dbSettings !== [],
             'hasDbToken' => $hasDbToken,

@@ -52,9 +52,25 @@ final class SemaphoreTaskController
                 ], 422);
             }
 
+            $inMaint = $maintenance->isDeviceInMaintenance($device);
+            $eval = MaintenanceService::evaluateTargets(
+                [['device_id' => (int) $device->device_id, 'target' => $target, 'in_maintenance' => $inMaint]],
+                false,
+                (bool) config('semaphore.require_maintenance', false),
+                $maintMinutes,
+                (bool) $template['requiresConfirm'],
+                $dryRun
+            );
+            if ($eval['blockedByRequire']) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => "LibreNMS Scheduled Maintenance required: '{$device->hostname}' is not in an active maintenance window. Select a Maintenance mode duration (15m–2h) or schedule maintenance in LibreNMS first.",
+                ], 422);
+            }
+
             $username = (string) ($request->user()?->username ?: 'user');
-            $maintId = $maintMinutes > 0
-                ? $maintenance->scheduleForDevices([(int) $device->device_id], $maintMinutes, $template['name'], $username)
+            $maintId = ($maintMinutes > 0 && $eval['uncoveredIds'] !== [])
+                ? $maintenance->scheduleForDevices($eval['uncoveredIds'], $maintMinutes, $template['name'], $username)
                 : null;
 
             $task = $service->trigger(
@@ -121,8 +137,11 @@ final class SemaphoreTaskController
             }
         }
 
-        $targets = [];
-        $targetDeviceIds = [];
+        $excludeInMaint = $request->has('exclude_in_maintenance')
+            ? (bool) $request->boolean('exclude_in_maintenance', false)
+            : (bool) config('semaphore.exclude_in_maintenance', false);
+
+        $candidates = [];
         $devices = $group->devices()->get(['devices.device_id', 'hostname', 'ip']);
         foreach ($devices as $dev) {
             if (! Gate::forUser($user)->allows('update', $dev)) {
@@ -133,19 +152,38 @@ final class SemaphoreTaskController
             }
             $target = SemaphorePolicy::deviceTarget($dev);
             if ($target !== null) {
-                $targets[] = $target;
-                $targetDeviceIds[] = (int) $dev->device_id;
+                $candidates[] = [
+                    'device_id' => (int) $dev->device_id,
+                    'target' => $target,
+                    'in_maintenance' => $maintenance->isDeviceInMaintenance($dev),
+                ];
             }
         }
-        $targets = array_values(array_unique($targets));
-        $targetDeviceIds = array_values(array_unique($targetDeviceIds));
-        if ($targets === []) {
+        if ($candidates === []) {
             return response()->json(['ok' => false, 'error' => 'No authorized target devices selected in this LibreNMS group.'], 422);
         }
 
         try {
             $resolvedProject = $service->resolveProjectId($projectId);
             $template = $this->findTemplate($service, $templateId, $resolvedProject);
+            $eval = MaintenanceService::evaluateTargets(
+                $candidates,
+                $excludeInMaint,
+                (bool) config('semaphore.require_maintenance', false),
+                $maintMinutes,
+                (bool) $template['requiresConfirm'],
+                $dryRun
+            );
+            $targets = array_values(array_unique(array_map(static fn (array $c): string => $c['target'], $eval['eligible'])));
+            if ($targets === []) {
+                return response()->json(['ok' => false, 'error' => 'All selected switches were excluded because they are currently in a LibreNMS maintenance window.'], 422);
+            }
+            if ($eval['blockedByRequire']) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) or enable Dry run.',
+                ], 422);
+            }
             if ($template['requiresConfirm'] && ! $dryRun && strcasecmp($confirmText, (string) $group->name) !== 0) {
                 return response()->json([
                     'ok' => false,
@@ -154,8 +192,8 @@ final class SemaphoreTaskController
             }
 
             $username = (string) ($user?->username ?: 'user');
-            $maintId = $maintMinutes > 0
-                ? $maintenance->scheduleForDevices($targetDeviceIds, $maintMinutes, $template['name'], $username)
+            $maintId = ($maintMinutes > 0 && $eval['uncoveredIds'] !== [])
+                ? $maintenance->scheduleForDevices($eval['uncoveredIds'], $maintMinutes, $template['name'], $username)
                 : null;
 
             $scopeSuffix = $selectedFilter !== null ? " ({$this->pluralHosts(count($targets))} selected)" : '';
@@ -181,6 +219,7 @@ final class SemaphoreTaskController
                 'ok' => true,
                 'task' => $task,
                 'hostCount' => count($targets),
+                'excludedHosts' => $eval['excluded'],
                 'maintenance_schedule_id' => $maintId,
                 'maintenance_minutes' => $maintId !== null ? $maintMinutes : 0,
             ]);
@@ -224,8 +263,11 @@ final class SemaphoreTaskController
             return response()->json(['ok' => false, 'error' => 'Select at least one target switch for an ad-hoc run.'], 422);
         }
 
-        $targets = [];
-        $targetDeviceIds = [];
+        $excludeInMaint = $request->has('exclude_in_maintenance')
+            ? (bool) $request->boolean('exclude_in_maintenance', false)
+            : (bool) config('semaphore.exclude_in_maintenance', false);
+
+        $candidates = [];
         $devices = Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname', 'ip']);
         foreach ($devices as $dev) {
             if (! Gate::forUser($user)->allows('update', $dev)) {
@@ -233,19 +275,38 @@ final class SemaphoreTaskController
             }
             $target = SemaphorePolicy::deviceTarget($dev);
             if ($target !== null) {
-                $targets[] = $target;
-                $targetDeviceIds[] = (int) $dev->device_id;
+                $candidates[] = [
+                    'device_id' => (int) $dev->device_id,
+                    'target' => $target,
+                    'in_maintenance' => $maintenance->isDeviceInMaintenance($dev),
+                ];
             }
         }
-        $targets = array_values(array_unique($targets));
-        $targetDeviceIds = array_values(array_unique($targetDeviceIds));
-        if ($targets === []) {
+        if ($candidates === []) {
             return response()->json(['ok' => false, 'error' => 'No authorized target devices selected.'], 422);
         }
 
         try {
             $resolvedProject = $service->resolveProjectId($projectId);
             $template = $this->findTemplate($service, $templateId, $resolvedProject);
+            $eval = MaintenanceService::evaluateTargets(
+                $candidates,
+                $excludeInMaint,
+                (bool) config('semaphore.require_maintenance', false),
+                $maintMinutes,
+                (bool) $template['requiresConfirm'],
+                $dryRun
+            );
+            $targets = array_values(array_unique(array_map(static fn (array $c): string => $c['target'], $eval['eligible'])));
+            if ($targets === []) {
+                return response()->json(['ok' => false, 'error' => 'All selected switches were excluded because they are currently in a LibreNMS maintenance window.'], 422);
+            }
+            if ($eval['blockedByRequire']) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) or enable Dry run.',
+                ], 422);
+            }
             if ($template['requiresConfirm'] && ! $dryRun && strcasecmp($confirmText, 'CONFIRM') !== 0) {
                 return response()->json([
                     'ok' => false,
@@ -254,8 +315,8 @@ final class SemaphoreTaskController
             }
 
             $username = (string) ($user?->username ?: 'user');
-            $maintId = $maintMinutes > 0
-                ? $maintenance->scheduleForDevices($targetDeviceIds, $maintMinutes, $template['name'], $username)
+            $maintId = ($maintMinutes > 0 && $eval['uncoveredIds'] !== [])
+                ? $maintenance->scheduleForDevices($eval['uncoveredIds'], $maintMinutes, $template['name'], $username)
                 : null;
 
             $task = $service->trigger(
@@ -280,6 +341,7 @@ final class SemaphoreTaskController
                 'ok' => true,
                 'task' => $task,
                 'hostCount' => count($targets),
+                'excludedHosts' => $eval['excluded'],
                 'maintenance_schedule_id' => $maintId,
                 'maintenance_minutes' => $maintId !== null ? $maintMinutes : 0,
             ]);
@@ -308,6 +370,25 @@ final class SemaphoreTaskController
                 ? "Scheduled LibreNMS discovery for {$device->hostname}. OS/firmware details will refresh on the next discovery cycle."
                 : 'Failed to schedule LibreNMS discovery.',
         ], $saved ? 200 : 500);
+    }
+
+    public function endMaintenance(int $schedule, Request $request, MaintenanceService $maintenance): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        $ended = $maintenance->endScheduleNow($schedule);
+        if ($ended) {
+            $username = (string) ($request->user()?->username ?: 'user');
+            AuditLogger::recordResourceChange($username, 'ended early', 'maintenance_window', $schedule);
+        }
+
+        return response()->json([
+            'ok' => $ended,
+            'message' => $ended
+                ? "LibreNMS maintenance window #{$schedule} ended — alerting resumed."
+                : 'Maintenance window could not be ended (only Semaphore-created windows can be ended here).',
+        ], $ended ? 200 : 422);
     }
 
     public function history(Request $request, TaskService $service): JsonResponse

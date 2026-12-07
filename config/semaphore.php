@@ -35,4 +35,10 @@ return [
     'manage_project' => (bool) env('SEMAPHORE_MANAGE_PROJECT', true),
     // Allow read-write/admin users to manage global Semaphore users and API tokens from LibreNMS.
     'manage_users' => (bool) env('SEMAPHORE_MANAGE_USERS', true),
+    // Default Auto-Maintenance duration in minutes (0, 15, 30, 60, 120) pre-selected on non-dry-run jobs.
+    'auto_maintenance_minutes' => (int) env('SEMAPHORE_AUTO_MAINTENANCE_MINUTES', 0),
+    // Require an active LibreNMS Scheduled Maintenance window (or Auto-Maintenance > 0) for disruptive/upgrade jobs.
+    'require_maintenance' => (bool) env('SEMAPHORE_REQUIRE_MAINTENANCE', false),
+    // By default, exclude switches already in an active LibreNMS maintenance window during Group/Ad-hoc runs.
+    'exclude_in_maintenance' => (bool) env('SEMAPHORE_EXCLUDE_IN_MAINTENANCE', false),
 ];

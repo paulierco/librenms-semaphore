@@ -134,7 +134,37 @@
             </div>
 
             <div class="sem-set-section">
-                <h4>4. Ansible Target &amp; Dynamic Inventory</h4>
+                <h4>4. LibreNMS Scheduled Maintenance Sync &amp; Exclusion</h4>
+                <div class="sem-set-grid">
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-automaint" style="font-size:12px">Default Auto-Maintenance Duration (<code>SEMAPHORE_AUTO_MAINTENANCE_MINUTES</code>)</label>
+                        @php
+                            $curAutoMaint = (int) old('auto_maintenance_minutes', $v['auto_maintenance_minutes'] ?? 0);
+                        @endphp
+                        <select id="sem-set-automaint" name="auto_maintenance_minutes" class="form-control input-sm">
+                            <option value="0" @selected($curAutoMaint === 0)>Off (manual per-run)</option>
+                            <option value="15" @selected($curAutoMaint === 15)>15 minutes</option>
+                            <option value="30" @selected($curAutoMaint === 30)>30 minutes</option>
+                            <option value="60" @selected($curAutoMaint === 60)>60 minutes</option>
+                            <option value="120" @selected($curAutoMaint === 120)>2 hours</option>
+                        </select>
+                        <div class="sem-set-sub">Pre-selects auto-maintenance on Run forms (skips devices already in a LibreNMS maintenance window).</div>
+                    </div>
+                    <div>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="require_maintenance" value="1" @checked((bool) old('require_maintenance', !empty($v['require_maintenance'])))>
+                            Require active LibreNMS Maintenance Window (or Auto-Maintenance) for disruptive/upgrade jobs (<code>SEMAPHORE_REQUIRE_MAINTENANCE</code>)
+                        </label>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="exclude_in_maintenance" value="1" @checked((bool) old('exclude_in_maintenance', !empty($v['exclude_in_maintenance'])))>
+                            Exclude switches already in a LibreNMS maintenance window by default during Group/Ad-hoc runs (<code>SEMAPHORE_EXCLUDE_IN_MAINTENANCE</code>)
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="sem-set-section">
+                <h4>5. Ansible Target &amp; Dynamic Inventory</h4>
                 <div class="sem-set-grid">
                     <div class="form-group" style="margin-bottom:0">
                         <label for="sem-set-target" style="font-size:12px">Ansible Target Field (<code>SEMAPHORE_TARGET_FIELD</code>)</label>

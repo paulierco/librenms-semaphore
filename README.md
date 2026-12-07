@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.10.1`)
+## Features (up to `v0.11.0`)
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -45,7 +45,10 @@ Available to read-write/admin users (toggleable via `SEMAPHORE_MANAGE_PROJECT` /
 - Built-in **Test connection & list projects** button that verifies connectivity, shows Semaphore/Ansible versions, and displays clickable project chips to fill in `SEMAPHORE_PROJECT_ID`.
 
 ### LibreNMS-Native Integrations
-- **Auto-Maintenance Mode (Silence Alerts):** Pick `15m`, `30m`, `60m`, or `2h` on the Run form to automatically schedule a native LibreNMS Maintenance Window (`alert_schedule`) for the targeted switch(es) before running upgrades or reboots.
+- **LibreNMS Scheduled Maintenance Sync & Exclusion:**
+  - Displays live **In LibreNMS Maintenance** badges on the device Automation tab and `[maint]` tags on switch chips in the Group/Ad-hoc Runner.
+  - Supports **Exclude in-maintenance** (`SEMAPHORE_EXCLUDE_IN_MAINTENANCE`, plus per-run checkbox) to skip switches already under maintenance, **Require maintenance window** (`SEMAPHORE_REQUIRE_MAINTENANCE`) for disruptive/upgrade jobs, and default **Auto-Maintenance Mode** (`SEMAPHORE_AUTO_MAINTENANCE_MINUTES` — `15m / 30m / 60m / 2h`, skipping already-covered switches).
+  - Includes a one-click **End maintenance now** button in the console viewer when a Semaphore-created maintenance job finishes so alerting resumes immediately.
 - **Device Overview Status Card (Opt-in):** Enable `SEMAPHORE_OVERVIEW_PANEL=true` (or toggle in Settings) for a compact last-job status card on the device Overview page.
 - **Alert Template Action Partial:** Include `@includeIf('semaphore::alerts.device-action', ['alert' => $alert, 'html' => true])` in LibreNMS alert templates to link directly into a device's Automation tab.
 
@@ -95,7 +98,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.10.1
+./lnms plugin:add community/librenms-semaphore 0.11.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -133,6 +136,9 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_TARGET_FIELD` | `hostname` | Map LibreNMS devices to Ansible `--limit` using `hostname` or `ip` |
 | `SEMAPHORE_MANAGE_PROJECT` | `true` | Allow read-write/admin users to create, edit, and delete Semaphore templates, views, repos, inventories, variable groups, integrations, runners, and keys from LibreNMS |
 | `SEMAPHORE_MANAGE_USERS` | `true` | Allow read-write/admin users to create/delete global Semaphore users and generate/revoke API tokens from LibreNMS |
+| `SEMAPHORE_AUTO_MAINTENANCE_MINUTES` | `0` | Default Auto-Maintenance duration (`0`, `15`, `30`, `60`, `120` min) pre-selected on Run forms |
+| `SEMAPHORE_REQUIRE_MAINTENANCE` | `false` | Require an active LibreNMS Scheduled Maintenance window (or Auto-Maintenance > 0) for disruptive/upgrade jobs |
+| `SEMAPHORE_EXCLUDE_IN_MAINTENANCE` | `false` | Exclude switches already in an active LibreNMS maintenance window by default during Group/Ad-hoc runs |
 
 ## Dynamic Inventory Setup (Optional)
 

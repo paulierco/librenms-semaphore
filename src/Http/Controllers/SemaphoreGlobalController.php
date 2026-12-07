@@ -9,12 +9,13 @@ use App\Models\DeviceGroup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
 
 final class SemaphoreGlobalController
 {
-    public function __invoke(Request $request, TaskService $service): mixed
+    public function __invoke(Request $request, TaskService $service, MaintenanceService $maintenance): mixed
     {
         abort_unless(
             SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(),
@@ -50,6 +51,7 @@ final class SemaphoreGlobalController
                     'display' => (string) ($dev->display ?: $dev->hostname),
                     'os' => (string) ($dev->os ?: 'unknown'),
                     'target' => $target,
+                    'inMaintenance' => $maintenance->isDeviceInMaintenance($dev),
                     'canUpdate' => Gate::forUser($user)->allows('update', $dev),
                 ];
             }
@@ -93,6 +95,7 @@ final class SemaphoreGlobalController
                     'os' => $osName,
                     'location' => $locName,
                     'target' => $target,
+                    'inMaintenance' => $maintenance->isDeviceInMaintenance($dev),
                 ];
             }
         }
@@ -131,6 +134,9 @@ final class SemaphoreGlobalController
             'canRun' => $canRun,
             'canManage' => $canRun && (bool) config('semaphore.manage_project', true),
             'canManageUsers' => $canRun && (bool) config('semaphore.manage_project', true) && (bool) config('semaphore.manage_users', true),
+            'defaultMaintMinutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
+            'requireMaintenance' => (bool) config('semaphore.require_maintenance', false),
+            'defaultExcludeInMaintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
             'syncGroups' => array_map(static fn (array $g): array => ['id' => $g['id'], 'name' => $g['name'], 'count' => count($g['members'])], $groups),
             'projects' => $projects,
             'activeProjectId' => $activeProjectId,

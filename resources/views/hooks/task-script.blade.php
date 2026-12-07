@@ -18,6 +18,7 @@
     const groupRunUrlTpl = root.dataset.semGroupRunUrlTemplate || '';
     const adhocRunUrl = root.dataset.semAdhocRunUrl || '';
     const rediscoverUrl = root.dataset.semRediscoverUrl || '';
+    const endMaintUrlTpl = root.dataset.semEndMaintUrlTemplate || '';
     const canRun = root.dataset.semCanRun === '1';
 
     const form = root.querySelector('[data-sem-run-form]');
@@ -80,7 +81,9 @@
         }
     }
     const rediscoverBtn = root.querySelector('[data-sem-rediscover]');
+    const endMaintBtn = root.querySelector('[data-sem-end-maint]');
     const stopBtn = root.querySelector('[data-sem-stop]');
+    let activeMaintScheduleId = 0;
     const copyBtn = root.querySelector('[data-sem-copy-log]');
     const downloadLink = root.querySelector('[data-sem-download-log]');
     const extLink = root.querySelector('[data-sem-external]');
@@ -287,7 +290,7 @@
             cb.style.marginRight = '5px';
             cb.style.verticalAlign = 'middle';
             lbl.appendChild(cb);
-            lbl.appendChild(document.createTextNode(m.hostname + ' (' + m.os + ')'));
+            lbl.appendChild(document.createTextNode(m.hostname + ' (' + m.os + ')' + (m.inMaintenance ? ' [maint]' : '')));
             groupPreview.appendChild(lbl);
         });
     }
@@ -353,7 +356,7 @@
                 if (adhocCount) adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
             });
             lbl.appendChild(cb);
-            lbl.appendChild(document.createTextNode(d.hostname + ' (' + d.os + (d.location ? ' · ' + d.location : '') + ')'));
+            lbl.appendChild(document.createTextNode(d.hostname + ' (' + d.os + (d.location ? ' · ' + d.location : '') + ')' + (d.inMaintenance ? ' [maint]' : '')));
             adhocList.appendChild(lbl);
         });
     }
@@ -1114,6 +1117,9 @@
             if (rediscoverBtn) {
                 rediscoverBtn.hidden = !(canRun && rediscoverUrl && lastTerminal && String(task.status || '').toLowerCase() === 'success');
             }
+            if (endMaintBtn) {
+                endMaintBtn.hidden = !(canRun && endMaintUrlTpl && activeMaintScheduleId > 0 && lastTerminal);
+            }
             renderRecap(lastLines);
             renderConsole();
             updateTabTitle(taskId, task.status || 'unknown', lastTerminal);
@@ -1138,6 +1144,7 @@
         if (logPanel) logPanel.hidden = false;
         if (recapPanel) { recapPanel.hidden = true; recapPanel.textContent = ''; }
         if (rediscoverBtn) { rediscoverBtn.hidden = true; rediscoverBtn.disabled = false; rediscoverBtn.textContent = 'Force LibreNMS discovery'; }
+        if (endMaintBtn) { endMaintBtn.hidden = true; endMaintBtn.disabled = false; endMaintBtn.textContent = 'End maintenance now'; }
         if (logTitle) logTitle.textContent = label || ('Task #' + activeTaskId);
         if (logStatus) { logStatus.className = 'sem-badge sem-badge-run'; logStatus.textContent = 'loading'; }
         if (consoleEl) consoleEl.textContent = 'Loading console output…';
@@ -1172,6 +1179,32 @@
                     setTimeout(() => { copyBtn.textContent = 'Copy log'; }, 1500);
                 }
             } catch (e) {}
+        });
+    }
+
+    if (endMaintBtn && endMaintUrlTpl) {
+        endMaintBtn.addEventListener('click', async () => {
+            if (!activeMaintScheduleId) return;
+            endMaintBtn.disabled = true;
+            try {
+                const res = await fetch(endMaintUrlTpl.replace('999999', String(activeMaintScheduleId)), {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    activeMaintScheduleId = 0;
+                    endMaintBtn.textContent = 'Maintenance ended';
+                    if (formNotice) {
+                        formNotice.textContent = data.message || 'Maintenance window ended — alerting resumed.';
+                        formNotice.hidden = false;
+                    }
+                } else {
+                    endMaintBtn.disabled = false;
+                }
+            } catch (err) {
+                endMaintBtn.disabled = false;
+            }
         });
     }
 
@@ -1247,9 +1280,19 @@
                 return;
             }
             if (confirmInput) confirmInput.value = '';
-            if (formNotice && Number(data.maintenance_minutes || 0) > 0) {
-                formNotice.textContent = 'LibreNMS Maintenance Mode scheduled for ' + data.maintenance_minutes + ' minutes (schedule #' + (data.maintenance_schedule_id || '?') + ') — alerts silenced during execution.';
-                formNotice.hidden = false;
+            activeMaintScheduleId = Number(data.maintenance_schedule_id || 0);
+            if (formNotice) {
+                const notes = [];
+                if (Number(data.maintenance_minutes || 0) > 0 && activeMaintScheduleId > 0) {
+                    notes.push('LibreNMS Maintenance Mode scheduled for ' + data.maintenance_minutes + ' minutes (schedule #' + activeMaintScheduleId + ') — alerts silenced during execution.');
+                }
+                if (Array.isArray(data.excludedHosts) && data.excludedHosts.length > 0) {
+                    notes.push('Excluded ' + data.excludedHosts.length + ' switch(es) already in LibreNMS maintenance: ' + data.excludedHosts.join(', '));
+                }
+                if (notes.length > 0) {
+                    formNotice.textContent = notes.join(' ');
+                    formNotice.hidden = false;
+                }
             }
             const t = data.task || {};
             const tpl = templatesData.find(x => Number(x.id) === Number(payload.template_id));
@@ -1291,6 +1334,7 @@
                 skip_tags: getVal('input[name="skip_tags"]'),
                 git_branch: getVal('input[name="git_branch"]'),
                 maintenance_minutes: Number(getVal('select[name="maintenance_minutes"]') || 0),
+                exclude_in_maintenance: getChecked('input[name="exclude_in_maintenance"]'),
                 confirm_text: confirmInput ? confirmInput.value : '',
                 survey
             };

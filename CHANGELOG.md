@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.0
+
+- Add **Live LibreNMS Scheduled Maintenance Status Badges** (`Device::isUnderMaintenance()`) on the device **Automation** tab (`In LibreNMS Maintenance`) and on switch chips (`[maint]`) in the Group and Ad-hoc Runners.
+- Add **Maintenance Window Exclusion & Requirement Policies** (configurable in **Overview → Plugins → Semaphore Settings** and per-run):
+  - `SEMAPHORE_EXCLUDE_IN_MAINTENANCE`: exclude switches already in an active LibreNMS maintenance window during Group/Ad-hoc runs (also toggleable per-run via **Exclude in-maintenance**).
+  - `SEMAPHORE_REQUIRE_MAINTENANCE`: require an active LibreNMS Scheduled Maintenance window (or Auto-Maintenance > 0) before running disruptive/upgrade playbooks (bypassed in Dry run).
+  - `SEMAPHORE_AUTO_MAINTENANCE_MINUTES`: set a default Auto-Maintenance duration (`0 / 15 / 30 / 60 / 120m`) pre-selected on Run forms; only schedules new windows for switches not already covered by an active LibreNMS maintenance window.
+- Add one-click **End maintenance now** (`POST /plugin/semaphore/maintenance/{schedule}/end`) in the console viewer header when a job that auto-created a LibreNMS maintenance window finishes, so alerting resumes immediately.
+
 ## v0.10.1
 
 - Fix **Overview → Plugins → Semaphore Settings** (and **Plugin Admin → Settings**) hook visibility: `PluginManager::call(MenuEntryHook::class)` injects a container-instantiated empty `User` into `authorize(User $user)` instead of the authenticated user, so `Gate::forUser($user)` always evaluated `false`. Now uses `Gate::allows('plugin.admin')` when `$user` is not a persisted user instance.

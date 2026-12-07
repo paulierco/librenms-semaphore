@@ -6,6 +6,8 @@
     $canRun = !empty($data['canRun']);
     $canManage = !empty($data['canManage']);
     $canManageUsers = !empty($data['canManageUsers']);
+    $inMaintenance = !empty($data['inMaintenance']);
+    $defaultMaintMinutes = (int) ($data['defaultMaintMinutes'] ?? 0);
     $syncGroups = $data['syncGroups'] ?? [];
     $targetHost = $data['targetHost'] ?? null;
     $deviceOs = (string) ($data['deviceOs'] ?? '');
@@ -47,6 +49,7 @@
      data-sem-target-name="{{ $device->hostname }}"
      data-sem-run-url="{{ route('semaphore.device.run', ['device' => $device->device_id]) }}"
      data-sem-rediscover-url="{{ route('semaphore.device.rediscover', ['device' => $device->device_id]) }}"
+     data-sem-end-maint-url-template="{{ route('semaphore.maintenance.end', ['schedule' => 999999]) }}"
      data-sem-history-url="{{ route('semaphore.history', ['device' => $device->device_id]) }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
      data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
@@ -157,6 +160,9 @@
                         </form>
                     @endif
                     <a href="{{ route('semaphore.global', $activeProjectId > 0 ? ['project' => $activeProjectId] : []) }}" class="btn btn-default btn-sm"><i class="fa fa-object-group"></i> Group runner &amp; jobs</a>
+                    @if($inMaintenance)
+                        <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="This device is currently covered by an active LibreNMS Scheduled Maintenance window"><i class="fa fa-wrench"></i> In LibreNMS Maintenance</span>
+                    @endif
                     @if($apiReachable)
                         <span class="sem-pill-ok">● Semaphore API reachable</span>
                     @else
@@ -269,11 +275,11 @@
                             <div class="form-group" style="margin-bottom:0">
                                 <label for="sem-maint" style="display:block;font-size:12px">Maintenance mode</label>
                                 <select id="sem-maint" name="maintenance_minutes" class="form-control input-sm" title="Silence LibreNMS alerts for this switch during upgrades/reboots">
-                                    <option value="0">Alerts: Normal</option>
-                                    <option value="15">Silence alerts: 15m</option>
-                                    <option value="30">Silence alerts: 30m</option>
-                                    <option value="60">Silence alerts: 60m</option>
-                                    <option value="120">Silence alerts: 2h</option>
+                                    <option value="0" @selected($defaultMaintMinutes === 0)>Alerts: Normal</option>
+                                    <option value="15" @selected($defaultMaintMinutes === 15)>Silence alerts: 15m</option>
+                                    <option value="30" @selected($defaultMaintMinutes === 30)>Silence alerts: 30m</option>
+                                    <option value="60" @selected($defaultMaintMinutes === 60)>Silence alerts: 60m</option>
+                                    <option value="120" @selected($defaultMaintMinutes === 120)>Silence alerts: 2h</option>
                                 </select>
                             </div>
                             <div class="checkbox" style="margin:0 4px 5px">
@@ -367,6 +373,7 @@
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                     @if($canRun)
+                        <button type="button" class="btn btn-warning btn-xs" data-sem-end-maint hidden title="End the auto-created LibreNMS maintenance window now and resume alerts"><i class="fa fa-bell"></i> End maintenance now</button>
                         <button type="button" class="btn btn-success btn-xs" data-sem-rediscover hidden title="Schedule LibreNMS discovery now to refresh OS/firmware details"><i class="fa fa-refresh"></i> Force LibreNMS discovery</button>
                         <button type="button" class="btn btn-danger btn-xs" data-sem-stop hidden><i class="fa fa-stop"></i> Stop task</button>
                     @endif

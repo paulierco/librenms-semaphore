@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use LibreNMS\Interfaces\UI\DeviceTab;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
 
@@ -90,6 +91,9 @@ final class SemaphoreTab implements DeviceTab
             'canRun' => $canRun,
             'canManage' => $canRun && (bool) config('semaphore.manage_project', true),
             'canManageUsers' => $canRun && (bool) config('semaphore.manage_project', true) && (bool) config('semaphore.manage_users', true),
+            'inMaintenance' => app(MaintenanceService::class)->isDeviceInMaintenance($device),
+            'defaultMaintMinutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
+            'requireMaintenance' => (bool) config('semaphore.require_maintenance', false),
             'syncGroups' => $this->syncGroups($request, $canRun),
             'targetHost' => $targetHost,
             'deviceOs' => $deviceOs,
