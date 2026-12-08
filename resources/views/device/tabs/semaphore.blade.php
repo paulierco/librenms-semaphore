@@ -249,6 +249,22 @@
                                         @if($tpl['description'] !== '') · {{ \Illuminate\Support\Str::limit($tpl['description'], 80) }}@endif
                                     </div>
                                     <div style="margin-top:5px;display:flex;gap:4px;flex-wrap:wrap">
+                                        @php
+                                            $rLvl = (string) ($tpl['riskLevel'] ?? 'low');
+                                            $rLbl = (string) ($tpl['riskLabel'] ?? 'Low');
+                                            $rCls = match ($rLvl) {
+                                                'read_only' => 'sem-badge-ok',
+                                                'low' => 'sem-badge-run',
+                                                'medium' => 'sem-badge-warn',
+                                                'high', 'critical' => 'sem-badge-err',
+                                                default => 'sem-badge-muted',
+                                            };
+                                            $polOs = is_array($tpl['policy']['supported_os'] ?? null) ? $tpl['policy']['supported_os'] : [];
+                                            $polModels = is_array($tpl['policy']['supported_models'] ?? null) ? $tpl['policy']['supported_models'] : [];
+                                        @endphp
+                                        <span class="sem-badge {{ $rCls }}" title="Template risk level">{{ $rLbl }}</span>
+                                        @if($polOs !== [])<span class="sem-badge sem-badge-os">OS: {{ implode(', ', $polOs) }}</span>@endif
+                                        @if($polModels !== [])<span class="sem-badge sem-badge-muted">Models: {{ implode(', ', array_slice($polModels, 0, 3)) }}</span>@endif
                                         @if(!empty($tpl['matchesOs']))<span class="sem-badge sem-badge-os">{{ $deviceOs }} match</span>@endif
                                         @if(count($tpl['surveyVars'] ?? []) > 0)<span class="sem-badge sem-badge-muted">{{ count($tpl['surveyVars']) }} survey var{{ count($tpl['surveyVars']) === 1 ? '' : 's' }}</span>@endif
                                         @if(!empty($tpl['requiresConfirm']))<span class="sem-badge sem-badge-warn">confirm</span>@endif

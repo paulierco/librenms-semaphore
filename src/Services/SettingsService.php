@@ -362,6 +362,7 @@ final class SettingsService
             'hasDbToken' => $hasDbToken,
             'hasEnvToken' => $hasEnvToken,
             'tokenSource' => $hasDbToken ? 'database (encrypted)' : ($hasEnvToken ? '.env' : 'not set'),
+            'templatePolicies' => app(TemplatePolicyStore::class)->all(),
         ];
     }
 

@@ -213,6 +213,14 @@
             const parts = [];
             if (opt.dataset.playbook) parts.push('Playbook: ' + opt.dataset.playbook);
             if (opt.dataset.desc) parts.push(opt.dataset.desc);
+            const tplObjMeta = templatesData.find(t => Number(t.id) === Number(tplSelect ? tplSelect.value : 0));
+            if (tplObjMeta && tplObjMeta.policy) {
+                const p = tplObjMeta.policy;
+                parts.push('Risk: ' + (p.risk_label || p.risk_level));
+                if (Array.isArray(p.supported_os) && p.supported_os.length) parts.push('OS: ' + p.supported_os.join(', '));
+                if (Array.isArray(p.supported_models) && p.supported_models.length) parts.push('Models: ' + p.supported_models.join(', '));
+                if (p.max_parallel_hosts) parts.push('Max parallel: ' + p.max_parallel_hosts);
+            }
             tplMeta.textContent = parts.join(' · ');
         }
         if (tplSelect) {

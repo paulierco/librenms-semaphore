@@ -16,6 +16,8 @@ use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyStore;
 
 final class SemaphoreTab implements DeviceTab
 {
@@ -87,7 +89,14 @@ final class SemaphoreTab implements DeviceTab
                     $lastByTemplate[$tid] = $t['status'];
                 }
             }
+            $explicitPolicies = app(TemplatePolicyStore::class)->forProject($activeProjectId);
             foreach ($templates as $idx => $tpl) {
+                $pol = TemplatePolicyService::resolveEffectivePolicy((int) $tpl['id'], (string) $tpl['name'], $explicitPolicies[$tpl['id']] ?? null);
+                $templates[$idx]['policy'] = $pol;
+                $templates[$idx]['riskLevel'] = $pol['risk_level'];
+                $templates[$idx]['riskLabel'] = $pol['risk_label'];
+                $templates[$idx]['requiresConfirm'] = ! empty($pol['requires_confirm']);
+                $templates[$idx]['safeDryRun'] = ! empty($pol['safe_dry_run']);
                 $templates[$idx]['matchesOs'] = SemaphorePolicy::templateMatchesOs($tpl, $deviceOs);
                 $templates[$idx]['deviceLastStatus'] = $lastByTemplate[$tpl['id']] ?? $tpl['lastStatus'];
             }

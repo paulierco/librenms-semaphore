@@ -23,6 +23,8 @@ use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyStore;
 use RuntimeException;
 
 final class SemaphoreTaskController
@@ -54,7 +56,33 @@ final class SemaphoreTaskController
         try {
             $resolvedProject = $service->resolveProjectId($projectId);
             $template = $this->findTemplate($service, $templateId, $resolvedProject);
-            if ($template['requiresConfirm'] && ! $dryRunBypass && strcasecmp($confirmText, (string) $device->hostname) !== 0) {
+            $policy = TemplatePolicyService::resolveEffectivePolicy(
+                $templateId,
+                (string) $template['name'],
+                app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
+            );
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+            $requiresConfirm = ! empty($policy['requires_confirm']);
+            $requireMaint = (bool) config('semaphore.require_maintenance', false) || ! empty($policy['require_maintenance']);
+
+            $compat = TemplatePolicyService::checkCompatibility($policy, [[
+                'device_id' => (int) $device->device_id,
+                'hostname' => (string) $device->hostname,
+                'os' => (string) ($device->os ?? ''),
+                'hardware' => (string) ($device->hardware ?? ''),
+            ]]);
+            if (! $compat['compatible']) {
+                $reason = $compat['incompatible'][0]['reason'] ?? 'Device is incompatible with this template policy.';
+
+                return response()->json([
+                    'ok' => false,
+                    'error' => "Compatibility check failed for '{$device->hostname}': {$reason}",
+                    'compatibility' => $compat,
+                ], 422);
+            }
+
+            if ($requiresConfirm && ! $dryRunBypass && strcasecmp($confirmText, (string) $device->hostname) !== 0) {
                 return response()->json([
                     'ok' => false,
                     'error' => "Confirmation required: type '{$device->hostname}' to run '{$template['name']}'.",
@@ -65,9 +93,9 @@ final class SemaphoreTaskController
             $eval = MaintenanceService::evaluateTargets(
                 [['device_id' => (int) $device->device_id, 'target' => $target, 'maintenance_state' => $maintState]],
                 false,
-                (bool) config('semaphore.require_maintenance', false),
+                $requireMaint,
                 $maintMinutes,
-                (bool) $template['requiresConfirm'],
+                $requiresConfirm || ! empty($policy['require_maintenance']),
                 $dryRunBypass
             );
             if ($eval['blockedByUnknown']) {
@@ -166,7 +194,7 @@ final class SemaphoreTaskController
             : (bool) config('semaphore.exclude_in_maintenance', false);
 
         $candidates = [];
-        $devices = $group->devices()->get(['devices.device_id', 'hostname', 'ip']);
+        $devices = $group->devices()->get(['devices.device_id', 'hostname', 'ip', 'os', 'hardware']);
         foreach ($devices as $dev) {
             if (! Gate::forUser($user)->allows('update', $dev)) {
                 continue;
@@ -178,6 +206,9 @@ final class SemaphoreTaskController
             if ($target !== null) {
                 $candidates[] = [
                     'device_id' => (int) $dev->device_id,
+                    'hostname' => (string) $dev->hostname,
+                    'os' => (string) ($dev->os ?? ''),
+                    'hardware' => (string) ($dev->hardware ?? ''),
                     'target' => $target,
                     'maintenance_state' => $maintenance->deviceMaintenanceState($dev),
                 ];
@@ -190,12 +221,22 @@ final class SemaphoreTaskController
         try {
             $resolvedProject = $service->resolveProjectId($projectId);
             $template = $this->findTemplate($service, $templateId, $resolvedProject);
+            $policy = TemplatePolicyService::resolveEffectivePolicy(
+                $templateId,
+                (string) $template['name'],
+                app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
+            );
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+            $requiresConfirm = ! empty($policy['requires_confirm']);
+            $requireMaint = (bool) config('semaphore.require_maintenance', false) || ! empty($policy['require_maintenance']);
+
             $eval = MaintenanceService::evaluateTargets(
                 $candidates,
                 $excludeInMaint,
-                (bool) config('semaphore.require_maintenance', false),
+                $requireMaint,
                 $maintMinutes,
-                (bool) $template['requiresConfirm'],
+                $requiresConfirm || ! empty($policy['require_maintenance']),
                 $dryRunBypass
             );
             if ($eval['blockedByUnknown']) {
@@ -203,6 +244,17 @@ final class SemaphoreTaskController
                     'ok' => false,
                     'error' => 'Could not determine LibreNMS maintenance status for '.count($eval['unknownTargets']).' switch(es); group execution blocked until maintenance state can be verified.',
                 ], 503);
+            }
+            $compat = TemplatePolicyService::checkCompatibility($policy, $eval['eligible']);
+            if (! $compat['compatible']) {
+                $msg = $compat['exceedsMaxParallel']
+                    ? 'Selected targets ('.count($eval['eligible']).") exceed template max_parallel_hosts limit ({$compat['maxParallelHosts']})."
+                    : 'Incompatible target device(s): '.implode('; ', array_map(
+                        static fn (array $r): string => "{$r['hostname']} ({$r['reason']})",
+                        array_slice($compat['incompatible'], 0, 5)
+                    ));
+
+                return response()->json(['ok' => false, 'error' => $msg, 'compatibility' => $compat], 422);
             }
             $targets = array_values(array_unique(array_map(static fn (array $c): string => $c['target'], $eval['eligible'])));
             if ($targets === []) {
@@ -214,7 +266,7 @@ final class SemaphoreTaskController
                     'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) first.',
                 ], 422);
             }
-            if ($template['requiresConfirm'] && ! $dryRunBypass && strcasecmp($confirmText, (string) $group->name) !== 0) {
+            if ($requiresConfirm && ! $dryRunBypass && strcasecmp($confirmText, (string) $group->name) !== 0) {
                 return response()->json([
                     'ok' => false,
                     'error' => "Confirmation required: type '{$group->name}' to run '{$template['name']}' on this group.",
@@ -303,7 +355,7 @@ final class SemaphoreTaskController
             : (bool) config('semaphore.exclude_in_maintenance', false);
 
         $candidates = [];
-        $devices = Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname', 'ip']);
+        $devices = Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname', 'ip', 'os', 'hardware']);
         foreach ($devices as $dev) {
             if (! Gate::forUser($user)->allows('update', $dev)) {
                 continue;
@@ -312,6 +364,9 @@ final class SemaphoreTaskController
             if ($target !== null) {
                 $candidates[] = [
                     'device_id' => (int) $dev->device_id,
+                    'hostname' => (string) $dev->hostname,
+                    'os' => (string) ($dev->os ?? ''),
+                    'hardware' => (string) ($dev->hardware ?? ''),
                     'target' => $target,
                     'maintenance_state' => $maintenance->deviceMaintenanceState($dev),
                 ];
@@ -324,12 +379,22 @@ final class SemaphoreTaskController
         try {
             $resolvedProject = $service->resolveProjectId($projectId);
             $template = $this->findTemplate($service, $templateId, $resolvedProject);
+            $policy = TemplatePolicyService::resolveEffectivePolicy(
+                $templateId,
+                (string) $template['name'],
+                app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
+            );
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+            $requiresConfirm = ! empty($policy['requires_confirm']);
+            $requireMaint = (bool) config('semaphore.require_maintenance', false) || ! empty($policy['require_maintenance']);
+
             $eval = MaintenanceService::evaluateTargets(
                 $candidates,
                 $excludeInMaint,
-                (bool) config('semaphore.require_maintenance', false),
+                $requireMaint,
                 $maintMinutes,
-                (bool) $template['requiresConfirm'],
+                $requiresConfirm || ! empty($policy['require_maintenance']),
                 $dryRunBypass
             );
             if ($eval['blockedByUnknown']) {
@@ -337,6 +402,17 @@ final class SemaphoreTaskController
                     'ok' => false,
                     'error' => 'Could not determine LibreNMS maintenance status for '.count($eval['unknownTargets']).' switch(es); execution blocked until maintenance state can be verified.',
                 ], 503);
+            }
+            $compat = TemplatePolicyService::checkCompatibility($policy, $eval['eligible']);
+            if (! $compat['compatible']) {
+                $msg = $compat['exceedsMaxParallel']
+                    ? 'Selected targets ('.count($eval['eligible']).") exceed template max_parallel_hosts limit ({$compat['maxParallelHosts']})."
+                    : 'Incompatible target device(s): '.implode('; ', array_map(
+                        static fn (array $r): string => "{$r['hostname']} ({$r['reason']})",
+                        array_slice($compat['incompatible'], 0, 5)
+                    ));
+
+                return response()->json(['ok' => false, 'error' => $msg, 'compatibility' => $compat], 422);
             }
             $targets = array_values(array_unique(array_map(static fn (array $c): string => $c['target'], $eval['eligible'])));
             if ($targets === []) {
@@ -348,7 +424,7 @@ final class SemaphoreTaskController
                     'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) first.',
                 ], 422);
             }
-            if ($template['requiresConfirm'] && ! $dryRunBypass && strcasecmp($confirmText, 'CONFIRM') !== 0) {
+            if ($requiresConfirm && ! $dryRunBypass && strcasecmp($confirmText, 'CONFIRM') !== 0) {
                 return response()->json([
                     'ok' => false,
                     'error' => "Confirmation required: type 'CONFIRM' to run '{$template['name']}' on {$this->pluralHosts(count($targets))}.",

@@ -14,6 +14,8 @@ use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyStore;
 
 final class SemaphoreGlobalController
 {
@@ -123,6 +125,15 @@ final class SemaphoreGlobalController
             $projects = $service->projects();
             $activeProjectId = $service->resolveProjectId($requestedProjectId);
             $templates = $service->templates($activeProjectId);
+            $explicitPolicies = app(TemplatePolicyStore::class)->forProject($activeProjectId);
+            foreach ($templates as $idx => $tpl) {
+                $pol = TemplatePolicyService::resolveEffectivePolicy((int) $tpl['id'], (string) $tpl['name'], $explicitPolicies[$tpl['id']] ?? null);
+                $templates[$idx]['policy'] = $pol;
+                $templates[$idx]['riskLevel'] = $pol['risk_level'];
+                $templates[$idx]['riskLabel'] = $pol['risk_label'];
+                $templates[$idx]['requiresConfirm'] = ! empty($pol['requires_confirm']);
+                $templates[$idx]['safeDryRun'] = ! empty($pol['safe_dry_run']);
+            }
             $recentTasks = $taskAuth->filterVisibleTasks(
                 $user,
                 $activeProjectId,

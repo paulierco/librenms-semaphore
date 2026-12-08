@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.17.0
+
+### Explicit Template Risk Classification & Strict OS/Model Compatibility (3.9 & 3.10)
+- **Explicit Template Risk Levels (3.9):** Added `semaphore_template_policies` table (`TemplatePolicyStore` + `TemplatePolicyService`) allowing admins to classify each Semaphore template explicitly as `read_only`, `low`, `medium`, `high`, or `critical` with per-template requirements (`require_maintenance`, `require_backup`, `require_approval`, `max_parallel_hosts`) instead of relying solely on template-name keyword heuristics.
+- **Strict Device Compatibility Enforcement (3.10):** Admins can define `supported_os` (e.g. `aos7, aos8`) and `supported_models` (e.g. `OS6860, OS6860N, OS6900`) per template via the **Semaphore Settings** form or by pasting a YAML/JSON policy spec. `runDevice()`, `runGroup()`, and `runAdhoc()` block incompatible target devices (e.g. preventing an AOS8 playbook from running on an AOS6 switch) and enforce `max_parallel_hosts` with HTTP `422`.
+- **UI Risk & Compatibility Badges:** Template cards and selection metadata now display color-coded risk badges (`Read-only`, `Low`, `Medium`, `High`, `Critical`) alongside supported OS/model tags.
+
 ## v0.16.0
 
 ### Pre-flight Checks & Automatic Post-flight Validation (3.3 & 3.4)

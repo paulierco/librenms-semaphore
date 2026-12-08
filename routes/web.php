@@ -7,6 +7,7 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePolicyController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreSettingsController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
 
@@ -26,6 +27,14 @@ Route::middleware(['web', 'auth'])->group(function (): void {
         ->name('semaphore.settings.reset');
     Route::post('/plugin/semaphore/settings/test', [SemaphoreSettingsController::class, 'test'])
         ->name('semaphore.settings.test');
+
+    Route::get('/plugin/semaphore/policies', [SemaphorePolicyController::class, 'index'])
+        ->name('semaphore.policies.index');
+    Route::post('/plugin/semaphore/policies', [SemaphorePolicyController::class, 'store'])
+        ->name('semaphore.policies.store');
+    Route::delete('/plugin/semaphore/policies/{template}', [SemaphorePolicyController::class, 'destroy'])
+        ->whereNumber('template')
+        ->name('semaphore.policies.destroy');
 
     Route::post('/plugin/semaphore/device/{device}/run', [SemaphoreTaskController::class, 'runDevice'])
         ->whereNumber('device')

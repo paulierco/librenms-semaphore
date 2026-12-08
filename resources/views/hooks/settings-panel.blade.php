@@ -236,6 +236,102 @@
                 <button type="submit" class="btn btn-default btn-xs">Reset to <code>.env</code> defaults</button>
             </form>
         @endif
+
+        @php
+            $savedPolicies = is_array($templatePolicies ?? null) ? $templatePolicies : [];
+        @endphp
+        <div class="sem-set-section" style="margin-top:18px;padding-top:16px">
+            <h4>6. Explicit Template Risk &amp; OS/Model Compatibility Policies (3.9 &amp; 3.10)</h4>
+            <div class="sem-set-sub" style="margin-bottom:10px">
+                Classify templates explicitly (<code>read_only</code>, <code>low</code>, <code>medium</code>, <code>high</code>, <code>critical</code>) and restrict execution to approved LibreNMS <code>os</code> and hardware <code>model</code> patterns so an AOS8 playbook can never accidentally run on an AOS6 switch.
+            </div>
+            @if(count($savedPolicies) > 0)
+                <div class="table-responsive" style="margin-bottom:10px">
+                    <table class="table table-condensed table-striped" style="font-size:12px;margin-bottom:0">
+                        <thead>
+                            <tr>
+                                <th>Template ID</th>
+                                <th>Risk</th>
+                                <th>Supported OS</th>
+                                <th>Supported Models</th>
+                                <th>Requirements</th>
+                                <th>Max Parallel</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($savedPolicies as $pol)
+                                <tr>
+                                    <td><code>#{{ $pol['template_id'] }}</code>@if(($pol['project_id'] ?? 0) > 0) <small class="text-muted">(proj #{{ $pol['project_id'] }})</small>@endif</td>
+                                    <td><strong>{{ $pol['risk_level'] }}</strong></td>
+                                    <td>{{ !empty($pol['supported_os']) ? implode(', ', $pol['supported_os']) : 'Any' }}</td>
+                                    <td>{{ !empty($pol['supported_models']) ? implode(', ', $pol['supported_models']) : 'Any' }}</td>
+                                    <td>
+                                        @php
+                                            $reqBits = [];
+                                            if (!empty($pol['require_maintenance'])) $reqBits[] = 'maintenance';
+                                            if (!empty($pol['require_backup'])) $reqBits[] = 'backup';
+                                            if (!empty($pol['require_approval'])) $reqBits[] = 'approval';
+                                        @endphp
+                                        {{ $reqBits !== [] ? implode(', ', $reqBits) : 'Default' }}
+                                    </td>
+                                    <td>{{ $pol['max_parallel_hosts'] ?? 'Default' }}</td>
+                                    <td class="text-right">
+                                        <form method="POST" action="{{ route('semaphore.policies.destroy', ['template' => $pol['template_id']]) }}" style="display:inline">
+                                            @csrf
+                                            @method('DELETE')
+                                            <input type="hidden" name="project_id" value="{{ $pol['project_id'] ?? 0 }}">
+                                            <button type="submit" class="btn btn-danger btn-xs">Remove</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+            <form method="POST" action="{{ route('semaphore.policies.store') }}">
+                @csrf
+                <div class="sem-set-grid">
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Template ID</label>
+                        <input type="number" min="1" name="template_id" class="form-control input-sm" placeholder="e.g. 42">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Risk Level</label>
+                        <select name="risk_level" class="form-control input-sm">
+                            <option value="read_only">Read-only (Immediate)</option>
+                            <option value="low" selected>Low (Audit)</option>
+                            <option value="medium">Medium (Confirmation)</option>
+                            <option value="high">High (Maintenance &amp; approval)</option>
+                            <option value="critical">Critical (Multiple approvals)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Supported OS (comma-separated)</label>
+                        <input type="text" name="supported_os" class="form-control input-sm" placeholder="e.g. aos7,aos8">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Supported Models (comma-separated)</label>
+                        <input type="text" name="supported_models" class="form-control input-sm" placeholder="e.g. OS6860,OS6860N,OS6900">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Max Parallel Hosts</label>
+                        <input type="number" min="1" max="500" name="max_parallel_hosts" class="form-control input-sm" placeholder="Optional (e.g. 5)">
+                    </div>
+                    <div>
+                        <label class="sem-set-check"><input type="checkbox" name="require_maintenance" value="1"> Require maintenance window</label>
+                        <label class="sem-set-check"><input type="checkbox" name="require_backup" value="1"> Require configuration backup</label>
+                        <label class="sem-set-check"><input type="checkbox" name="require_approval" value="1"> Require change approval</label>
+                    </div>
+                </div>
+                <div class="form-group" style="margin-top:8px;margin-bottom:8px">
+                    <label style="font-size:12px">Or paste YAML / JSON policy spec (overrides fields above when non-empty)</label>
+                    <textarea name="policy_spec" rows="3" class="form-control input-sm" style="font-family:monospace;font-size:11px" placeholder="template_id: 42&#10;risk: high&#10;supported_os:&#10;  - aos7&#10;  - aos8"></textarea>
+                </div>
+                <button type="submit" class="btn btn-default btn-sm"><i class="fa fa-shield"></i> Save Template Policy</button>
+            </form>
+        </div>
     </div>
 </div>
 <script>
