@@ -73,4 +73,6 @@ return [
     'servicenow_url' => rtrim((string) env('SEMAPHORE_SERVICENOW_URL', ''), '/'),
     'servicenow_token' => (string) env('SEMAPHORE_SERVICENOW_TOKEN', ''),
     'servicenow_ticket_regex' => (string) env('SEMAPHORE_SERVICENOW_TICKET_REGEX', '/\\ACHG[0-9]{6,10}\\z/i'),
+    // Renewable device execution reservation lease TTL in seconds (clamped 60-7200, default 1800 = 30m).
+    'lock_ttl_seconds' => (int) env('SEMAPHORE_LOCK_TTL_SECONDS', 1800),
 ];

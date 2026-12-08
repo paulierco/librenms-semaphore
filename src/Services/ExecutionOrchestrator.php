@@ -63,10 +63,11 @@ final class ExecutionOrchestrator
             }
         }
 
-        // 2. Acquire per-device locks to prevent concurrent conflicting runs (fail closed -> HTTP 503 if unavailable).
+        // 2. Acquire renewable execution reservation locks across all target devices (fail closed -> HTTP 503 if unavailable).
         $runUuid = RunRecordStore::generateUuid();
+        $lockTtl = max(60, min(7200, (int) config('semaphore.lock_ttl_seconds', 1800)));
         try {
-            $lock = $this->locks->acquire($req->allDeviceIds, $runUuid, 45);
+            $lock = $this->locks->acquire($req->allDeviceIds, $runUuid, $lockTtl);
         } catch (DeviceLockUnavailableException $e) {
             return [
                 'task' => null,
@@ -89,11 +90,12 @@ final class ExecutionOrchestrator
                 'idempotentReplay' => false,
                 'errorResponse' => response()->json([
                     'ok' => false,
-                    'error' => 'Another automation submission is already in progress for device ID(s): '.implode(', ', $lock['busyDeviceIds']).'. Please wait a moment and retry.',
+                    'error' => 'Another automation job is currently running on device ID(s): '.implode(', ', $lock['busyDeviceIds']).'. Wait for it to finish before starting a new job.',
                 ], 409),
             ];
         }
 
+        $keepLock = false;
         try {
             // 3. Pre-execution LibreNMS health snapshot & optional Pre-flight enforcement.
             $beforeSnapshot = [];
@@ -204,6 +206,8 @@ final class ExecutionOrchestrator
                     $req->survey
                 );
                 $this->runs->markSubmitted($recordId, (int) ($task['id'] ?? 0));
+                // Retain the execution reservation lock until Semaphore reports a terminal task state.
+                $keepLock = true;
 
                 return [
                     'task' => $task,
@@ -214,6 +218,8 @@ final class ExecutionOrchestrator
                 ];
             } catch (SemaphoreTransportException $e) {
                 $this->runs->markAmbiguousTimeout($recordId);
+                // Keep lock reserved on ambiguous timeout because Semaphore may have accepted the job.
+                $keepLock = true;
 
                 return [
                     'task' => null,
@@ -259,7 +265,10 @@ final class ExecutionOrchestrator
                 ];
             }
         } finally {
-            $this->locks->release($req->allDeviceIds, $runUuid);
+            // Release immediately ONLY when execution did not start (preflight/maintenance/definitive rejection).
+            if (! $keepLock) {
+                $this->locks->release($req->allDeviceIds, $runUuid);
+            }
         }
     }
 }

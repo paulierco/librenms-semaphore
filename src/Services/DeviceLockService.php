@@ -54,14 +54,14 @@ class DeviceLockService
      * @param list<int> $deviceIds
      * @return array{acquired:bool,busyDeviceIds:list<int>}
      */
-    public function acquire(array $deviceIds, string $owner, int $ttlSeconds = 60): array
+    public function acquire(array $deviceIds, string $owner, int $ttlSeconds = 1800): array
     {
         $ids = array_values(array_unique(array_filter(array_map('intval', $deviceIds), static fn (int $id): bool => $id > 0)));
         if ($ids === []) {
             return ['acquired' => true, 'busyDeviceIds' => []];
         }
 
-        $ttl = max(5, min(600, $ttlSeconds));
+        $ttl = max(30, min(7200, $ttlSeconds));
         $acquired = [];
         $busy = [];
 
@@ -126,6 +126,46 @@ class DeviceLockService
             }
             if (isset($this->memoryLocks[$did]) && $this->memoryLocks[$did]['owner'] === $owner) {
                 unset($this->memoryLocks[$did]);
+            }
+        }
+    }
+
+    /**
+     * Renew an active execution reservation lease while a Semaphore task is still running.
+     *
+     * @param list<int> $deviceIds
+     */
+    public function renew(array $deviceIds, string $owner, int $ttlSeconds = 1800): void
+    {
+        $ttl = max(30, min(7200, $ttlSeconds));
+        $now = time();
+        foreach ($deviceIds as $id) {
+            $did = (int) $id;
+            if ($did <= 0) {
+                continue;
+            }
+            if (class_exists(Cache::class)) {
+                try {
+                    $key = $this->cacheKey($did);
+                    if (Cache::get($key) === $owner) {
+                        Cache::put($key, $owner, $ttl);
+                    }
+                } catch (\Throwable) {
+                }
+            }
+            if (class_exists(DB::class) && class_exists(Schema::class)) {
+                try {
+                    if ($this->ensureTable()) {
+                        DB::table(self::TABLE)
+                            ->where('device_id', $did)
+                            ->where('owner', substr($owner, 0, 64))
+                            ->update(['expires_at' => $now + $ttl]);
+                    }
+                } catch (\Throwable) {
+                }
+            }
+            if (isset($this->memoryLocks[$did]) && $this->memoryLocks[$did]['owner'] === $owner) {
+                $this->memoryLocks[$did]['expires'] = $now + $ttl;
             }
         }
     }

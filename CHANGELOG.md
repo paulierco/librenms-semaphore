@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.21.2
+
+### Critical Execution Reservation Fix (2.2)
+- **Hold Device Locks Across Full Execution Lifecycle:** Fixed `ExecutionOrchestrator` so device locks are no longer released immediately after Semaphore accepts a task. Locks are now acquired with a renewable execution lease (`SEMAPHORE_LOCK_TTL_SECONDS`, default `1800s` = 30 min) and retained across both active execution and ambiguous timeouts (released immediately only if pre-flight/maintenance fails or Semaphore definitively rejects submission).
+- **Lease Renewal & Automatic Terminal Release:** Added `DeviceLockService::renew()` and `RunRecordStore::markTerminalStatus()`. `SemaphoreTaskController::show()` renews the lease on every active poll and automatically releases the lock once Semaphore reports a terminal task state (`success` / `error` / `stopped`), as does `stop()`.
+
 ## v0.21.1
 
 ### Critical Concurrency Fix (2.1)

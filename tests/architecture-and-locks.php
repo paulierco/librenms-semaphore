@@ -103,4 +103,15 @@ $health = $locks->health();
 assertArch(isset($health['status'], $health['backend'], $health['detail']),
     '2.1 DeviceLockService::health() exposes lock backend status for plugin health dashboard');
 
-echo "All v0.21.1 architecture & fail-closed device locking tests passed.\n";
+// 2.2 Critical: ExecutionOrchestrator retains device lock across execution (does NOT release after submission)
+// and SemaphoreTaskController renews lease while running and releases on terminal state.
+$locks->renew([10, 11], 'run-d', 1800);
+assertArch($locks->acquire([10], 'run-conflict', 60)['acquired'] === false,
+    '2.2 DeviceLockService::renew() extends active execution reservation lease');
+assertArch(str_contains($orchSrc, '$keepLock = true') && str_contains($orchSrc, 'if (! $keepLock)'),
+    '2.2 ExecutionOrchestrator keeps device lock held after submission and on ambiguous timeout');
+$ctrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreTaskController.php');
+assertArch(str_contains($ctrlSrc, '$lockService->renew(') && str_contains($ctrlSrc, '$lockService->release('),
+    '2.2 SemaphoreTaskController renews lease while running and releases lock on terminal state');
+
+echo "All v0.21.2 architecture & renewable device lease tests passed.\n";

@@ -18,6 +18,7 @@ use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
 use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
+use LibreNMS\Plugins\Semaphore\Services\DeviceLockService;
 use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\ExecutionOrchestrator;
@@ -588,6 +589,16 @@ final class SemaphoreTaskController
                 return response()->json(['ok' => false, 'error' => 'You are not authorized to view logs for this task.'], 403);
             }
             $runRec = $runs->findByTask($proj, $task);
+            if ($runRec !== null && ! empty($runRec['run_uuid'])) {
+                $lockService = app(DeviceLockService::class);
+                $lockTtl = max(60, min(7200, (int) config('semaphore.lock_ttl_seconds', 1800)));
+                if (! empty($data['terminal'])) {
+                    $runs->markTerminalStatus((int) $runRec['id'], (string) ($data['task']['status'] ?? 'finished'));
+                    $lockService->release($runRec['device_ids'], (string) $runRec['run_uuid']);
+                } else {
+                    $lockService->renew($runRec['device_ids'], (string) $runRec['run_uuid'], $lockTtl);
+                }
+            }
 
             return response()->json(['ok' => true] + $data + [
                 'hasBeforeSnapshot' => $runRec !== null && is_array($runRec['before_snapshot'] ?? null) && $runRec['before_snapshot'] !== [],
@@ -780,6 +791,11 @@ final class SemaphoreTaskController
             }
 
             $service->stopTask($task, $proj);
+            $runRec = app(RunRecordStore::class)->findByTask($proj, $task);
+            if ($runRec !== null && ! empty($runRec['run_uuid'])) {
+                app(RunRecordStore::class)->markTerminalStatus((int) $runRec['id'], 'stopped');
+                app(DeviceLockService::class)->release($runRec['device_ids'], (string) $runRec['run_uuid']);
+            }
             $username = (string) ($request->user()?->username ?: 'user');
             AuditLogger::recordStop($username, $task);
 

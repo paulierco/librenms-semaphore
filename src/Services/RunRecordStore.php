@@ -213,6 +213,17 @@ class RunRecordStore
         ]);
     }
 
+    public function markTerminalStatus(int $recordId, string $status): void
+    {
+        if ($recordId <= 0 || ! $this->ensureTable()) {
+            return;
+        }
+        DB::table(self::TABLE)->where('id', $recordId)->update([
+            'status' => substr(strtolower(trim($status)), 0, 32),
+            'updated_at' => now(),
+        ]);
+    }
+
     /** @param array<int,array<string,mixed>> $beforeSnapshot */
     public function saveBeforeSnapshot(?int $recordId, array $beforeSnapshot): void
     {
