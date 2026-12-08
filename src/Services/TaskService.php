@@ -460,12 +460,16 @@ final class TaskService
             }
         }
 
+        $redact = (bool) config('semaphore.redact_logs', true);
         $lines = [];
         foreach ($slice as $row) {
             if (! is_array($row)) {
                 continue;
             }
             $rawLine = (string) ($row['output'] ?? '');
+            if ($redact) {
+                $rawLine = SemaphorePolicy::redactSensitiveOutput($rawLine);
+            }
             $lines[] = [
                 'time' => (string) ($row['time'] ?? ''),
                 'raw' => $rawLine,

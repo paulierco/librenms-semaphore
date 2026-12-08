@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.19.0
+
+### Granular Automation RBAC (3.7), Change Approval Workflow (3.8) & Security Guardrails
+- **Granular Automation RBAC (3.7):** Added `semaphore_rbac_roles` migration, `AutomationRbacService`, and RBAC role assignment UI in **Semaphore Settings** supporting `noc`, `engineer`, `senior`, and `admin` roles with action-level permissions (`view_jobs`, `run_diagnostics`, `modify_config`, `upgrade_firmware`, `reboot_core`, `edit_templates`, `approve_changes`, `manage_credentials`, `manage_users`) and optional project, OS, site, and max-risk scope restrictions (`SEMAPHORE_RBAC_ENABLED`).
+- **Change Approval Queue & ServiceNow Integration (3.8):** Added `semaphore_approvals` migration, `ChangeApprovalService`, `SemaphoreApprovalController`, and an **Approvals** tab in the Group Runner supporting single-approver (`high`) and multi-approver (`critical`) change workflows with separation of duties (requesters cannot self-approve), ServiceNow change-ticket format validation (`CHG0012345`, `SEMAPHORE_SERVICENOW_REQUIRE_TICKET`), and optional ServiceNow work-notes updates (`SEMAPHORE_SERVICENOW_URL`).
+- **Section 8 Security Guardrails:** Added emergency **Read-Only Mode** (`SEMAPHORE_READ_ONLY_MODE=true` returns HTTP `423` on all triggers), automatic **Sensitive Log Redaction** (`SEMAPHORE_REDACT_LOGS=true` masks bearer tokens, passwords, API keys, and PEM private keys), and **Internal CA Certificate Bundle** support (`SEMAPHORE_CA_BUNDLE`) in `SemaphoreClient`.
+
 ## v0.18.0
 
 ### Topology-Aware Automated Rolling Deployments (3.1 & 3.2)

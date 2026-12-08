@@ -172,6 +172,30 @@
                             <input type="checkbox" name="preflight_ssh" value="1" @checked((bool) old('preflight_ssh', !empty($v['preflight_ssh'])))>
                             Include TCP port 22 SSH reachability probe in Pre-flight checks (<code>SEMAPHORE_PREFLIGHT_SSH</code>)
                         </label>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="rbac_enabled" value="1" @checked((bool) old('rbac_enabled', !empty($v['rbac_enabled'])))>
+                            Enable Granular Automation RBAC roles (<code>SEMAPHORE_RBAC_ENABLED</code>)
+                        </label>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="read_only_mode" value="1" @checked((bool) old('read_only_mode', !empty($v['read_only_mode'])))>
+                            Emergency Read-Only Mode — block all task triggers &amp; mutations (<code>SEMAPHORE_READ_ONLY_MODE</code>)
+                        </label>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="redact_logs" value="1" @checked((bool) old('redact_logs', !array_key_exists('redact_logs', $v) || !empty($v['redact_logs'])))>
+                            Redact sensitive passwords/tokens/private keys in console logs (<code>SEMAPHORE_REDACT_LOGS</code>)
+                        </label>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="servicenow_require_ticket" value="1" @checked((bool) old('servicenow_require_ticket', !empty($v['servicenow_require_ticket'])))>
+                            Require Change Ticket number (e.g. <code>CHG0012345</code>) on high/critical runs (<code>SEMAPHORE_SERVICENOW_REQUIRE_TICKET</code>)
+                        </label>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-ca" style="font-size:12px">Internal CA Certificate Bundle (<code>SEMAPHORE_CA_BUNDLE</code>)</label>
+                        <input id="sem-set-ca" type="text" name="ca_bundle" class="form-control input-sm" value="{{ old('ca_bundle', $v['ca_bundle'] ?? '') }}" placeholder="Optional PEM path (e.g. /etc/ssl/certs/corp-ca.pem)">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-snow-url" style="font-size:12px">ServiceNow Base URL (<code>SEMAPHORE_SERVICENOW_URL</code>)</label>
+                        <input id="sem-set-snow-url" type="url" name="servicenow_url" class="form-control input-sm" value="{{ old('servicenow_url', $v['servicenow_url'] ?? '') }}" placeholder="https://company.service-now.com">
                     </div>
                 </div>
             </div>
@@ -330,6 +354,94 @@
                     <textarea name="policy_spec" rows="3" class="form-control input-sm" style="font-family:monospace;font-size:11px" placeholder="template_id: 42&#10;risk: high&#10;supported_os:&#10;  - aos7&#10;  - aos8"></textarea>
                 </div>
                 <button type="submit" class="btn btn-default btn-sm"><i class="fa fa-shield"></i> Save Template Policy</button>
+            </form>
+        </div>
+
+        @php
+            $savedRoles = is_array($rbacRoles ?? null) ? $rbacRoles : [];
+        @endphp
+        <div class="sem-set-section" style="margin-top:18px;padding-top:16px">
+            <h4>7. Granular Automation RBAC Role Assignments (3.7)</h4>
+            <div class="sem-set-sub" style="margin-bottom:10px">
+                Assign automation-specific roles (<code>noc</code>, <code>engineer</code>, <code>senior</code>, <code>admin</code>) with optional project, OS, site, and max-risk scopes.
+            </div>
+            @if(count($savedRoles) > 0)
+                <div class="table-responsive" style="margin-bottom:10px">
+                    <table class="table table-condensed table-striped" style="font-size:12px;margin-bottom:0">
+                        <thead>
+                            <tr><th>User ID</th><th>Username</th><th>Role</th><th>Scope</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach($savedRoles as $rr)
+                                <tr>
+                                    <td><code>#{{ $rr['user_id'] }}</code></td>
+                                    <td><strong>{{ $rr['username'] }}</strong></td>
+                                    <td><code>{{ $rr['role'] }}</code></td>
+                                    <td>
+                                        @php
+                                            $sc = is_array($rr['scope'] ?? null) ? $rr['scope'] : [];
+                                            $scBits = [];
+                                            if (!empty($sc['allowed_projects'])) $scBits[] = 'proj: '.implode(',', $sc['allowed_projects']);
+                                            if (!empty($sc['allowed_os'])) $scBits[] = 'os: '.implode(',', $sc['allowed_os']);
+                                            if (!empty($sc['allowed_locations'])) $scBits[] = 'sites: '.implode(',', $sc['allowed_locations']);
+                                            if (!empty($sc['max_risk'])) $scBits[] = 'max-risk: '.$sc['max_risk'];
+                                        @endphp
+                                        {{ $scBits !== [] ? implode(' · ', $scBits) : 'Unrestricted' }}
+                                    </td>
+                                    <td class="text-right">
+                                        <form method="POST" action="{{ route('semaphore.rbac.roles.destroy', ['user' => $rr['user_id']]) }}" style="display:inline">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="btn btn-danger btn-xs">Remove</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
+            <form method="POST" action="{{ route('semaphore.rbac.roles.store') }}">
+                @csrf
+                <div class="sem-set-grid">
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">LibreNMS User ID</label>
+                        <input type="number" min="1" name="user_id" class="form-control input-sm" placeholder="e.g. 5" required>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Username</label>
+                        <input type="text" name="username" class="form-control input-sm" placeholder="e.g. jdoe" required>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Automation Role</label>
+                        <select name="role" class="form-control input-sm">
+                            <option value="noc">NOC (view + diagnostics)</option>
+                            <option value="engineer" selected>Engineer (+ config, approval for firmware)</option>
+                            <option value="senior">Senior (+ firmware, templates, approve changes)</option>
+                            <option value="admin">Admin (full control)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Allowed OS (optional CSV)</label>
+                        <input type="text" name="allowed_os" class="form-control input-sm" placeholder="e.g. aos7,aos8">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Allowed Sites (optional CSV)</label>
+                        <input type="text" name="allowed_locations" class="form-control input-sm" placeholder="e.g. Plant-A,Plant-B">
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="font-size:12px">Max Risk Level (optional)</label>
+                        <select name="max_risk" class="form-control input-sm">
+                            <option value="">Role default</option>
+                            <option value="read_only">Read-only</option>
+                            <option value="low">Low</option>
+                            <option value="medium">Medium</option>
+                            <option value="high">High</option>
+                            <option value="critical">Critical</option>
+                        </select>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-default btn-sm" style="margin-top:8px"><i class="fa fa-user-plus"></i> Save Role Assignment</button>
             </form>
         </div>
     </div>

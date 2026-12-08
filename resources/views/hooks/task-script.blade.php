@@ -642,7 +642,7 @@
             const key = btn.dataset.semHistoryTab;
             historyTabs.forEach(b => b.setAttribute('aria-selected', String(b === btn)));
             historyPanes.forEach(p => { p.hidden = p.dataset.semHistoryPane !== key; });
-            if (historyFiltersBar) historyFiltersBar.hidden = (key === 'rollouts' || key === 'schedules' || key === 'project-info' || key === 'events' || key === 'manage-templates');
+            if (historyFiltersBar) historyFiltersBar.hidden = (key === 'rollouts' || key === 'approvals' || key === 'schedules' || key === 'project-info' || key === 'events' || key === 'manage-templates');
         });
     });
 

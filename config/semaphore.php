@@ -59,4 +59,18 @@ return [
     'preflight_ssh' => (bool) env('SEMAPHORE_PREFLIGHT_SSH', false),
     // Optional per-template Pre-flight rules (e.g. "2:snmp,ssh,storage,alerts,maintenance,jobs; 1:snmp,jobs").
     'preflight_rules' => (string) env('SEMAPHORE_PREFLIGHT_RULES', ''),
+    // Enable Granular Automation RBAC roles (NOC / Engineer / Senior / Admin) instead of only LibreNMS device permissions.
+    'rbac_enabled' => (bool) env('SEMAPHORE_RBAC_ENABLED', false),
+    // Emergency Read-only plugin mode: blocks all task triggers, schedules, rollouts, and mutations globally.
+    'read_only_mode' => (bool) env('SEMAPHORE_READ_ONLY_MODE', false),
+    // Automatically redact sensitive tokens, passwords, and private keys from console output and downloads.
+    'redact_logs' => (bool) env('SEMAPHORE_REDACT_LOGS', true),
+    // Optional path to internal enterprise CA certificate bundle (PEM) for Semaphore HTTPS verification.
+    'ca_bundle' => (string) env('SEMAPHORE_CA_BUNDLE', ''),
+    // Require an approved Change Ticket number (e.g. CHG0012345) for high/critical templates.
+    'servicenow_require_ticket' => (bool) env('SEMAPHORE_SERVICENOW_REQUIRE_TICKET', false),
+    // Optional ServiceNow instance URL + API bearer token for automatic change work-notes updates.
+    'servicenow_url' => rtrim((string) env('SEMAPHORE_SERVICENOW_URL', ''), '/'),
+    'servicenow_token' => (string) env('SEMAPHORE_SERVICENOW_TOKEN', ''),
+    'servicenow_ticket_regex' => (string) env('SEMAPHORE_SERVICENOW_TICKET_REGEX', '/\\ACHG[0-9]{6,10}\\z/i'),
 ];

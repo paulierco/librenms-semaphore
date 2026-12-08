@@ -99,6 +99,11 @@ class SemaphoreClient
             ->timeout($timeout)
             ->connectTimeout(min(5, $timeout));
 
+        $caBundle = trim((string) config('semaphore.ca_bundle', ''));
+        if ($caBundle !== '' && is_readable($caBundle)) {
+            $http = $http->withOptions(['verify' => $caBundle]);
+        }
+
         try {
             $response = match ($method) {
                 'POST' => $http->post($endpoint, $payload),

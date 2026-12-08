@@ -324,6 +324,7 @@
             <div class="sem-tabs" role="tablist">
                 <button type="button" role="tab" aria-selected="true" data-sem-history-tab="all">Recent jobs (<span data-sem-count-all>{{ count($recentTasks) }}</span>)</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="rollouts">Rolling deployments ({{ count($rollouts ?? []) }})</button>
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="approvals">Approvals ({{ count(array_filter($approvals ?? [], static fn ($a) => ($a['status'] ?? '') === 'pending')) }})</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="events">Activity ({{ count($events ?? []) }})</button>
                 @if(!empty($canManage))
@@ -398,6 +399,7 @@
         </div>
 
         @include('semaphore::hooks.rollouts-pane', ['rollouts' => $rollouts ?? [], 'groups' => $groups, 'templates' => $templates, 'canRun' => $canRun, 'activeProjectId' => $activeProjectId])
+        @include('semaphore::hooks.approvals-pane', ['approvals' => $approvals ?? [], 'canApprove' => !empty($canApprove)])
         @include('semaphore::hooks.schedules-pane', ['schedules' => $schedules, 'templates' => $templates, 'canRun' => $canRun])
         @include('semaphore::hooks.events-pane', ['events' => $events ?? []])
         @if(!empty($canManage))

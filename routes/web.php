@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Route;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreApprovalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
@@ -84,6 +85,21 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::post('/plugin/semaphore/rollouts/{rollout}/rollback', [SemaphoreRolloutController::class, 'rollback'])
         ->whereNumber('rollout')
         ->name('semaphore.rollouts.rollback');
+
+    // Granular Automation RBAC (3.7) & Change Approval Workflow (3.8)
+    Route::get('/plugin/semaphore/approvals', [SemaphoreApprovalController::class, 'index'])
+        ->name('semaphore.approvals.index');
+    Route::post('/plugin/semaphore/approvals/{approval}/approve', [SemaphoreApprovalController::class, 'approve'])
+        ->whereNumber('approval')
+        ->name('semaphore.approvals.approve');
+    Route::post('/plugin/semaphore/approvals/{approval}/reject', [SemaphoreApprovalController::class, 'reject'])
+        ->whereNumber('approval')
+        ->name('semaphore.approvals.reject');
+    Route::post('/plugin/semaphore/rbac/roles', [SemaphoreApprovalController::class, 'storeRole'])
+        ->name('semaphore.rbac.roles.store');
+    Route::delete('/plugin/semaphore/rbac/roles/{user}', [SemaphoreApprovalController::class, 'destroyRole'])
+        ->whereNumber('user')
+        ->name('semaphore.rbac.roles.destroy');
 
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')

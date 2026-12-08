@@ -1,0 +1,161 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Semaphore\Http\Controllers;
+
+use App\Models\Device;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
+use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
+use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
+
+final class SemaphoreApprovalController
+{
+    public function index(Request $request, ChangeApprovalService $approvals): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('viewAny', Device::class);
+
+        $rawProj = $request->query('project');
+        $proj = is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null;
+
+        return response()->json(['ok' => true, 'approvals' => $approvals->recent($proj, 40)]);
+    }
+
+    public function approve(int $approval, Request $request, ChangeApprovalService $approvals, AutomationRbacService $rbac): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        $this->authorizeApprover($request->user(), $rbac);
+
+        try {
+            $user = $request->user();
+            $username = (string) ($user?->username ?: 'approver');
+            $userId = (int) ($user?->user_id ?? 0);
+            $note = is_string($request->input('note')) ? $request->input('note') : null;
+            $updated = $approvals->approve($approval, $userId, $username, $note);
+            AuditLogger::recordResourceChange($username, 'approved change request', 'approval', $approval);
+
+            return response()->json(['ok' => true, 'approval' => $updated]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to approve change request.', 502, ['action' => 'approval.approve']);
+        }
+    }
+
+    public function reject(int $approval, Request $request, ChangeApprovalService $approvals, AutomationRbacService $rbac): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        $this->authorizeApprover($request->user(), $rbac);
+
+        try {
+            $username = (string) ($request->user()?->username ?: 'approver');
+            $note = is_string($request->input('note')) ? $request->input('note') : null;
+            $updated = $approvals->reject($approval, $username, $note);
+            AuditLogger::recordResourceChange($username, 'rejected change request', 'approval', $approval);
+
+            return response()->json(['ok' => true, 'approval' => $updated]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to reject change request.', 502, ['action' => 'approval.reject']);
+        }
+    }
+
+    public function storeRole(Request $request, AutomationRbacService $rbac): JsonResponse|RedirectResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled(), 404);
+        Gate::authorize('plugin.admin');
+
+        try {
+            $userId = (int) $request->input('user_id', 0);
+            $username = trim((string) $request->input('username', ''));
+            $role = trim((string) $request->input('role', 'noc'));
+            $scope = [
+                'allowed_projects' => $this->csvInts((string) $request->input('allowed_projects', '')),
+                'allowed_os' => $this->csvStrings((string) $request->input('allowed_os', '')),
+                'allowed_locations' => $this->csvStrings((string) $request->input('allowed_locations', '')),
+                'max_risk' => trim((string) $request->input('max_risk', '')),
+            ];
+            $saved = $rbac->assignRole($userId, $username !== '' ? $username : "user-{$userId}", $role, $scope);
+            $actor = (string) ($request->user()?->username ?: 'admin');
+            AuditLogger::recordResourceChange($actor, "assigned RBAC role '{$saved['role']}' to", 'user', $userId);
+
+            if ($request->expectsJson()) {
+                return response()->json(['ok' => true, 'role' => $saved]);
+            }
+
+            return redirect()->back()->with('semaphore_settings_saved', "Assigned automation role '{$saved['role']}' to {$saved['username']} (#{$userId}).");
+        } catch (InvalidArgumentException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+            }
+
+            return redirect()->back()->withInput()->with('semaphore_settings_error', $e->getMessage());
+        }
+    }
+
+    public function destroyRole(int $user, Request $request, AutomationRbacService $rbac): JsonResponse|RedirectResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled(), 404);
+        Gate::authorize('plugin.admin');
+
+        $rbac->removeRole($user);
+        $actor = (string) ($request->user()?->username ?: 'admin');
+        AuditLogger::recordResourceChange($actor, 'removed RBAC role for', 'user', $user);
+
+        if ($request->expectsJson()) {
+            return response()->json(['ok' => true]);
+        }
+
+        return redirect()->back()->with('semaphore_settings_saved', "Removed custom automation role for user #{$user}.");
+    }
+
+    private function authorizeApprover(?object $user, AutomationRbacService $rbac): void
+    {
+        if (Gate::allows('plugin.admin')) {
+            return;
+        }
+        $userId = (int) ($user?->user_id ?? 0);
+        $assigned = $rbac->findForUser($userId);
+        if ($assigned !== null && AutomationRbacService::evaluate($assigned['role'], 'approve_changes')['decision'] === 'allow') {
+            return;
+        }
+        abort(403, 'Only Senior Engineers or LibreNMS Admins can approve or reject automation change requests.');
+    }
+
+    /** @return list<int> */
+    private function csvInts(string $raw): array
+    {
+        $out = [];
+        foreach (explode(',', $raw) as $p) {
+            $p = trim($p);
+            if ($p !== '' && ctype_digit($p) && (int) $p > 0) {
+                $out[(int) $p] = true;
+            }
+        }
+
+        return array_keys($out);
+    }
+
+    /** @return list<string> */
+    private function csvStrings(string $raw): array
+    {
+        $out = [];
+        foreach (explode(',', $raw) as $p) {
+            $p = trim($p);
+            if ($p !== '') {
+                $out[$p] = true;
+            }
+        }
+
+        return array_keys($out);
+    }
+}

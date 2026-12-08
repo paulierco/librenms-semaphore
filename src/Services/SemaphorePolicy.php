@@ -270,6 +270,29 @@ final class SemaphorePolicy
         return is_string($cleaned) ? $cleaned : $text;
     }
 
+    /**
+     * Redact sensitive secrets (passwords, bearer tokens, API keys, SNMP communities,
+     * and PEM private key headers) from console output before returning to browsers.
+     */
+    public static function redactSensitiveOutput(string $text): string
+    {
+        $patterns = [
+            '/\b(Bearer\s+)[A-Za-z0-9._~+\/-]{12,}=*/i' => '$1[REDACTED]',
+            '/\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|ansible_password|ansible_become_pass|community)(\s*[:=]\s*["\']?)([^\s"\',;}{]{3,})(["\']?)/i' => '$1$2[REDACTED]$4',
+            '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/' => '[REDACTED PRIVATE KEY]',
+        ];
+
+        $out = $text;
+        foreach ($patterns as $re => $rep) {
+            $replaced = preg_replace($re, $rep, $out);
+            if (is_string($replaced)) {
+                $out = $replaced;
+            }
+        }
+
+        return $out;
+    }
+
     public static function isTerminalStatus(string $status): bool
     {
         return in_array(strtolower(trim($status)), ['success', 'error', 'stopped', 'failed'], true);

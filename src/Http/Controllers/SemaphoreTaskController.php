@@ -15,6 +15,8 @@ use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
+use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
 use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
@@ -32,6 +34,9 @@ final class SemaphoreTaskController
     public function runDevice(Device $device, Request $request, TaskService $service, MaintenanceService $maintenance, RunRecordStore $runs): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return response()->json(['ok' => false, 'error' => 'Semaphore plugin is currently in Read-Only Mode. Execution is disabled.'], 423);
+        }
         Gate::authorize('update', $device);
 
         $projectId = $this->requestedProject($request);
@@ -162,6 +167,9 @@ final class SemaphoreTaskController
     public function runGroup(DeviceGroup $group, Request $request, TaskService $service, MaintenanceService $maintenance, RunRecordStore $runs): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return response()->json(['ok' => false, 'error' => 'Semaphore plugin is currently in Read-Only Mode. Execution is disabled.'], 423);
+        }
         Gate::authorize('update', Device::class);
 
         $user = $request->user();
@@ -327,6 +335,9 @@ final class SemaphoreTaskController
     public function runAdhoc(Request $request, TaskService $service, MaintenanceService $maintenance, RunRecordStore $runs): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return response()->json(['ok' => false, 'error' => 'Semaphore plugin is currently in Read-Only Mode. Execution is disabled.'], 423);
+        }
         Gate::authorize('update', Device::class);
 
         $user = $request->user();

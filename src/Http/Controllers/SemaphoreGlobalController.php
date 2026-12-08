@@ -9,6 +9,8 @@ use App\Models\DeviceGroup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
+use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
@@ -174,6 +176,11 @@ final class SemaphoreGlobalController
             'stats' => $stats,
             'runningCount' => $runningCount,
             'rollouts' => app(RolloutStore::class)->recentForProject($activeProjectId > 0 ? $activeProjectId : null, 20),
+            'approvals' => app(ChangeApprovalService::class)->recent($activeProjectId > 0 ? $activeProjectId : null, 30),
+            'canApprove' => Gate::allows('plugin.admin') || (
+                ($r = app(AutomationRbacService::class)->findForUser((int) ($user?->user_id ?? 0))) !== null
+                && AutomationRbacService::evaluate($r['role'], 'approve_changes')['decision'] === 'allow'
+            ),
             'warnings' => $warnings,
             'error' => $error,
             'apiReachable' => $error === null,

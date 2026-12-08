@@ -34,6 +34,10 @@ final class SettingsService
         'allow_disruptive_schedules',
         'preflight_enforce',
         'preflight_ssh',
+        'rbac_enabled',
+        'read_only_mode',
+        'redact_logs',
+        'servicenow_require_ticket',
     ];
 
     public const INT_KEYS = [
@@ -54,6 +58,9 @@ final class SettingsService
         'schedule_timezone',
         'allowed_git_refs',
         'preflight_rules',
+        'ca_bundle',
+        'servicenow_url',
+        'servicenow_ticket_regex',
     ];
 
     /**
@@ -96,6 +103,13 @@ final class SettingsService
             'preflight_enforce' => (bool) config('semaphore.preflight_enforce', false),
             'preflight_ssh' => (bool) config('semaphore.preflight_ssh', false),
             'preflight_rules' => (string) config('semaphore.preflight_rules', ''),
+            'rbac_enabled' => (bool) config('semaphore.rbac_enabled', false),
+            'read_only_mode' => (bool) config('semaphore.read_only_mode', false),
+            'redact_logs' => (bool) config('semaphore.redact_logs', true),
+            'ca_bundle' => (string) config('semaphore.ca_bundle', ''),
+            'servicenow_require_ticket' => (bool) config('semaphore.servicenow_require_ticket', false),
+            'servicenow_url' => (string) config('semaphore.servicenow_url', ''),
+            'servicenow_ticket_regex' => (string) config('semaphore.servicenow_ticket_regex', '/\\ACHG[0-9]{6,10}\\z/i'),
         ]);
 
         foreach ($merged as $k => $v) {
@@ -269,6 +283,13 @@ final class SettingsService
             'preflight_enforce' => ! empty($input['preflight_enforce']),
             'preflight_ssh' => ! empty($input['preflight_ssh']),
             'preflight_rules' => trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($input['preflight_rules'] ?? ''))),
+            'rbac_enabled' => ! empty($input['rbac_enabled']),
+            'read_only_mode' => ! empty($input['read_only_mode']),
+            'redact_logs' => ! array_key_exists('redact_logs', $input) || ! empty($input['redact_logs']),
+            'ca_bundle' => trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($input['ca_bundle'] ?? ''))),
+            'servicenow_require_ticket' => ! empty($input['servicenow_require_ticket']),
+            'servicenow_url' => rtrim(trim((string) ($input['servicenow_url'] ?? '')), '/'),
+            'servicenow_ticket_regex' => trim((string) ($input['servicenow_ticket_regex'] ?? '/\\ACHG[0-9]{6,10}\\z/i')) ?: '/\\ACHG[0-9]{6,10}\\z/i',
         ];
 
         $clearToken = ! empty($input['clear_token']);
@@ -357,12 +378,20 @@ final class SettingsService
                 'preflight_enforce' => (bool) config('semaphore.preflight_enforce', false),
                 'preflight_ssh' => (bool) config('semaphore.preflight_ssh', false),
                 'preflight_rules' => (string) config('semaphore.preflight_rules', ''),
+                'rbac_enabled' => (bool) config('semaphore.rbac_enabled', false),
+                'read_only_mode' => (bool) config('semaphore.read_only_mode', false),
+                'redact_logs' => (bool) config('semaphore.redact_logs', true),
+                'ca_bundle' => (string) config('semaphore.ca_bundle', ''),
+                'servicenow_require_ticket' => (bool) config('semaphore.servicenow_require_ticket', false),
+                'servicenow_url' => (string) config('semaphore.servicenow_url', ''),
+                'servicenow_ticket_regex' => (string) config('semaphore.servicenow_ticket_regex', '/\\ACHG[0-9]{6,10}\\z/i'),
             ],
             'hasDbSettings' => $dbSettings !== [],
             'hasDbToken' => $hasDbToken,
             'hasEnvToken' => $hasEnvToken,
             'tokenSource' => $hasDbToken ? 'database (encrypted)' : ($hasEnvToken ? '.env' : 'not set'),
             'templatePolicies' => app(TemplatePolicyStore::class)->all(),
+            'rbacRoles' => app(AutomationRbacService::class)->all(),
         ];
     }
 
