@@ -1,0 +1,172 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Semaphore\Services;
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use RuntimeException;
+
+/**
+ * Persistent storage for Automated Rolling Deployments (3.1).
+ */
+class RolloutStore
+{
+    public const TABLE = 'semaphore_rollouts';
+
+    private static bool $tableChecked = false;
+
+    public function ensureTable(): bool
+    {
+        if (self::$tableChecked) {
+            return true;
+        }
+        try {
+            if (! Schema::hasTable(self::TABLE)) {
+                Schema::create(self::TABLE, static function (Blueprint $table): void {
+                    $table->bigIncrements('id');
+                    $table->unsignedInteger('project_id');
+                    $table->unsignedInteger('template_id');
+                    $table->string('template_name', 160)->default('');
+                    $table->unsignedInteger('rollback_template_id')->nullable();
+                    $table->string('name', 160);
+                    $table->unsignedBigInteger('user_id')->default(0);
+                    $table->string('username', 100)->default('');
+                    $table->string('status', 32)->default('planned');
+                    $table->unsignedInteger('current_wave')->default(0);
+                    $table->unsignedInteger('total_devices')->default(0);
+                    $table->unsignedInteger('completed_devices')->default(0);
+                    $table->unsignedInteger('failed_devices')->default(0);
+                    $table->string('pause_reason', 255)->nullable();
+                    $table->json('config_json');
+                    $table->json('waves_json');
+                    $table->timestamps();
+
+                    $table->index(['project_id', 'status'], 'semaphore_rollouts_proj_status_idx');
+                    $table->index('user_id', 'semaphore_rollouts_user_idx');
+                });
+            }
+            self::$tableChecked = true;
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::warning('Semaphore plugin: semaphore_rollouts table unavailable', ['exception' => get_class($e)]);
+
+            return false;
+        }
+    }
+
+    /** @param array<string,mixed> $record @return array<string,mixed> */
+    public function create(array $record): array
+    {
+        if (! $this->ensureTable()) {
+            throw new RuntimeException('Rollout table is unavailable.');
+        }
+        $now = now();
+        $id = (int) DB::table(self::TABLE)->insertGetId([
+            'project_id' => (int) $record['project_id'],
+            'template_id' => (int) $record['template_id'],
+            'template_name' => substr((string) ($record['template_name'] ?? ''), 0, 160),
+            'rollback_template_id' => ! empty($record['rollback_template_id']) ? (int) $record['rollback_template_id'] : null,
+            'name' => substr((string) $record['name'], 0, 160),
+            'user_id' => (int) ($record['user_id'] ?? 0),
+            'username' => substr((string) ($record['username'] ?? ''), 0, 100),
+            'status' => (string) ($record['status'] ?? 'planned'),
+            'current_wave' => (int) ($record['current_wave'] ?? 0),
+            'total_devices' => (int) ($record['total_devices'] ?? 0),
+            'completed_devices' => (int) ($record['completed_devices'] ?? 0),
+            'failed_devices' => (int) ($record['failed_devices'] ?? 0),
+            'pause_reason' => $record['pause_reason'] ?? null,
+            'config_json' => json_encode($record['config'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'waves_json' => json_encode($record['waves'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return $this->find($id) ?? ($record + ['id' => $id]);
+    }
+
+    /** @return ?array<string,mixed> */
+    public function find(int $id): ?array
+    {
+        if ($id <= 0 || ! $this->ensureTable()) {
+            return null;
+        }
+        $row = DB::table(self::TABLE)->where('id', $id)->first();
+
+        return $row !== null ? $this->hydrate($row) : null;
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function recentForProject(?int $projectId = null, int $limit = 20): array
+    {
+        if (! $this->ensureTable()) {
+            return [];
+        }
+        $q = DB::table(self::TABLE)->orderByDesc('id')->limit(max(1, min(100, $limit)));
+        if ($projectId !== null && $projectId > 0) {
+            $q->where('project_id', $projectId);
+        }
+
+        $out = [];
+        foreach ($q->get() as $row) {
+            $out[] = $this->hydrate($row);
+        }
+
+        return $out;
+    }
+
+    /** @param array<string,mixed> $updates @return ?array<string,mixed> */
+    public function update(int $id, array $updates): ?array
+    {
+        if ($id <= 0 || ! $this->ensureTable()) {
+            return null;
+        }
+        $payload = ['updated_at' => now()];
+        foreach (['status', 'current_wave', 'completed_devices', 'failed_devices', 'pause_reason'] as $k) {
+            if (array_key_exists($k, $updates)) {
+                $payload[$k] = $updates[$k];
+            }
+        }
+        if (array_key_exists('waves', $updates)) {
+            $payload['waves_json'] = json_encode($updates['waves'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        }
+        if (array_key_exists('config', $updates)) {
+            $payload['config_json'] = json_encode($updates['config'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        }
+        DB::table(self::TABLE)->where('id', $id)->update($payload);
+
+        return $this->find($id);
+    }
+
+    /** @return array<string,mixed> */
+    private function hydrate(object $row): array
+    {
+        $cfg = is_string($row->config_json ?? null) ? json_decode($row->config_json, true) : [];
+        $waves = is_string($row->waves_json ?? null) ? json_decode($row->waves_json, true) : [];
+
+        return [
+            'id' => (int) ($row->id ?? 0),
+            'project_id' => (int) ($row->project_id ?? 0),
+            'template_id' => (int) ($row->template_id ?? 0),
+            'template_name' => (string) ($row->template_name ?? ''),
+            'rollback_template_id' => isset($row->rollback_template_id) ? (int) $row->rollback_template_id : null,
+            'name' => (string) ($row->name ?? ''),
+            'user_id' => (int) ($row->user_id ?? 0),
+            'username' => (string) ($row->username ?? ''),
+            'status' => (string) ($row->status ?? 'planned'),
+            'current_wave' => (int) ($row->current_wave ?? 0),
+            'total_devices' => (int) ($row->total_devices ?? 0),
+            'completed_devices' => (int) ($row->completed_devices ?? 0),
+            'failed_devices' => (int) ($row->failed_devices ?? 0),
+            'pause_reason' => isset($row->pause_reason) ? (string) $row->pause_reason : null,
+            'config' => is_array($cfg) ? $cfg : [],
+            'waves' => is_array($waves) ? $waves : [],
+            'created_at' => (string) ($row->created_at ?? ''),
+            'updated_at' => (string) ($row->updated_at ?? ''),
+        ];
+    }
+}

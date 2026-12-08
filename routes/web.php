@@ -8,6 +8,7 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePolicyController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreRolloutController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreSettingsController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
 
@@ -57,6 +58,32 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::post('/plugin/semaphore/tasks/{task}/validate', [SemaphoreTaskController::class, 'validateTask'])
         ->whereNumber('task')
         ->name('semaphore.tasks.validate');
+
+    // Topology-Aware Automated Rolling Deployments (3.1 & 3.2)
+    Route::get('/plugin/semaphore/rollouts', [SemaphoreRolloutController::class, 'index'])
+        ->name('semaphore.rollouts.index');
+    Route::post('/plugin/semaphore/rollouts/preview', [SemaphoreRolloutController::class, 'preview'])
+        ->name('semaphore.rollouts.preview');
+    Route::post('/plugin/semaphore/rollouts', [SemaphoreRolloutController::class, 'store'])
+        ->name('semaphore.rollouts.store');
+    Route::post('/plugin/semaphore/rollouts/{rollout}/advance', [SemaphoreRolloutController::class, 'advance'])
+        ->whereNumber('rollout')
+        ->name('semaphore.rollouts.advance');
+    Route::post('/plugin/semaphore/rollouts/{rollout}/approve', [SemaphoreRolloutController::class, 'approve'])
+        ->whereNumber('rollout')
+        ->name('semaphore.rollouts.approve');
+    Route::post('/plugin/semaphore/rollouts/{rollout}/pause', [SemaphoreRolloutController::class, 'pause'])
+        ->whereNumber('rollout')
+        ->name('semaphore.rollouts.pause');
+    Route::post('/plugin/semaphore/rollouts/{rollout}/resume', [SemaphoreRolloutController::class, 'resume'])
+        ->whereNumber('rollout')
+        ->name('semaphore.rollouts.resume');
+    Route::post('/plugin/semaphore/rollouts/{rollout}/retry', [SemaphoreRolloutController::class, 'retry'])
+        ->whereNumber('rollout')
+        ->name('semaphore.rollouts.retry');
+    Route::post('/plugin/semaphore/rollouts/{rollout}/rollback', [SemaphoreRolloutController::class, 'rollback'])
+        ->whereNumber('rollout')
+        ->name('semaphore.rollouts.rollback');
 
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')

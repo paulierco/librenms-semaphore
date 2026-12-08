@@ -99,7 +99,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.17.0
+./lnms plugin:add community/librenms-semaphore 0.18.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear

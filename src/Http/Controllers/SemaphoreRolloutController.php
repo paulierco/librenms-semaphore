@@ -1,0 +1,216 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Semaphore\Http\Controllers;
+
+use App\Models\Device;
+use App\Models\DeviceGroup;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
+use LibreNMS\Plugins\Semaphore\Services\RolloutService;
+use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
+use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
+use LibreNMS\Plugins\Semaphore\Services\TaskService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyStore;
+use LibreNMS\Plugins\Semaphore\Services\TopologyPlannerService;
+
+final class SemaphoreRolloutController
+{
+    public function index(Request $request, RolloutStore $store): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('viewAny', Device::class);
+
+        $rawProj = $request->query('project');
+        $proj = is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null;
+
+        return response()->json(['ok' => true, 'rollouts' => $store->recentForProject($proj, 25)]);
+    }
+
+    public function preview(Request $request, TopologyPlannerService $topology): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        try {
+            $devices = $this->resolveAuthorizedDevices($request);
+            $ids = array_map(static fn (array $d): int => $d['device_id'], $devices);
+            $edges = $topology->loadTopologyEdges($ids);
+            $plan = TopologyPlannerService::buildPlan($devices, $edges, [
+                'canary_size' => (int) $request->input('canary_size', 2),
+                'wave_sizes' => RolloutService::parseWaveSizes($request->input('wave_sizes', '10,40,150')),
+                'max_per_site' => (int) $request->input('max_per_site', 0),
+                'leaf_first' => (bool) $request->boolean('leaf_first', true),
+                'protect_redundant_pairs' => (bool) $request->boolean('protect_redundant_pairs', true),
+            ]);
+
+            return response()->json(['ok' => true, 'totalDevices' => count($devices)] + $plan);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to build topology wave plan.', 502, ['action' => 'rollout.preview']);
+        }
+    }
+
+    public function store(Request $request, TaskService $tasks, RolloutService $rollouts, TemplatePolicyStore $policyStore): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        try {
+            $rawProj = $request->input('project_id', $request->query('project'));
+            $proj = $tasks->resolveProjectId(is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null);
+            $templateId = (int) $request->input('template_id', 0);
+            if (! SemaphorePolicy::isTemplateAllowed($templateId)) {
+                throw new InvalidArgumentException('Selected template is not allowed.');
+            }
+            $tpl = null;
+            foreach ($tasks->templates($proj) as $t) {
+                if ((int) $t['id'] === $templateId) {
+                    $tpl = $t;
+                    break;
+                }
+            }
+            if ($tpl === null) {
+                throw new InvalidArgumentException('Selected template was not found in Semaphore.');
+            }
+
+            $devices = $this->resolveAuthorizedDevices($request);
+            $policy = TemplatePolicyService::resolveEffectivePolicy($templateId, (string) $tpl['name'], $policyStore->findForTemplate($proj, $templateId));
+            $compat = TemplatePolicyService::checkCompatibility($policy, $devices);
+            if ($compat['incompatible'] !== []) {
+                $msg = 'Incompatible target device(s): '.implode('; ', array_map(
+                    static fn (array $r): string => "{$r['hostname']} ({$r['reason']})",
+                    array_slice($compat['incompatible'], 0, 5)
+                ));
+
+                return response()->json(['ok' => false, 'error' => $msg, 'compatibility' => $compat], 422);
+            }
+
+            $user = $request->user();
+            $username = (string) ($user?->username ?: 'user');
+            $userId = (int) ($user?->user_id ?? 0);
+
+            $rollout = $rollouts->create(
+                $proj,
+                $templateId,
+                (string) $tpl['name'],
+                (string) $request->input('name', "{$tpl['name']} rollout"),
+                $userId,
+                $username,
+                $devices,
+                $request->all()
+            );
+            AuditLogger::recordResourceChange($username, 'created rolling deployment', 'rollout', (int) $rollout['id']);
+
+            return response()->json(['ok' => true, 'rollout' => $rollout], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to create rolling deployment.', 502, ['action' => 'rollout.store']);
+        }
+    }
+
+    public function advance(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
+    {
+        return $this->runAction($request, fn (string $u): array => $rollouts->advance($rollout, $u), 'rollout.advance');
+    }
+
+    public function approve(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
+    {
+        return $this->runAction($request, fn (string $u): array => $rollouts->approveNextWave($rollout, $u), 'rollout.approve');
+    }
+
+    public function pause(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
+    {
+        return $this->runAction($request, fn (string $u): array => $rollouts->pause($rollout, "Paused by {$u}"), 'rollout.pause');
+    }
+
+    public function resume(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
+    {
+        return $this->runAction($request, fn (string $u): array => $rollouts->resume($rollout, $u), 'rollout.resume');
+    }
+
+    public function retry(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
+    {
+        return $this->runAction($request, fn (string $u): array => $rollouts->retryFailedWave($rollout, $u), 'rollout.retry');
+    }
+
+    public function rollback(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
+    {
+        return $this->runAction($request, fn (string $u): array => $rollouts->triggerRollback($rollout, $u), 'rollout.rollback');
+    }
+
+    /** @param callable(string):array<string,mixed> $fn */
+    private function runAction(Request $request, callable $fn, string $action): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        try {
+            $username = (string) ($request->user()?->username ?: 'user');
+            $res = $fn($username);
+
+            return response()->json(['ok' => true, 'rollout' => $res]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Rolling deployment action failed.', 502, ['action' => $action]);
+        }
+    }
+
+    /** @return list<array{device_id:int,hostname:string,target:string,location_id:int,location:string,os:string,hardware:string}> */
+    private function resolveAuthorizedDevices(Request $request): array
+    {
+        $user = $request->user();
+        $groupId = (int) $request->input('group_id', 0);
+        $models = [];
+
+        if ($groupId > 0) {
+            $group = DeviceGroup::findOrFail($groupId);
+            abort_unless(DeviceGroup::query()->hasAccess($user)->where('id', $group->id)->exists(), 403);
+            $models = $group->devices()
+                ->with(['location' => static fn ($q) => $q->select(['id', 'location'])])
+                ->get(['devices.device_id', 'hostname', 'ip', 'os', 'hardware', 'location_id']);
+        } else {
+            $ids = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids'), true) ?? [];
+            $models = Device::query()
+                ->hasAccess($user)
+                ->with(['location' => static fn ($q) => $q->select(['id', 'location'])])
+                ->whereIn('device_id', $ids)
+                ->get(['device_id', 'hostname', 'ip', 'os', 'hardware', 'location_id']);
+        }
+
+        $out = [];
+        foreach ($models as $dev) {
+            if (! Gate::forUser($user)->allows('update', $dev)) {
+                continue;
+            }
+            $target = SemaphorePolicy::deviceTarget($dev);
+            if ($target === null) {
+                continue;
+            }
+            $out[] = [
+                'device_id' => (int) $dev->device_id,
+                'hostname' => (string) $dev->hostname,
+                'target' => $target,
+                'location_id' => (int) ($dev->location_id ?? 0),
+                'location' => trim((string) ($dev->location->location ?? '')),
+                'os' => (string) ($dev->os ?? ''),
+                'hardware' => (string) ($dev->hardware ?? ''),
+            ];
+        }
+        if ($out === []) {
+            throw new InvalidArgumentException('No authorized target devices found for rolling deployment.');
+        }
+
+        return $out;
+    }
+}

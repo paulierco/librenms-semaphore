@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Gate;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
+use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
@@ -172,6 +173,7 @@ final class SemaphoreGlobalController
             'projectInfo' => $projectInfo,
             'stats' => $stats,
             'runningCount' => $runningCount,
+            'rollouts' => app(RolloutStore::class)->recentForProject($activeProjectId > 0 ? $activeProjectId : null, 20),
             'warnings' => $warnings,
             'error' => $error,
             'apiReachable' => $error === null,

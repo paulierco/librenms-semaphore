@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.18.0
+
+### Topology-Aware Automated Rolling Deployments (3.1 & 3.2)
+- **Topology-Aware Wave Planner (3.2):** Added `TopologyPlannerService` using LibreNMS LLDP/CDP `links` and `device_relationships` tables to build safe progressive waves with leaf-first ordering (`access` → `distribution` → `core`), anti-affinity protection so redundant core/distribution pairs never run in the same wave, per-site (`location_id`) concurrency caps (`max_per_site`), single-uplink warnings, and automatic extra-approval flags on distribution/core waves.
+- **Automated Rolling Deployment Engine (3.1):** Added `semaphore_rollouts` migration, `RolloutStore`, `RolloutService`, and `SemaphoreRolloutController` supporting Canary → Validation Soak → Progressive Waves → Final LibreNMS Rediscovery, automatic pause on failure-threshold or post-flight LibreNMS health validation failure, manual wave approval gates, pause/resume, retry failed wave, and one-click rollback template execution.
+- **Rolling Deployments UI Tab:** Added a **Rolling deployments** tab to the Group Runner with live topology wave preview, progress bars, per-wave status badges, and full lifecycle controls.
+
 ## v0.17.0
 
 ### Explicit Template Risk Classification & Strict OS/Model Compatibility (3.9 & 3.10)
