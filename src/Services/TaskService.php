@@ -6,6 +6,8 @@ namespace LibreNMS\Plugins\Semaphore\Services;
 
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
+use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use RuntimeException;
 
 /**
@@ -14,7 +16,40 @@ use RuntimeException;
  */
 final class TaskService
 {
+    /** @var array<string,string> Sanitized degraded-service warnings keyed by API section */
+    private array $warnings = [];
+
     public function __construct(private readonly SemaphoreClient $client) {}
+
+    /** @return array<string,string> */
+    public function warnings(): array
+    {
+        return $this->warnings;
+    }
+
+    public function clearWarnings(): void
+    {
+        $this->warnings = [];
+    }
+
+    private function recordDegraded(string $section, \Throwable $e): void
+    {
+        if ($e instanceof SemaphoreHttpException) {
+            $reason = match ($e->statusCode) {
+                401 => 'HTTP 401 — API token expired or invalid',
+                403 => 'HTTP 403 — API token lacks permission',
+                404 => 'HTTP 404 — endpoint not supported by this Semaphore version',
+                default => $e->statusCode >= 500
+                    ? "HTTP {$e->statusCode} — Semaphore server error"
+                    : "HTTP {$e->statusCode} — Semaphore rejected request",
+            };
+        } elseif ($e instanceof SemaphoreTransportException) {
+            $reason = 'Semaphore API unreachable or timed out';
+        } else {
+            $reason = 'Semaphore API request failed';
+        }
+        $this->warnings[$section] = $reason;
+    }
 
     /**
      * Resolve and validate the active Semaphore project ID.
@@ -64,8 +99,9 @@ final class TaskService
             $raw = ($ttl > 0 && class_exists(Cache::class))
                 ? Cache::remember($cacheKey, $ttl, $fetch)
                 : $fetch();
-        } catch (\Throwable) {
-            // Fall back to configured project IDs if /api/projects is restricted.
+        } catch (\Throwable $e) {
+            // Fall back to configured project IDs if /api/projects is restricted, while surfacing degraded status.
+            $this->recordDegraded('projects', $e);
             $raw = [];
         }
 
@@ -302,6 +338,14 @@ final class TaskService
         $cleanTags = SemaphorePolicy::validateTags($tags);
         $cleanSkipTags = SemaphorePolicy::validateTags($skipTags);
         $cleanBranch = SemaphorePolicy::validateGitBranch($gitBranch);
+        if ($cleanBranch !== '') {
+            if (empty($found['allowBranch'])) {
+                throw new InvalidArgumentException("Template '{$found['name']}' does not allow overriding the Git branch.");
+            }
+            if (! SemaphorePolicy::isGitRefAllowed($cleanBranch)) {
+                throw new InvalidArgumentException("Git ref '{$cleanBranch}' is not permitted by SEMAPHORE_ALLOWED_GIT_REFS.");
+            }
+        }
         $validatedSurvey = SemaphorePolicy::validateSurveyVars($found['surveyVars'] ?? [], $surveyInput);
 
         $payload = [
@@ -350,19 +394,74 @@ final class TaskService
 
     /**
      * Fetch task metadata and console output lines (both ANSI-preserved raw and plain output).
-     * @return array{task:array<string,mixed>,lines:list<array{time:string,output:string,raw:string}>,terminal:bool}
+     *
+     * Supports cursor-based incremental retrieval (`$afterLine`), server-side buffering via
+     * Laravel Cache for terminal/burst polls, and tail-window line caps (`max_log_lines`).
+     *
+     * @return array{
+     *   task:array<string,mixed>,
+     *   lines:list<array{time:string,output:string,raw:string}>,
+     *   terminal:bool,
+     *   cursor:int,
+     *   nextCursor:int,
+     *   totalLines:int,
+     *   truncated:bool,
+     *   incremental:bool
+     * }
      */
-    public function taskWithOutput(int $taskId, ?int $projectId = null): array
+    public function taskWithOutput(int $taskId, ?int $projectId = null, int $afterLine = 0, ?int $maxLines = null): array
     {
         if ($taskId <= 0) {
             throw new InvalidArgumentException('Invalid task ID.');
         }
         $proj = $this->resolveProjectId($projectId);
-        $rawTask = $this->client->get("project/{$proj}/tasks/{$taskId}");
-        $rawOutput = $this->client->get("project/{$proj}/tasks/{$taskId}/output");
+        $after = max(0, $afterLine);
+        $cap = max(100, min(50000, $maxLines ?? (int) config('semaphore.max_log_lines', 5000)));
+        $cacheKey = 'librenms-semaphore-task-out:'.$proj.':'.$taskId.':'.hash('sha256', (string) config('semaphore.url', ''));
+
+        $cached = class_exists(Cache::class) ? Cache::get($cacheKey) : null;
+        if (is_array($cached) && isset($cached['task'], $cached['rawOutput']) && is_array($cached['task']) && is_array($cached['rawOutput'])) {
+            $task = $cached['task'];
+            $rawOutput = $cached['rawOutput'];
+            $terminal = ! empty($cached['terminal']);
+        } else {
+            $rawTask = $this->client->get("project/{$proj}/tasks/{$taskId}");
+            $rawOutput = $this->client->get("project/{$proj}/tasks/{$taskId}/output");
+            $task = $this->normalizeTask($rawTask, [], $proj);
+            $terminal = SemaphorePolicy::isTerminalStatus((string) $task['status']);
+
+            if (class_exists(Cache::class)) {
+                // Terminal tasks are immutable (buffer 120s); active tasks coalesce rapid polls for 1s.
+                Cache::put($cacheKey, [
+                    'task' => $task,
+                    'rawOutput' => $rawOutput,
+                    'terminal' => $terminal,
+                ], $terminal ? 120 : 1);
+            }
+        }
+
+        $total = count($rawOutput);
+        $truncated = false;
+        $incremental = false;
+
+        if ($after > 0 && $after <= $total) {
+            $slice = array_slice($rawOutput, $after);
+            $incremental = true;
+            if (count($slice) > $cap) {
+                $slice = array_slice($slice, -$cap);
+                $truncated = true;
+            }
+        } else {
+            if ($total > $cap) {
+                $slice = array_slice($rawOutput, -$cap);
+                $truncated = true;
+            } else {
+                $slice = $rawOutput;
+            }
+        }
 
         $lines = [];
-        foreach ($rawOutput as $row) {
+        foreach ($slice as $row) {
             if (! is_array($row)) {
                 continue;
             }
@@ -374,12 +473,15 @@ final class TaskService
             ];
         }
 
-        $task = $this->normalizeTask($rawTask, [], $proj);
-
         return [
             'task' => $task,
             'lines' => $lines,
-            'terminal' => SemaphorePolicy::isTerminalStatus((string) $task['status']),
+            'terminal' => $terminal,
+            'cursor' => $after,
+            'nextCursor' => $total,
+            'totalLines' => $total,
+            'truncated' => $truncated,
+            'incremental' => $incremental,
         ];
     }
 
@@ -425,7 +527,9 @@ final class TaskService
 
         try {
             $raw = $this->client->get("project/{$proj}/schedules");
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            $this->recordDegraded('schedules', $e);
+
             return [];
         }
 
@@ -552,16 +656,20 @@ final class TaskService
     public function projectInfo(?int $projectId = null): array
     {
         $proj = $this->resolveProjectId($projectId);
-        $safeGet = function (string $path): array {
+        $safeGet = function (string $path, ?string $section = null): array {
             try {
                 return $this->client->get($path);
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                if ($section !== null) {
+                    $this->recordDegraded($section, $e);
+                }
+
                 return [];
             }
         };
 
         $repos = [];
-        foreach ($safeGet("project/{$proj}/repositories") as $r) {
+        foreach ($safeGet("project/{$proj}/repositories", 'repositories') as $r) {
             if (! is_array($r)) { continue; }
             $repos[] = [
                 'id' => (int) ($r['id'] ?? 0),
@@ -572,7 +680,7 @@ final class TaskService
         }
 
         $inventories = [];
-        foreach ($safeGet("project/{$proj}/inventory") as $inv) {
+        foreach ($safeGet("project/{$proj}/inventory", 'inventories') as $inv) {
             if (! is_array($inv)) { continue; }
             $inventories[] = [
                 'id' => (int) ($inv['id'] ?? 0),
@@ -582,7 +690,7 @@ final class TaskService
         }
 
         $envs = [];
-        foreach ($safeGet("project/{$proj}/environment") as $env) {
+        foreach ($safeGet("project/{$proj}/environment", 'environments') as $env) {
             if (! is_array($env)) { continue; }
             $envs[] = [
                 'id' => (int) ($env['id'] ?? 0),
@@ -715,7 +823,9 @@ final class TaskService
         $proj = $this->resolveProjectId($projectId);
         try {
             $raw = $this->client->get("project/{$proj}/views");
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            $this->recordDegraded('views', $e);
+
             return [];
         }
         $views = [];
@@ -741,7 +851,9 @@ final class TaskService
         $proj = $this->resolveProjectId($projectId);
         try {
             $raw = $this->client->get("project/{$proj}/events");
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            $this->recordDegraded('events', $e);
+
             return [];
         }
         $events = [];

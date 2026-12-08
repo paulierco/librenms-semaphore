@@ -47,4 +47,10 @@ return [
     'safe_dry_run_templates' => (string) env('SEMAPHORE_SAFE_DRY_RUN_TEMPLATES', ''),
     // Allow creating unattended Semaphore cron schedules for disruptive/upgrade templates (blocked by default).
     'allow_disruptive_schedules' => (bool) env('SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES', false),
+    // Timezone used by Semaphore for cron schedule evaluation (e.g. UTC, Europe/London, America/New_York).
+    'schedule_timezone' => (string) env('SEMAPHORE_SCHEDULE_TIMEZONE', 'UTC'),
+    // Maximum console output lines retained/returned per task poll (clamped 100-50000).
+    'max_log_lines' => (int) env('SEMAPHORE_MAX_LOG_LINES', 5000),
+    // Optional comma-separated allowlist of permitted Git branch/tag patterns (e.g. "main,release/*,v*,sha").
+    'allowed_git_refs' => (string) env('SEMAPHORE_ALLOWED_GIT_REFS', ''),
 ];

@@ -116,8 +116,10 @@ final class SemaphoreGlobalController
         $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => [], 'keys' => [], 'integrations' => [], 'runners' => [], 'system' => ['version' => '', 'ansible' => '']];
         $stats = TaskService::computeStats([], []);
         $runningCount = 0;
+        $warnings = [];
         $error = null;
         try {
+            $service->clearWarnings();
             $projects = $service->projects();
             $activeProjectId = $service->resolveProjectId($requestedProjectId);
             $templates = $service->templates($activeProjectId);
@@ -130,6 +132,7 @@ final class SemaphoreGlobalController
             $views = $service->views($activeProjectId);
             $events = $service->events(40, $activeProjectId);
             $projectInfo = $service->projectInfo($activeProjectId);
+            $warnings = $service->warnings();
             $stats = TaskService::computeStats($recentTasks, $schedules);
             $runningCount = $stats['running'];
         } catch (\Throwable $e) {
@@ -158,6 +161,7 @@ final class SemaphoreGlobalController
             'projectInfo' => $projectInfo,
             'stats' => $stats,
             'runningCount' => $runningCount,
+            'warnings' => $warnings,
             'error' => $error,
             'apiReachable' => $error === null,
             'maxGroupHosts' => max(1, min(200, (int) config('semaphore.max_group_hosts', 50))),

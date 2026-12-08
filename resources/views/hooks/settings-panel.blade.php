@@ -143,6 +143,21 @@
                             Allow unattended Semaphore cron schedules for disruptive/upgrade templates (<code>SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES</code>)
                         </label>
                     </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-git-refs" style="font-size:12px">Allowed Git Branches / Tags / SHAs (<code>SEMAPHORE_ALLOWED_GIT_REFS</code>)</label>
+                        <input id="sem-set-git-refs" type="text" name="allowed_git_refs" class="form-control input-sm" value="{{ old('allowed_git_refs', $v['allowed_git_refs'] ?? '') }}" placeholder="Empty = any (when template allows); e.g. main,release/*,v*,sha">
+                        <div class="sem-set-sub">Restrict Git branch/tag overrides to approved patterns. Include <code>sha</code> to allow 7–40 hex commit pinning.</div>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-sched-tz" style="font-size:12px">Semaphore Schedule Timezone (<code>SEMAPHORE_SCHEDULE_TIMEZONE</code>)</label>
+                        <input id="sem-set-sched-tz" type="text" name="schedule_timezone" class="form-control input-sm" value="{{ old('schedule_timezone', $v['schedule_timezone'] ?? 'UTC') }}" placeholder="UTC (e.g. Europe/London, America/New_York)">
+                        <div class="sem-set-sub">Matches Semaphore's configured cron timezone for next-run previews.</div>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-max-logs" style="font-size:12px">Max Console Output Lines (<code>SEMAPHORE_MAX_LOG_LINES</code>)</label>
+                        <input id="sem-set-max-logs" type="number" min="100" max="50000" name="max_log_lines" class="form-control input-sm" value="{{ old('max_log_lines', $v['max_log_lines'] ?? 5000) }}">
+                        <div class="sem-set-sub">Caps retained/rendered live console lines (100–50000) for large multi-switch playbooks.</div>
+                    </div>
                 </div>
             </div>
 

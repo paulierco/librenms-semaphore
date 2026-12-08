@@ -99,7 +99,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.14.0
+./lnms plugin:add community/librenms-semaphore 0.15.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -143,6 +143,9 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_ALLOW_TEAM_TASK_CONTROL` | `false` | Allow non-admin engineers with `update` access on all target devices to stop/delete another engineer's task or end its maintenance window |
 | `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES` | Empty | Comma-separated template IDs explicitly reviewed as safe for read-only `--check` dry-run bypass of confirmation & maintenance guards |
 | `SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES` | `false` | Allow admins to create unattended Semaphore cron schedules for disruptive/upgrade templates (blocked by default) |
+| `SEMAPHORE_SCHEDULE_TIMEZONE` | `UTC` | Timezone matching Semaphore's cron scheduler for next-run previews (e.g. `Europe/London`, `America/New_York`) |
+| `SEMAPHORE_MAX_LOG_LINES` | `5000` | Maximum console output lines retained/returned per task poll (clamped `100–50000`) |
+| `SEMAPHORE_ALLOWED_GIT_REFS` | Empty | Optional comma-separated allowlist of permitted Git branch/tag patterns (e.g. `main,release/*,v*,sha` where `sha` allows 7–40 hex commit pinning; fails closed if malformed) |
 
 ## Dynamic Inventory Setup (Optional)
 

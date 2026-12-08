@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+require_once __DIR__.'/../src/Exceptions/SemaphoreHttpException.php';
+require_once __DIR__.'/../src/Exceptions/SemaphoreTransportException.php';
 require_once __DIR__.'/../src/Services/SemaphoreClient.php';
 require_once __DIR__.'/../src/Services/SemaphorePolicy.php';
 require_once __DIR__.'/../src/Services/TaskService.php';
 
+use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
 use LibreNMS\Plugins\Semaphore\Services\SemaphoreClient;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
 
@@ -276,4 +279,44 @@ $service->stopTemplateTasks(2, 3);
 assertOk(end($client->calls)['method'] === 'POST' && end($client->calls)['path'] === 'project/3/templates/2/stop_all_tasks',
     'stopTemplateTasks() posts to Semaphore stop_all_tasks endpoint');
 
-echo "All TaskService v0.9.0 tests passed.\n";
+// 2.16 Incremental cursor-based taskWithOutput()
+$deltaOut = $service->taskWithOutput(105, 3, 1);
+assertOk($deltaOut['incremental'] === true && count($deltaOut['lines']) === 1
+    && $deltaOut['lines'][0]['output'] === 'ok=3 changed=1 failed=0'
+    && $deltaOut['nextCursor'] === 2 && $deltaOut['totalLines'] === 2,
+    '2.16 taskWithOutput() returns only incremental delta lines after cursor');
+
+// 2.17 Degraded API warnings recorded instead of silently looking like empty data
+$degradedClient = new class extends SemaphoreClient {
+    public function __construct() {}
+    public function get(string $path, array $query = []): array
+    {
+        throw new SemaphoreHttpException('Unauthorized', 401);
+    }
+};
+$degradedSvc = new TaskService($degradedClient);
+$emptyScheds = $degradedSvc->schedules([], 3);
+assertOk($emptyScheds === [] && isset($degradedSvc->warnings()['schedules'])
+    && str_contains($degradedSvc->warnings()['schedules'], 'HTTP 401'),
+    '2.17 schedules() records degraded HTTP 401 warning instead of silently returning empty array');
+
+// 2.18 trigger() enforces allow_override_branch_in_task and SEMAPHORE_ALLOWED_GIT_REFS
+try {
+    $service->trigger(1, ['sw1.lan'], 'alice', false, false, null, null, 3, false, null, null, 'main');
+    assertOk(false, '2.18 template without allow_override_branch_in_task must reject git_branch override');
+} catch (InvalidArgumentException) {
+    assertOk(true, '2.18 trigger() rejects git_branch override when template disallows branch overrides');
+}
+
+$GLOBALS['sem_cfg']['semaphore.allowed_git_refs'] = 'release/*,v*,sha';
+try {
+    $service->trigger(2, ['sw1.lan'], 'alice', false, false, null, null, 3, false, null, null, 'feature/hack', ['target_version' => '7.17']);
+    assertOk(false, '2.18 unapproved git branch must be rejected by SEMAPHORE_ALLOWED_GIT_REFS');
+} catch (InvalidArgumentException) {
+    assertOk(true, '2.18 trigger() rejects git_branch outside SEMAPHORE_ALLOWED_GIT_REFS');
+}
+$pinned = $service->trigger(2, ['sw1.lan'], 'alice', false, false, null, null, 3, false, null, null, 'deadbeef1234', ['target_version' => '7.17']);
+assertOk($pinned['id'] === 105, '2.18 trigger() permits pinned commit SHA when sha is in SEMAPHORE_ALLOWED_GIT_REFS');
+$GLOBALS['sem_cfg']['semaphore.allowed_git_refs'] = '';
+
+echo "All TaskService v0.15.0 tests passed.\n";

@@ -39,6 +39,7 @@ final class SettingsService
         'template_cache_seconds' => [0, 600, 60],
         'max_group_hosts' => [1, 200, 50],
         'auto_maintenance_minutes' => [0, 120, 0],
+        'max_log_lines' => [100, 50000, 5000],
     ];
 
     public const STRING_KEYS = [
@@ -48,6 +49,8 @@ final class SettingsService
         'safe_dry_run_templates',
         'confirm_keywords',
         'target_field',
+        'schedule_timezone',
+        'allowed_git_refs',
     ];
 
     /**
@@ -84,6 +87,9 @@ final class SettingsService
             'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
             'allow_team_task_control' => (bool) config('semaphore.allow_team_task_control', false),
             'allow_disruptive_schedules' => (bool) config('semaphore.allow_disruptive_schedules', false),
+            'schedule_timezone' => (string) config('semaphore.schedule_timezone', 'UTC'),
+            'max_log_lines' => max(100, min(50000, (int) config('semaphore.max_log_lines', 5000))),
+            'allowed_git_refs' => (string) config('semaphore.allowed_git_refs', ''),
         ]);
 
         foreach ($merged as $k => $v) {
@@ -206,6 +212,29 @@ final class SettingsService
             $targetField = 'hostname';
         }
 
+        $scheduleTimezone = trim((string) ($input['schedule_timezone'] ?? 'UTC')) ?: 'UTC';
+        try {
+            new \DateTimeZone($scheduleTimezone);
+        } catch (\Throwable) {
+            throw new InvalidArgumentException("Invalid schedule timezone: {$scheduleTimezone}");
+        }
+
+        $allowedGitRefs = trim((string) ($input['allowed_git_refs'] ?? ''));
+        if ($allowedGitRefs !== '') {
+            $refPatterns = [];
+            foreach (explode(',', $allowedGitRefs) as $part) {
+                $p = trim($part);
+                if ($p === '') {
+                    continue;
+                }
+                if (! preg_match('/\A[A-Za-z0-9._\/\*?-]{1,120}\z/', $p)) {
+                    throw new InvalidArgumentException("Invalid Git ref allowlist pattern: {$p}");
+                }
+                $refPatterns[$p] = true;
+            }
+            $allowedGitRefs = implode(',', array_keys($refPatterns));
+        }
+
         $saved = [
             'url' => $url,
             'project_id' => $projectId,
@@ -228,6 +257,9 @@ final class SettingsService
             'exclude_in_maintenance' => ! empty($input['exclude_in_maintenance']),
             'allow_team_task_control' => ! empty($input['allow_team_task_control']),
             'allow_disruptive_schedules' => ! empty($input['allow_disruptive_schedules']),
+            'schedule_timezone' => $scheduleTimezone,
+            'max_log_lines' => max(100, min(50000, (int) ($input['max_log_lines'] ?? 5000))),
+            'allowed_git_refs' => $allowedGitRefs,
         ];
 
         $clearToken = ! empty($input['clear_token']);
@@ -310,6 +342,9 @@ final class SettingsService
                 'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
                 'allow_team_task_control' => (bool) config('semaphore.allow_team_task_control', false),
                 'allow_disruptive_schedules' => (bool) config('semaphore.allow_disruptive_schedules', false),
+                'schedule_timezone' => (string) config('semaphore.schedule_timezone', 'UTC'),
+                'max_log_lines' => max(100, min(50000, (int) config('semaphore.max_log_lines', 5000))),
+                'allowed_git_refs' => (string) config('semaphore.allowed_git_refs', ''),
             ],
             'hasDbSettings' => $dbSettings !== [],
             'hasDbToken' => $hasDbToken,

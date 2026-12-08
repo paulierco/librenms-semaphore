@@ -22,6 +22,7 @@
     $projectInfo = $data['projectInfo'] ?? ['repositories' => [], 'inventories' => [], 'environments' => [], 'keys' => [], 'integrations' => []];
     $stats = $data['stats'] ?? ['total' => 0, 'success' => 0, 'failed' => 0, 'running' => 0, 'successRate' => null, 'activeSchedules' => 0, 'totalSchedules' => 0];
     $runningCount = (int) ($data['runningCount'] ?? 0);
+    $warnings = is_array($data['warnings'] ?? null) ? $data['warnings'] : [];
     $apiReachable = !empty($data['apiReachable']);
     $error = $data['error'] ?? null;
     $hasOsMatch = false;
@@ -177,6 +178,16 @@
             @if($runningCount > 0)
                 <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
                     <i class="fa fa-spinner fa-spin"></i> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> on {{ $device->hostname }}.
+                </div>
+            @endif
+            @if(!empty($warnings))
+                <div class="alert alert-warning" data-sem-degraded-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
+                    <strong>Degraded Semaphore API status:</strong> Some sections could not be loaded (empty tables may reflect an API or permission error rather than no data):
+                    <ul style="margin:4px 0 0 18px;padding:0">
+                        @foreach($warnings as $sec => $msg)
+                            <li><code>{{ $sec }}</code>: {{ $msg }}</li>
+                        @endforeach
+                    </ul>
                 </div>
             @endif
             @if($error !== null)

@@ -489,7 +489,9 @@ final class SemaphoreTaskController
         Gate::authorize('viewAny', Device::class);
 
         try {
-            $data = $service->taskWithOutput($task, $this->requestedProject($request));
+            $rawAfter = $request->query('after');
+            $afterLine = (is_scalar($rawAfter) && ctype_digit((string) $rawAfter)) ? (int) $rawAfter : 0;
+            $data = $service->taskWithOutput($task, $this->requestedProject($request), $afterLine);
             if (! $taskAuth->canViewTask($request->user(), $data['task'])) {
                 return response()->json(['ok' => false, 'error' => 'You are not authorized to view logs for this task.'], 403);
             }

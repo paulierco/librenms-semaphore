@@ -129,6 +129,7 @@ async function main() {
             repository_id: 1,
             inventory_id: 2,
             environment_id: 3,
+            allowBranch: true,
             surveyVars: [{ name: 'target_version', title: 'Target version', type: 'string', required: true, values: [] }],
         }]),
     };
@@ -244,12 +245,14 @@ async function main() {
         createTextNode: text => ({ text }),
     };
 
+    let scheduledPolls = 0;
     vm.runInNewContext(script, {
         document: doc,
         fetch: fakeFetch,
         setInterval: () => 42,
         clearInterval: () => { cleared = true; },
-        setTimeout: () => 1,
+        setTimeout: () => { scheduledPolls++; return 1; },
+        clearTimeout: () => { cleared = true; },
         navigator: {},
         Date, Math, Number, String, Array, JSON,
     });
@@ -278,7 +281,7 @@ async function main() {
     assert.match(downloadLink.href, /\/tasks\/77\/download\?project=3/);
     assert.equal(recapPanel.hidden, false);
     assert.equal(rediscoverBtn.hidden, false);
-    assert.equal(cleared, true);
+    assert.equal(scheduledPolls, 0);
     assert.match(doc.title, /^✓ #77 success — LibreNMS Automation$/);
 
     // Force LibreNMS discovery button triggers rediscover endpoint.

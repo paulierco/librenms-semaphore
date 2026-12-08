@@ -183,4 +183,40 @@ assertSec(str_contains($taskSvcSrc, "config('semaphore.allow_disruptive_schedule
     && str_contains($taskSvcSrc, "Disruptive templates cannot be scheduled"),
     '2.14 TaskService::createSchedule blocks disruptive unattended schedules by default');
 
-echo "All v0.14.0 security hardening tests passed.\n";
+// 2.15 Cron validation numeric bounds, 6-field preview, standard DOM/DOW OR semantics, >31-day search, and timezone.
+foreach (['61 * * * *', '0 25 * * *', '0 0 32 * *', '0 0 * 13 *', '0 0 * * 8', '*/0 * * * *', '10-5 * * * *', '60 0 0 * * *'] as $badCron) {
+    try {
+        SemaphorePolicy::validateCron($badCron);
+        assertSec(false, "2.15 invalid cron '{$badCron}' must be rejected");
+    } catch (InvalidArgumentException) {
+        assertSec(true, "2.15 rejected out-of-range/invalid cron: {$badCron}");
+    }
+}
+// 6-field cron with seconds is validated and previewed
+assertSec(SemaphorePolicy::validateCron('30 0 2 * * *') === '30 0 2 * * *', '2.15 6-field cron accepted');
+$sixField = SemaphorePolicy::describeCron('30 0 2 * * *', strtotime('2026-12-08 01:00:00 UTC'), 'UTC');
+assertSec($sixField['nextRun'] === '2026-12-08 02:00:30 UTC', '2.15 6-field cron produces nextRun with seconds');
+// Standard cron OR semantics when both DOM and DOW are restricted:
+// 2026-12-08 is a Tuesday (dow=2). "0 2 15 * 3" = 15th of month OR Wednesdays at 02:00.
+// Next run after 2026-12-08 00:00 UTC MUST be Wednesday 2026-12-09 02:00 (not waiting for a Wednesday the 15th!).
+$orDesc = SemaphorePolicy::describeCron('0 2 15 * 3', strtotime('2026-12-08 00:00:00 UTC'), 'UTC');
+assertSec($orDesc['nextRun'] === '2026-12-09 02:00 UTC', '2.15 cron DOM+DOW uses standard OR semantics');
+// Multi-year (>31 day) search: next Feb 29 from Dec 2026 is 2028-02-29!
+$leapDesc = SemaphorePolicy::describeCron('0 0 29 2 *', strtotime('2026-12-08 00:00:00 UTC'), 'UTC');
+assertSec($leapDesc['nextRun'] === '2028-02-29 00:00 UTC', '2.15 cron next-run searches beyond 31 days (finds leap day 2028-02-29)');
+// Timezone-aware next-run calculation
+$tzDesc = SemaphorePolicy::describeCron('0 9 * * *', strtotime('2026-12-08 08:30:00 UTC'), 'America/New_York');
+assertSec($tzDesc['nextRun'] === '2026-12-08 09:00 America/New_York', '2.15 cron next-run honors configured scheduling timezone');
+
+// 2.18 Git ref allowlist & SHA pinning (fail-closed on invalid policy).
+assertSec(SemaphorePolicy::isGitRefAllowed('main', '') === true, '2.18 empty git ref policy is unrestricted');
+assertSec(SemaphorePolicy::isGitRefAllowed('main', 'main,release/*,v*,sha') === true
+    && SemaphorePolicy::isGitRefAllowed('release/2026.12', 'main,release/*,v*,sha') === true
+    && SemaphorePolicy::isGitRefAllowed('v1.4.2', 'main,release/*,v*,sha') === true
+    && SemaphorePolicy::isGitRefAllowed('a1b2c3d4e5f6', 'main,release/*,v*,sha') === true
+    && SemaphorePolicy::isGitRefAllowed('feature/unapproved', 'main,release/*,v*,sha') === false,
+    '2.18 git ref allowlist enforces exact branches, release/tag globs, and SHA pinning');
+assertSec(SemaphorePolicy::isGitRefAllowed('main', 'main,,bad ref') === false,
+    '2.18 malformed git ref policy fails closed');
+
+echo "All v0.15.0 security hardening tests passed.\n";

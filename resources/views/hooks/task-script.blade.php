@@ -92,8 +92,13 @@
     let activeTaskId = null;
     let pollTimer = null;
     let lastLines = [];
+    let logCursor = 0;
+    let logTruncated = false;
     let lastTerminal = false;
     let runStartedAt = null;
+    const MAX_CLIENT_LINES = 5000;
+    const POLL_ACTIVE_MS = 2500;
+    const POLL_HIDDEN_MS = 15000;
 
     let groupsData = [];
     const groupsPayload = root.querySelector('[data-sem-groups-payload]');
@@ -207,6 +212,18 @@
         if (tplSelect) {
             renderSurveyFields(Number(tplSelect.value || 0));
             syncTemplateCardHighlight();
+            const tplObj = templatesData.find(t => Number(t.id) === Number(tplSelect.value || 0));
+            const branchEl = form ? form.querySelector('input[name="git_branch"]') : null;
+            if (branchEl && tplObj) {
+                const allowBranch = !!tplObj.allowBranch;
+                branchEl.disabled = !allowBranch;
+                if (!allowBranch) {
+                    branchEl.value = '';
+                    branchEl.placeholder = 'Branch override disabled on template';
+                } else {
+                    branchEl.placeholder = 'Optional branch, tag, or commit SHA';
+                }
+            }
         }
         const dryBypass = !!(dryRunBox && dryRunBox.checked && opt && opt.dataset.safeDryRun === '1');
         const needsConfirm = !!(opt && opt.dataset.requiresConfirm === '1' && !dryBypass);
@@ -1070,13 +1087,36 @@
 
     function stopPolling() {
         if (pollTimer !== null) {
-            clearInterval(pollTimer);
+            clearTimeout(pollTimer);
             pollTimer = null;
         }
     }
 
+    function scheduleNextPoll() {
+        stopPolling();
+        if (activeTaskId === null || lastTerminal) return;
+        const hidden = (typeof document !== 'undefined' && !!document.hidden);
+        const delay = hidden ? POLL_HIDDEN_MS : POLL_ACTIVE_MS;
+        pollTimer = setTimeout(() => {
+            if (activeTaskId !== null && !lastTerminal) {
+                fetchTaskLog(activeTaskId);
+            }
+        }, delay);
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && activeTaskId !== null && !lastTerminal) {
+                fetchTaskLog(activeTaskId);
+            }
+        });
+    }
+
     async function fetchTaskLog(taskId) {
-        const url = withProject(taskUrlTpl.replace('999999', String(taskId)));
+        let url = withProject(taskUrlTpl.replace('999999', String(taskId)));
+        if (logCursor > 0) {
+            url += (url.indexOf('?') === -1 ? '?after=' : '&after=') + String(logCursor);
+        }
         try {
             const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
             const data = await res.json();
@@ -1087,7 +1127,32 @@
             }
             const task = data.task || {};
             lastTerminal = !!data.terminal;
-            lastLines = Array.isArray(data.lines) ? data.lines : [];
+            const incoming = Array.isArray(data.lines) ? data.lines : [];
+            const isIncremental = !!data.incremental && logCursor > 0;
+            const hadLinesBefore = lastLines.length > 0;
+            if (data.truncated) logTruncated = true;
+
+            if (isIncremental) {
+                if (incoming.length > 0) {
+                    lastLines = lastLines.concat(incoming);
+                    if (lastLines.length > MAX_CLIENT_LINES) {
+                        lastLines = lastLines.slice(lastLines.length - MAX_CLIENT_LINES);
+                        logTruncated = true;
+                    }
+                }
+            } else {
+                lastLines = incoming.length > MAX_CLIENT_LINES
+                    ? incoming.slice(incoming.length - MAX_CLIENT_LINES)
+                    : incoming;
+                if (incoming.length > MAX_CLIENT_LINES) logTruncated = true;
+            }
+
+            if (typeof data.nextCursor === 'number' && data.nextCursor >= 0) {
+                logCursor = data.nextCursor;
+            } else {
+                logCursor = lastLines.length;
+            }
+
             if (logStatus) {
                 logStatus.className = statusClass(task.status);
                 logStatus.textContent = task.status || 'unknown';
@@ -1097,6 +1162,7 @@
                 if (task.limit) bits.push('limit: ' + task.limit);
                 if (task.dry_run) bits.push('dry-run');
                 if (task.diff) bits.push('diff');
+                if (logTruncated) bits.push('showing latest ' + lastLines.length + ' lines');
                 if (task.durationSeconds !== null && task.durationSeconds !== undefined) {
                     bits.push(task.durationSeconds + 's');
                 } else if (!lastTerminal && runStartedAt !== null) {
@@ -1122,12 +1188,28 @@
                 endMaintBtn.hidden = !(canRun && endMaintUrlTpl && activeMaintScheduleId > 0 && lastTerminal);
             }
             renderRecap(lastLines);
-            renderConsole();
+            const q = logSearch ? logSearch.value.trim() : '';
+            if (isIncremental && hadLinesBefore && q === '' && !logTruncated && consoleEl) {
+                if (incoming.length > 0) {
+                    incoming.forEach(item => {
+                        const plain = String(item.output || '');
+                        const raw = String(item.raw !== undefined ? item.raw : plain);
+                        appendAnsiLine(consoleEl, raw, false);
+                    });
+                    if (!autoScrollBox || autoScrollBox.checked) {
+                        consoleEl.scrollTop = consoleEl.scrollHeight;
+                    }
+                }
+            } else {
+                renderConsole();
+            }
             updateTabTitle(taskId, task.status || 'unknown', lastTerminal);
             if (lastTerminal) {
                 stopPolling();
                 refreshHistory();
                 maybeNotifyDone(taskId, task.status || 'finished', logTitle ? logTitle.textContent : '');
+            } else {
+                scheduleNextPoll();
             }
         } catch (err) {
             if (consoleEl) consoleEl.textContent = 'Error polling task log: ' + String(err);
@@ -1140,6 +1222,8 @@
         activeTaskId = Number(taskId);
         notifiedTaskId = null;
         lastLines = [];
+        logCursor = 0;
+        logTruncated = false;
         lastTerminal = false;
         runStartedAt = Date.now();
         if (logPanel) logPanel.hidden = false;
@@ -1150,9 +1234,6 @@
         if (logStatus) { logStatus.className = 'sem-badge sem-badge-run'; logStatus.textContent = 'loading'; }
         if (consoleEl) consoleEl.textContent = 'Loading console output…';
         fetchTaskLog(activeTaskId);
-        pollTimer = setInterval(() => {
-            if (activeTaskId !== null) fetchTaskLog(activeTaskId);
-        }, 2500);
     }
 
     root.querySelectorAll('[data-sem-view-task]').forEach(btn => {

@@ -350,25 +350,72 @@ final class SemaphorePolicy
         return implode(',', array_keys($tags));
     }
 
-    /** Validate an optional Git branch override name. */
+    /** Validate an optional Git branch, release tag, or commit SHA override. */
     public static function validateGitBranch(mixed $raw): string
     {
         if ($raw === null || $raw === '') {
             return '';
         }
         if (! is_string($raw)) {
-            throw new InvalidArgumentException('Git branch must be a string.');
+            throw new InvalidArgumentException('Git ref must be a string.');
         }
-        $branch = trim($raw);
-        if ($branch === '') {
+        $ref = trim($raw);
+        if ($ref === '') {
             return '';
         }
-        if (strlen($branch) > 120 || str_starts_with($branch, '-') || str_contains($branch, '..')
-            || ! preg_match('/\A[A-Za-z0-9._\/-]+\z/', $branch)) {
-            throw new InvalidArgumentException('Invalid Git branch name.');
+        if (strlen($ref) > 120
+            || str_starts_with($ref, '-')
+            || str_starts_with($ref, '/')
+            || str_ends_with($ref, '/')
+            || str_ends_with($ref, '.')
+            || str_ends_with($ref, '.lock')
+            || str_contains($ref, '..')
+            || str_contains($ref, '//')
+            || str_contains($ref, '@{')
+            || ! preg_match('/\A[A-Za-z0-9._\/-]+\z/', $ref)) {
+            throw new InvalidArgumentException('Invalid Git branch, tag, or commit ref.');
         }
 
-        return $branch;
+        return $ref;
+    }
+
+    /**
+     * Check whether a validated Git ref (branch, release tag, or commit SHA) is permitted
+     * by SEMAPHORE_ALLOWED_GIT_REFS (empty = unrestricted; supports exact matches,
+     * trailing/glob wildcards like `release/*` or `v*`, and the special keyword `sha`
+     * for 7–40 hex commit SHAs). Fails closed on malformed policy entries.
+     */
+    public static function isGitRefAllowed(string $ref, ?string $rawPolicy = null): bool
+    {
+        $source = trim((string) ($rawPolicy ?? config('semaphore.allowed_git_refs', '')));
+        if ($source === '') {
+            return true;
+        }
+
+        $patterns = [];
+        foreach (explode(',', $source) as $part) {
+            $pat = trim($part);
+            if ($pat === '' || ! preg_match('/\A[A-Za-z0-9._\/\*?-]{1,120}\z/', $pat)) {
+                // Fail closed on invalid policy configuration.
+                return false;
+            }
+            $patterns[] = $pat;
+        }
+        if ($patterns === []) {
+            return false;
+        }
+
+        $isSha = (bool) preg_match('/\A[0-9a-fA-F]{7,40}\z/', $ref);
+        foreach ($patterns as $pat) {
+            if (strtolower($pat) === 'sha' && $isSha) {
+                return true;
+            }
+            if (fnmatch($pat, $ref)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -469,7 +516,21 @@ final class SemaphorePolicy
         return in_array($mins, [0, 15, 30, 60, 120], true) ? $mins : 0;
     }
 
-    /** Validate a 5-field (or 6-field) cron expression for Semaphore schedules. */
+    /** Resolve and validate the configured Semaphore cron scheduling timezone. */
+    public static function scheduleTimezone(?string $raw = null): \DateTimeZone
+    {
+        $name = trim((string) ($raw ?? config('semaphore.schedule_timezone', 'UTC')));
+        if ($name === '') {
+            return new \DateTimeZone('UTC');
+        }
+        try {
+            return new \DateTimeZone($name);
+        } catch (\Throwable) {
+            return new \DateTimeZone('UTC');
+        }
+    }
+
+    /** Validate a 5-field (standard) or 6-field (seconds-prefixed) cron expression with strict numeric bounds. */
     public static function validateCron(mixed $raw): string
     {
         if (! is_string($raw)) {
@@ -477,13 +538,43 @@ final class SemaphorePolicy
         }
         $cron = trim((string) preg_replace('/\s+/', ' ', $raw));
         $parts = $cron !== '' ? explode(' ', $cron) : [];
-        if (count($parts) < 5 || count($parts) > 6 || strlen($cron) > 80) {
-            throw new InvalidArgumentException('Cron expression must have 5 fields (e.g. "0 2 * * *").');
+        $count = count($parts);
+        if (($count !== 5 && $count !== 6) || strlen($cron) > 80) {
+            throw new InvalidArgumentException('Cron expression must have 5 fields (e.g. "0 2 * * *") or 6 fields with leading seconds.');
         }
         foreach ($parts as $field) {
             if (! preg_match('/\A[0-9*,\/-]+\z/', $field)) {
                 throw new InvalidArgumentException("Invalid cron field: {$field}");
             }
+        }
+
+        if ($count === 6) {
+            [$sec, $min, $hour, $dom, $mon, $dow] = $parts;
+            if (self::expandCronField($sec, 0, 59) === null) {
+                throw new InvalidArgumentException("Invalid cron seconds field: {$sec}");
+            }
+        } else {
+            [$min, $hour, $dom, $mon, $dow] = $parts;
+        }
+
+        if (self::expandCronField($min, 0, 59) === null) {
+            throw new InvalidArgumentException("Invalid cron minute field: {$min}");
+        }
+        if (self::expandCronField($hour, 0, 23) === null) {
+            throw new InvalidArgumentException("Invalid cron hour field: {$hour}");
+        }
+        if (self::expandCronField($dom, 1, 31) === null) {
+            throw new InvalidArgumentException("Invalid cron day-of-month field: {$dom}");
+        }
+        if (self::expandCronField($mon, 1, 12) === null) {
+            throw new InvalidArgumentException("Invalid cron month field: {$mon}");
+        }
+        if (self::expandCronField($dow, 0, 7) === null) {
+            throw new InvalidArgumentException("Invalid cron day-of-week field: {$dow}");
+        }
+
+        if ($count === 5 && class_exists(\Cron\CronExpression::class) && ! \Cron\CronExpression::isValidExpression($cron)) {
+            throw new InvalidArgumentException('Invalid cron expression.');
         }
 
         return $cron;
@@ -503,37 +594,53 @@ final class SemaphorePolicy
     }
 
     /**
-     * Produce a human-readable summary and next UTC run preview for a 5-field cron expression.
+     * Produce a human-readable summary and next-run preview (in Semaphore's configured
+     * scheduling timezone) for a 5-field or 6-field cron expression.
+     *
+     * Uses dragonmantank/cron-expression when available for 5-field expressions, with a
+     * standards-compliant pure-PHP implementation (standard cron DOM/DOW OR semantics,
+     * 4-year leap-day search horizon, timezone awareness, and 6-field seconds support).
      *
      * @return array{summary:string,nextRun:?string,nextIn:?string}
      */
-    public static function describeCron(string $cron, ?int $nowTs = null): array
+    public static function describeCron(string $cron, ?int $nowTs = null, ?string $timezone = null): array
     {
         $expr = trim((string) preg_replace('/\s+/', ' ', $cron));
-        $parts = explode(' ', $expr);
-        if (count($parts) !== 5) {
+        $parts = $expr !== '' ? explode(' ', $expr) : [];
+        $count = count($parts);
+        if ($count !== 5 && $count !== 6) {
             return ['summary' => $expr !== '' ? $expr : 'Invalid cron', 'nextRun' => null, 'nextIn' => null];
         }
-        [$min, $hour, $dom, $mon, $dow] = $parts;
+
+        $tz = self::scheduleTimezone($timezone);
+        $tzLabel = $tz->getName();
+
+        $sec = $count === 6 ? $parts[0] : '0';
+        [$min, $hour, $dom, $mon, $dow] = $count === 6 ? array_slice($parts, 1) : $parts;
 
         $dowNames = [0 => 'Sun', 1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat', 7 => 'Sun'];
         $summary = "Cron: {$expr}";
-        if (preg_match('/\A\*\/(\d+)\z/', $min, $m) && $hour === '*' && $dom === '*' && $mon === '*' && $dow === '*') {
-            $summary = "Every {$m[1]} minutes";
-        } elseif ($min === '0' && preg_match('/\A\*\/(\d+)\z/', $hour, $m) && $dom === '*' && $mon === '*' && $dow === '*') {
-            $summary = "Every {$m[1]} hours";
-        } elseif (ctype_digit($min) && $hour === '*' && $dom === '*' && $mon === '*' && $dow === '*') {
-            $summary = sprintf('Hourly at :%02d UTC', (int) $min);
-        } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && $dow === '*') {
-            $summary = sprintf('Daily at %02d:%02d UTC', (int) $hour, (int) $min);
-        } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && $dow === '1-5') {
-            $summary = sprintf('Weekdays at %02d:%02d UTC', (int) $hour, (int) $min);
-        } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && ctype_digit($dow) && isset($dowNames[(int) $dow])) {
-            $summary = sprintf('Weekly on %s at %02d:%02d UTC', $dowNames[(int) $dow], (int) $hour, (int) $min);
-        } elseif (ctype_digit($min) && ctype_digit($hour) && ctype_digit($dom) && $mon === '*' && $dow === '*') {
-            $summary = sprintf('Monthly on day %d at %02d:%02d UTC', (int) $dom, (int) $hour, (int) $min);
+        if ($count === 6 && preg_match('/\A\*\/(\d+)\z/', $sec, $m) && $min === '*' && $hour === '*' && $dom === '*' && $mon === '*' && $dow === '*') {
+            $summary = "Every {$m[1]} seconds";
+        } elseif ($sec === '0') {
+            if (preg_match('/\A\*\/(\d+)\z/', $min, $m) && $hour === '*' && $dom === '*' && $mon === '*' && $dow === '*') {
+                $summary = "Every {$m[1]} minutes";
+            } elseif ($min === '0' && preg_match('/\A\*\/(\d+)\z/', $hour, $m) && $dom === '*' && $mon === '*' && $dow === '*') {
+                $summary = "Every {$m[1]} hours";
+            } elseif (ctype_digit($min) && $hour === '*' && $dom === '*' && $mon === '*' && $dow === '*') {
+                $summary = sprintf('Hourly at :%02d %s', (int) $min, $tzLabel);
+            } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && $dow === '*') {
+                $summary = sprintf('Daily at %02d:%02d %s', (int) $hour, (int) $min, $tzLabel);
+            } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && $dow === '1-5') {
+                $summary = sprintf('Weekdays at %02d:%02d %s', (int) $hour, (int) $min, $tzLabel);
+            } elseif (ctype_digit($min) && ctype_digit($hour) && $dom === '*' && $mon === '*' && ctype_digit($dow) && isset($dowNames[(int) $dow])) {
+                $summary = sprintf('Weekly on %s at %02d:%02d %s', $dowNames[(int) $dow], (int) $hour, (int) $min, $tzLabel);
+            } elseif (ctype_digit($min) && ctype_digit($hour) && ctype_digit($dom) && $mon === '*' && $dow === '*') {
+                $summary = sprintf('Monthly on day %d at %02d:%02d %s', (int) $dom, (int) $hour, (int) $min, $tzLabel);
+            }
         }
 
+        $secSet = self::expandCronField($sec, 0, 59);
         $minSet = self::expandCronField($min, 0, 59);
         $hourSet = self::expandCronField($hour, 0, 23);
         $domSet = self::expandCronField($dom, 1, 31);
@@ -543,53 +650,102 @@ final class SemaphorePolicy
             $dowSet[0] = true;
             unset($dowSet[7]);
         }
-        if ($minSet === null || $hourSet === null || $domSet === null || $monSet === null || $dowSet === null) {
+        if ($secSet === null || $minSet === null || $hourSet === null || $domSet === null || $monSet === null || $dowSet === null) {
             return ['summary' => $summary, 'nextRun' => null, 'nextIn' => null];
         }
 
         $now = $nowTs ?? time();
-        $cursor = ((int) floor($now / 60) + 1) * 60;
-        $limit = $cursor + (31 * 86400);
-        while ($cursor <= $limit) {
-            $mo = (int) gmdate('n', $cursor);
-            if (! isset($monSet[$mo])) {
-                $cursor += 86400;
-                $cursor -= $cursor % 86400;
-                continue;
-            }
-            $d = (int) gmdate('j', $cursor);
-            $w = (int) gmdate('w', $cursor);
-            if (! isset($domSet[$d]) || ! isset($dowSet[$w])) {
-                $cursor += 86400;
-                $cursor -= $cursor % 86400;
-                continue;
-            }
-            $h = (int) gmdate('G', $cursor);
-            if (! isset($hourSet[$h])) {
-                $cursor += 3600;
-                $cursor -= $cursor % 3600;
-                continue;
-            }
-            $mi = (int) gmdate('i', $cursor);
-            if (isset($minSet[$mi])) {
-                $diff = max(60, $cursor - $now);
-                $days = intdiv($diff, 86400);
-                $hrs = intdiv($diff % 86400, 3600);
-                $mins = intdiv($diff % 3600, 60);
-                $in = $days > 0
-                    ? "in {$days}d {$hrs}h"
-                    : ($hrs > 0 ? "in {$hrs}h {$mins}m" : "in {$mins}m");
+        $baseDt = (new \DateTimeImmutable('@'.$now))->setTimezone($tz);
+
+        // Use dragonmantank/cron-expression when available for 5-field expressions.
+        if ($count === 5 && class_exists(\Cron\CronExpression::class)) {
+            try {
+                $cronLib = new \Cron\CronExpression($expr);
+                $next = $cronLib->getNextRunDate($baseDt, 0, false, $tzLabel);
 
                 return [
                     'summary' => $summary,
-                    'nextRun' => gmdate('Y-m-d H:i', $cursor).' UTC',
-                    'nextIn' => $in,
+                    'nextRun' => $next->format('Y-m-d H:i').' '.$tzLabel,
+                    'nextIn' => self::formatDurationUntil($next->getTimestamp() - $now),
                 ];
+            } catch (\Throwable) {
+                return ['summary' => $summary, 'nextRun' => null, 'nextIn' => null];
             }
-            $cursor += 60;
+        }
+
+        // Standards-compliant fallback (and 6-field seconds-prefixed cron):
+        // Standard cron OR semantics when both DOM and DOW are restricted.
+        $domRestricted = ! str_starts_with($dom, '*');
+        $dowRestricted = ! str_starts_with($dow, '*');
+        $hasSeconds = $count === 6;
+
+        $cursor = $hasSeconds
+            ? $baseDt->modify('+1 second')
+            : $baseDt->setTime((int) $baseDt->format('G'), (int) $baseDt->format('i'), 0)->modify('+1 minute');
+        $limitTs = $now + (4 * 366 * 86400);
+
+        $guard = 0;
+        while ($cursor->getTimestamp() <= $limitTs && $guard < 250000) {
+            $guard++;
+            $mo = (int) $cursor->format('n');
+            if (! isset($monSet[$mo])) {
+                $cursor = $cursor->modify('first day of next month')->setTime(0, 0, 0);
+                continue;
+            }
+            $d = (int) $cursor->format('j');
+            $w = (int) $cursor->format('w');
+            $dayMatches = ($domRestricted && $dowRestricted)
+                ? (isset($domSet[$d]) || isset($dowSet[$w]))
+                : (isset($domSet[$d]) && isset($dowSet[$w]));
+            if (! $dayMatches) {
+                $cursor = $cursor->modify('+1 day')->setTime(0, 0, 0);
+                continue;
+            }
+            $h = (int) $cursor->format('G');
+            if (! isset($hourSet[$h])) {
+                $cursor = $cursor->setTime($h, 0, 0)->modify('+1 hour');
+                continue;
+            }
+            $mi = (int) $cursor->format('i');
+            if (! isset($minSet[$mi])) {
+                $cursor = $cursor->setTime($h, $mi, 0)->modify('+1 minute');
+                continue;
+            }
+            $s = (int) $cursor->format('s');
+            if (! isset($secSet[$s])) {
+                $cursor = $cursor->modify('+1 second');
+                continue;
+            }
+
+            $fmt = $hasSeconds ? 'Y-m-d H:i:s' : 'Y-m-d H:i';
+
+            return [
+                'summary' => $summary,
+                'nextRun' => $cursor->format($fmt).' '.$tzLabel,
+                'nextIn' => self::formatDurationUntil($cursor->getTimestamp() - $now),
+            ];
         }
 
         return ['summary' => $summary, 'nextRun' => null, 'nextIn' => null];
+    }
+
+    private static function formatDurationUntil(int $diffSeconds): string
+    {
+        $diff = max(1, $diffSeconds);
+        $days = intdiv($diff, 86400);
+        $hrs = intdiv($diff % 86400, 3600);
+        $mins = intdiv($diff % 3600, 60);
+        if ($days > 0) {
+            return "in {$days}d {$hrs}h";
+        }
+        if ($hrs > 0) {
+            return "in {$hrs}h {$mins}m";
+        }
+        if ($mins > 0) {
+            return "in {$mins}m";
+        }
+
+        return "in {$diff}s";
     }
 
     /** @return ?array<int,true> */

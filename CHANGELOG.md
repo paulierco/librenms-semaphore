@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.15.0
+
+### Reliability, Performance & Policy Hardening (2.15 – 2.18)
+- **Standards-Compliant Cron Validation, OR Semantics & Timezone (2.15):** `SemaphorePolicy::validateCron()` now enforces strict numeric bounds on all 5-field and 6-field (seconds-prefixed) expressions and validates via `dragonmantank/cron-expression` when installed. `describeCron()` now previews 6-field expressions, uses standard cron DOM/DOW `OR` semantics when both fields are restricted, searches up to 4 years (including Feb 29 leap days), and evaluates next-run times in Semaphore's configured timezone (`SEMAPHORE_SCHEDULE_TIMEZONE`, default `UTC`).
+- **Incremental Cursor-Based Console Output & Polling Backoff (2.16):** `TaskService::taskWithOutput()` and `GET /plugin/semaphore/tasks/{task}?after=<line>` now support cursor-based incremental delta retrieval, server-side Laravel Cache buffering (120s for terminal tasks, 1s burst coalescing for running tasks), and configurable line caps (`SEMAPHORE_MAX_LOG_LINES`, default `5000`). The browser console viewer appends incremental lines without rebuilding the full DOM and automatically backs off polling from `2.5s` to `15s` when the tab is hidden (`visibilitychange` resumes immediately).
+- **Explicit Degraded-Service Status (2.17):** `TaskService` now tracks sanitized API/permission/connectivity warnings (`warnings()`) across `projects()`, `schedules()`, `views()`, `events()`, and `projectInfo()` instead of silently returning indistinguishable empty arrays. Both the device **Automation** tab and **Group Runner** display an explicit degraded-service warning banner listing any failed API sections (e.g. HTTP 401/403/5xx/unreachable).
+- **Git Branch Override & Ref Allowlist Enforcement (2.18):** `TaskService::trigger()` now enforces the template's `allow_override_branch_in_task` flag before forwarding `git_branch`, validates ref syntax against `git-check-ref-format` rules, and supports an optional `SEMAPHORE_ALLOWED_GIT_REFS` allowlist (exact branches, glob patterns like `release/*` or `v*`, and `sha` for 7–40 hex commit pinning; fail-closed on malformed policy). The run form also disables the Git branch input when the selected template does not allow overrides.
+
 ## v0.14.0
 
 ### Security & Execution Safety Hardening (2.11 – 2.14)

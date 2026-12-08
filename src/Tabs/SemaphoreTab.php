@@ -54,10 +54,12 @@ final class SemaphoreTab implements DeviceTab
         $projectInfo = ['repositories' => [], 'inventories' => [], 'environments' => [], 'keys' => [], 'integrations' => []];
         $stats = TaskService::computeStats([], []);
         $runningCount = 0;
+        $warnings = [];
         $error = null;
 
         try {
             $service = app(TaskService::class);
+            $service->clearWarnings();
             $projects = $service->projects();
             $activeProjectId = $service->resolveProjectId($requestedProjectId);
             $templates = $service->templates($activeProjectId);
@@ -73,6 +75,7 @@ final class SemaphoreTab implements DeviceTab
             $views = $service->views($activeProjectId);
             $events = $service->events(40, $activeProjectId);
             $projectInfo = $service->projectInfo($activeProjectId);
+            $warnings = $service->warnings();
             $stats = TaskService::computeStats($deviceTasks, $schedules);
             $runningCount = $stats['running'];
 
@@ -117,6 +120,7 @@ final class SemaphoreTab implements DeviceTab
             'projectInfo' => $projectInfo,
             'stats' => $stats,
             'runningCount' => $runningCount,
+            'warnings' => $warnings,
             'error' => $error,
             'apiReachable' => $error === null,
         ];
