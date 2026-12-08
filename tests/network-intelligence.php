@@ -2,21 +2,33 @@
 
 declare(strict_types=1);
 
+if (! function_exists('config')) {
+    function config(string $key, mixed $default = null): mixed
+    {
+        return $default;
+    }
+}
+
 require_once __DIR__.'/../src/Services/MaintenanceService.php';
 require_once __DIR__.'/../src/Services/OxidizedService.php';
 require_once __DIR__.'/../src/Services/DeviceStateSnapshotService.php';
 require_once __DIR__.'/../src/Services/PreflightService.php';
 require_once __DIR__.'/../src/Services/StructuredResultService.php';
+require_once __DIR__.'/../src/Services/SemaphorePolicy.php';
+require_once __DIR__.'/../src/Services/TemplatePolicyService.php';
 require_once __DIR__.'/../src/Services/FirmwareComplianceService.php';
 require_once __DIR__.'/../src/Services/SiteCalendarService.php';
+require_once __DIR__.'/../src/Services/PluginEcosystemService.php';
 
 use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
 use LibreNMS\Plugins\Semaphore\Services\FirmwareComplianceService;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\OxidizedService;
+use LibreNMS\Plugins\Semaphore\Services\PluginEcosystemService;
 use LibreNMS\Plugins\Semaphore\Services\PreflightService;
 use LibreNMS\Plugins\Semaphore\Services\SiteCalendarService;
 use LibreNMS\Plugins\Semaphore\Services\StructuredResultService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
 
 function assertNet(bool $cond, string $label): void
 {
@@ -303,4 +315,62 @@ assertNet(str_contains($spSrc, "semaphore:rollout-tick")
     && str_contains($cmdSrc, 'reconcileActiveRollouts('),
     '4.10 Persistent background deployment controller scheduled every minute with restart reconciliation');
 
-echo "All v0.25.0 network intelligence, Oxidized, structured results, multi-stage, site calendars & scheduler tests passed.\n";
+// Section 5: Cross-Plugin Ecosystem Integration & Human-in-the-Loop AI Remediation Proposals
+$ecoLinks = PluginEcosystemService::buildDeviceLinks(
+    ['device_id' => 42, 'hostname' => 'sw-plant-01', 'ip' => '10.10.1.5'],
+    ['task_id' => 99, 'started_at' => '2026-12-08T10:00:00Z', 'finished_at' => '2026-12-08T10:05:00Z'],
+    static fn (string $r): bool => in_array($r, ['device.graylog', 'device.akvorado', 'device.webssh', 'device.mtr', 'device.ai'], true)
+);
+$plugins = array_column($ecoLinks, 'plugin');
+assertNet(count($ecoLinks) === 6
+    && in_array('librenms-graylog', $plugins, true)
+    && in_array('librenms-akvorado', $plugins, true)
+    && in_array('librenms-nautobot', $plugins, true)
+    && in_array('librenms-webssh', $plugins, true)
+    && in_array('librenms-mtr', $plugins, true)
+    && in_array('librenms-ai', $plugins, true)
+    && str_contains($ecoLinks[0]['url'], 'from=2026-12-08'),
+    '5.x PluginEcosystemService builds contextual links for Graylog, Akvorado, Nautobot, WebSSH, MTR, and AI');
+
+$aiProp = PluginEcosystemService::buildAiRemediationProposal(
+    [
+        'rationale' => 'Graylog shows LACP flapping and Akvorado traffic dropped 40% on sw-plant-01; recommend resetting PoE / bouncing port-channel.',
+        'evidence_sources' => ['librenms-ai', 'librenms-graylog', 'librenms-akvorado'],
+        'maintenance_minutes' => 30,
+        'change_ticket' => 'CHG0099123',
+    ],
+    1,
+    ['id' => 7, 'name' => 'Remediate LACP Flap'],
+    ['risk' => TemplatePolicyService::RISK_HIGH],
+    [42]
+);
+assertNet($aiProp['autonomous_execution_allowed'] === false
+    && $aiProp['requires_human_approval'] === true
+    && $aiProp['template_id'] === 7
+    && $aiProp['device_ids'] === [42]
+    && count($aiProp['evidence_sources']) === 3,
+    '5.x AI remediation proposal prepares predefined template + params and strictly enforces human approval (no autonomous execution)');
+
+$bundle = PluginEcosystemService::buildIncidentEvidenceBundle(
+    [
+        'run_uuid' => 'uuid-test-123',
+        'project_id' => 1,
+        'task_id' => 99,
+        'template_id' => 7,
+        'username' => 'alice',
+        'change_ticket' => 'CHG0099123',
+        'status' => 'success',
+        'validation_state' => 'passed',
+        'oxidized_revisions' => ['sw-plant-01' => ['before' => '1111111', 'after' => '2222222']],
+        'created_at' => '2026-12-08T10:00:00Z',
+    ],
+    $structured,
+    [['device_id' => 42, 'hostname' => 'sw-plant-01', 'ip' => '10.10.1.5']],
+    static fn (): bool => true
+);
+assertNet($bundle['run_uuid'] === 'uuid-test-123'
+    && $bundle['change_ticket'] === 'CHG0099123'
+    && count($bundle['ecosystem_links'][0]['plugin_links']) === 6,
+    '5.x Incident Evidence Bundle combines run metadata, structured results, Oxidized revisions & sibling plugin links');
+
+echo "All v0.26.0 network intelligence, Oxidized, structured results, multi-stage, calendars, scheduler & ecosystem tests passed.\n";

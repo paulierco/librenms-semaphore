@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.26.0
+
+### Cross-Plugin Ecosystem Integration & Human-in-the-Loop AI Proposals (Section 5)
+- **Sibling LibreNMS Plugin Links & Nautobot Enrichment:** Added `PluginEcosystemService` and `SemaphoreEcosystemController` (`GET /plugin/semaphore/ecosystem/device/{device}`) generating contextual verification & recovery links for `librenms-graylog` (post-change error window), `librenms-akvorado` (traffic recovery), `librenms-nautobot` (intended config + optional REST role/site/config_context lookup via `SEMAPHORE_NAUTOBOT_URL` / `SEMAPHORE_NAUTOBOT_TOKEN`), `librenms-webssh` (emergency CLI recovery), `librenms-mtr` (post-change connectivity trace), and `librenms-ai`.
+- **Human-in-the-Loop AI Remediation Proposals:** Added `POST /plugin/semaphore/ai/proposals` allowing `librenms-ai` to recommend a predefined, allowlisted Semaphore template and prepare its parameters + incident rationale, while strictly forbidding autonomous execution — every proposal creates a pending human approval request in `ChangeApprovalService`.
+- **Unified Incident Evidence Bundle:** Added `GET /plugin/semaphore/tasks/{task}/evidence` combining canonical run metadata (`run_uuid`, `git_ref`, `change_ticket`, `approval_state`), structured per-device Ansible results, pre/post-flight validation diffs, Oxidized baseline/post-change revisions, and contextual cross-plugin verification links.
+
 ## v0.25.0
 
 ### Multi-Stage Upgrades, Site-Level Change Calendars & Persistent Background Controller (4.8 – 4.10)

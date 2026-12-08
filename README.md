@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.25.0`)
+## Features (up to `v0.26.0`)
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -103,7 +103,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.25.0
+./lnms plugin:add community/librenms-semaphore 0.26.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -167,6 +167,8 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_OXIDIZED_MAX_AGE_HOURS` | `24` | Maximum allowed Oxidized backup age in hours for Pre-flight backup freshness checks |
 | `SEMAPHORE_PREFLIGHT_MAX_POLL_AGE_MINUTES` | `15` | Maximum allowed LibreNMS SNMP poll age in minutes for Pre-flight SNMP freshness checks |
 | `SEMAPHORE_BACKGROUND_ROLLOUTS` | `true` | Enable persistent background rolling deployment progression via LibreNMS Laravel scheduler (`semaphore:rollout-tick`) |
+| `SEMAPHORE_NAUTOBOT_URL` | Empty | Optional Nautobot base URL for intended configuration, role, and site enrichment |
+| `SEMAPHORE_NAUTOBOT_TOKEN` | Empty | Optional Nautobot REST API token |
 
 ## Dynamic Inventory Setup (Optional)
 

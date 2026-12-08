@@ -85,4 +85,7 @@ return [
     'preflight_max_poll_age_minutes' => (int) env('SEMAPHORE_PREFLIGHT_MAX_POLL_AGE_MINUTES', 15),
     // Enable persistent background rolling deployment progression via Laravel scheduler (`semaphore:rollout-tick`).
     'background_rollouts' => (bool) env('SEMAPHORE_BACKGROUND_ROLLOUTS', true),
+    // Optional Nautobot REST API URL & token for intended configuration & device role enrichment (Section 5).
+    'nautobot_url' => rtrim((string) env('SEMAPHORE_NAUTOBOT_URL', ''), '/'),
+    'nautobot_token' => (string) env('SEMAPHORE_NAUTOBOT_TOKEN', ''),
 ];

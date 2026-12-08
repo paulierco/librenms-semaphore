@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Route;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreApprovalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreCalendarController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreEcosystemController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreFirmwareController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
@@ -145,6 +146,16 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::delete('/plugin/semaphore/calendars/{calendar}', [SemaphoreCalendarController::class, 'destroy'])
         ->whereNumber('calendar')
         ->name('semaphore.calendars.destroy');
+
+    // Cross-Plugin Ecosystem Integration & Human-in-the-Loop AI Proposals (Section 5)
+    Route::get('/plugin/semaphore/ecosystem/device/{device}', [SemaphoreEcosystemController::class, 'deviceContext'])
+        ->whereNumber('device')
+        ->name('semaphore.ecosystem.device');
+    Route::get('/plugin/semaphore/tasks/{task}/evidence', [SemaphoreEcosystemController::class, 'taskEvidence'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.evidence');
+    Route::post('/plugin/semaphore/ai/proposals', [SemaphoreEcosystemController::class, 'createAiProposal'])
+        ->name('semaphore.ai.proposals.create');
 
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')
