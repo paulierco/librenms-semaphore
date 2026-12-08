@@ -12,6 +12,7 @@ use LibreNMS\Interfaces\UI\DeviceTab;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
+use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
 
 final class SemaphoreTab implements DeviceTab
@@ -58,7 +59,11 @@ final class SemaphoreTab implements DeviceTab
             $projects = $service->projects();
             $activeProjectId = $service->resolveProjectId($requestedProjectId);
             $templates = $service->templates($activeProjectId);
-            $allTasks = $service->recentTasks($templates, 40, $activeProjectId);
+            $allTasks = app(TaskAuthorizationService::class)->filterVisibleTasks(
+                $request->user(),
+                $activeProjectId,
+                $service->recentTasks($templates, 40, $activeProjectId)
+            );
             $deviceTasks = TaskService::tasksForDevice($device, $allTasks);
             $schedules = $service->schedules($templates, $activeProjectId);
             $views = $service->views($activeProjectId);

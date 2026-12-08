@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace LibreNMS\Plugins\Semaphore\Services;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
+use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use RuntimeException;
 
 /**
@@ -96,18 +99,32 @@ class SemaphoreClient
             ->timeout($timeout)
             ->connectTimeout(min(5, $timeout));
 
-        $response = match ($method) {
-            'POST' => $http->post($endpoint, $payload),
-            'PUT' => $http->put($endpoint, $payload),
-            'DELETE' => $http->delete($endpoint),
-            default => $http->get($endpoint),
-        };
+        try {
+            $response = match ($method) {
+                'POST' => $http->post($endpoint, $payload),
+                'PUT' => $http->put($endpoint, $payload),
+                'DELETE' => $http->delete($endpoint),
+                default => $http->get($endpoint),
+            };
+        } catch (ConnectionException $e) {
+            throw new SemaphoreTransportException(
+                'Semaphore API connection/timeout error (outcome may be ambiguous): '.$e->getMessage(),
+                0,
+                $e
+            );
+        } catch (\Throwable $e) {
+            throw new SemaphoreTransportException(
+                'Semaphore API transport error: '.$e->getMessage(),
+                0,
+                $e
+            );
+        }
 
         if (! $response->successful()) {
             $status = $response->status();
             $body = trim((string) $response->body());
             $snippet = $body !== '' ? ': '.substr(preg_replace('/\s+/', ' ', $body), 0, 160) : '';
-            throw new RuntimeException("Semaphore API returned HTTP {$status}{$snippet}");
+            throw new SemaphoreHttpException("Semaphore API returned HTTP {$status}{$snippet}", $status);
         }
 
         if ($response->status() === 204 || trim((string) $response->body()) === '') {

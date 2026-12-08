@@ -11,11 +11,12 @@ use Illuminate\Support\Facades\Gate;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
+use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
 
 final class SemaphoreGlobalController
 {
-    public function __invoke(Request $request, TaskService $service, MaintenanceService $maintenance): mixed
+    public function __invoke(Request $request, TaskService $service, MaintenanceService $maintenance, TaskAuthorizationService $taskAuth): mixed
     {
         abort_unless(
             SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(),
@@ -119,7 +120,11 @@ final class SemaphoreGlobalController
             $projects = $service->projects();
             $activeProjectId = $service->resolveProjectId($requestedProjectId);
             $templates = $service->templates($activeProjectId);
-            $recentTasks = $service->recentTasks($templates, 40, $activeProjectId);
+            $recentTasks = $taskAuth->filterVisibleTasks(
+                $user,
+                $activeProjectId,
+                $service->recentTasks($templates, 40, $activeProjectId)
+            );
             $schedules = $service->schedules($templates, $activeProjectId);
             $views = $service->views($activeProjectId);
             $events = $service->events(40, $activeProjectId);

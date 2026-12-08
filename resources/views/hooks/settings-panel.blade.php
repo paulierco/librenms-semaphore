@@ -129,6 +129,10 @@
                             <input type="checkbox" name="manage_users" value="1" @checked((bool) old('manage_users', !empty($v['manage_users'])))>
                             Allow Global Semaphore Users &amp; API Tokens (<code>SEMAPHORE_MANAGE_USERS</code>)
                         </label>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="allow_team_task_control" value="1" @checked((bool) old('allow_team_task_control', !empty($v['allow_team_task_control'])))>
+                            Allow team members with <code>update</code> access on all targets to stop/delete each other's tasks &amp; end maintenance (<code>SEMAPHORE_ALLOW_TEAM_TASK_CONTROL</code>)
+                        </label>
                     </div>
                 </div>
             </div>

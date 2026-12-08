@@ -33,6 +33,7 @@ final class SemaphoreServiceProvider extends ServiceProvider
         $this->loadViewsFrom(__DIR__.'/../resources/views', self::NAME);
         $this->app['view']->addLocation(__DIR__.'/../resources/views');
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
 
         if (config('semaphore.device_tab', true) && class_exists(PageTabs::class) && $plugins->pluginEnabled(self::NAME)) {
             self::registerDeviceTab();

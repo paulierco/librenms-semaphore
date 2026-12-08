@@ -30,6 +30,7 @@ final class SettingsService
         'manage_users',
         'require_maintenance',
         'exclude_in_maintenance',
+        'allow_team_task_control',
     ];
 
     public const INT_KEYS = [
@@ -78,6 +79,7 @@ final class SettingsService
             'auto_maintenance_minutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
             'require_maintenance' => (bool) config('semaphore.require_maintenance', false),
             'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
+            'allow_team_task_control' => (bool) config('semaphore.allow_team_task_control', false),
         ]);
 
         foreach ($merged as $k => $v) {
@@ -203,6 +205,7 @@ final class SettingsService
             'auto_maintenance_minutes' => SemaphorePolicy::validateMaintenanceMinutes($input['auto_maintenance_minutes'] ?? 0),
             'require_maintenance' => ! empty($input['require_maintenance']),
             'exclude_in_maintenance' => ! empty($input['exclude_in_maintenance']),
+            'allow_team_task_control' => ! empty($input['allow_team_task_control']),
         ];
 
         $clearToken = ! empty($input['clear_token']);
@@ -282,6 +285,7 @@ final class SettingsService
                 'auto_maintenance_minutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
                 'require_maintenance' => (bool) config('semaphore.require_maintenance', false),
                 'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
+                'allow_team_task_control' => (bool) config('semaphore.allow_team_task_control', false),
             ],
             'hasDbSettings' => $dbSettings !== [],
             'hasDbToken' => $hasDbToken,

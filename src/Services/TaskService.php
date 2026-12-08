@@ -327,6 +327,21 @@ final class TaskService
     }
 
     /**
+     * Fetch task metadata only (used for per-task authorization before stop/delete).
+     * @return array<string,mixed>
+     */
+    public function taskMetadata(int $taskId, ?int $projectId = null): array
+    {
+        if ($taskId <= 0) {
+            throw new InvalidArgumentException('Invalid task ID.');
+        }
+        $proj = $this->resolveProjectId($projectId);
+        $rawTask = $this->client->get("project/{$proj}/tasks/{$taskId}");
+
+        return $this->normalizeTask($rawTask, [], $proj);
+    }
+
+    /**
      * Fetch task metadata and console output lines (both ANSI-preserved raw and plain output).
      * @return array{task:array<string,mixed>,lines:list<array{time:string,output:string,raw:string}>,terminal:bool}
      */

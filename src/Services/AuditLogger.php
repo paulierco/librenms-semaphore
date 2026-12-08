@@ -70,6 +70,18 @@ final class AuditLogger
         self::write($text, null, $resourceId);
     }
 
+    public static function recordMaintenanceFailure(string $username, string $templateName, string $reason, ?Device $device = null): void
+    {
+        $text = "Semaphore aborted '{$templateName}' by {$username}: maintenance window creation failed ({$reason})";
+        self::write($text, $device, 0);
+    }
+
+    public static function recordMaintenanceCleanup(string $username, int $scheduleId, string $reason): void
+    {
+        $text = "Semaphore cleaned up maintenance window #{$scheduleId} for {$username}: {$reason}";
+        self::write($text, null, $scheduleId);
+    }
+
     private static function write(string $message, ?Device $device, int $taskId): void
     {
         try {

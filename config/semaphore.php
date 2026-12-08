@@ -41,4 +41,6 @@ return [
     'require_maintenance' => (bool) env('SEMAPHORE_REQUIRE_MAINTENANCE', false),
     // By default, exclude switches already in an active LibreNMS maintenance window during Group/Ad-hoc runs.
     'exclude_in_maintenance' => (bool) env('SEMAPHORE_EXCLUDE_IN_MAINTENANCE', false),
+    // Allow non-admin engineers with update permission on ALL targets of a task to stop/delete another engineer's job or end its maintenance window.
+    'allow_team_task_control' => (bool) env('SEMAPHORE_ALLOW_TEAM_TASK_CONTROL', false),
 ];

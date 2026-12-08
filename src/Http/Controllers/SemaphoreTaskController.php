@@ -11,15 +11,20 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
+use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
+use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
+use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
+use RuntimeException;
 
 final class SemaphoreTaskController
 {
-    public function runDevice(Device $device, Request $request, TaskService $service, MaintenanceService $maintenance): JsonResponse
+    public function runDevice(Device $device, Request $request, TaskService $service, MaintenanceService $maintenance, RunRecordStore $runs): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('update', $device);
@@ -68,27 +73,39 @@ final class SemaphoreTaskController
                 ], 422);
             }
 
-            $username = (string) ($request->user()?->username ?: 'user');
-            $maintId = ($maintMinutes > 0 && $eval['uncoveredIds'] !== [])
-                ? $maintenance->scheduleForDevices($eval['uncoveredIds'], $maintMinutes, $template['name'], $username)
-                : null;
+            $user = $request->user();
+            $username = (string) ($user?->username ?: 'user');
+            $userId = (int) ($user?->user_id ?? 0);
 
-            $task = $service->trigger(
-                $templateId,
+            $exec = $this->executeWithMaintenance(
+                $service,
+                $maintenance,
+                $runs,
+                $resolvedProject,
+                $template,
                 [$target],
+                [(int) $device->device_id],
+                $eval['uncoveredIds'],
+                $maintMinutes,
+                $userId,
                 $username,
                 $dryRun,
                 $debug,
                 $note,
                 "device {$device->hostname}",
-                $resolvedProject,
                 $diff,
                 $tags,
                 $skipTags,
                 $gitBranch,
-                $survey
+                $survey,
+                $device
             );
+            if ($exec['errorResponse'] !== null) {
+                return $exec['errorResponse'];
+            }
 
+            $task = $exec['task'];
+            $maintId = $exec['maintId'];
             AuditLogger::recordTrigger($username, $template['name'], (int) $task['id'], $dryRun, $device, null, 1);
 
             return response()->json([
@@ -104,7 +121,7 @@ final class SemaphoreTaskController
         }
     }
 
-    public function runGroup(DeviceGroup $group, Request $request, TaskService $service, MaintenanceService $maintenance): JsonResponse
+    public function runGroup(DeviceGroup $group, Request $request, TaskService $service, MaintenanceService $maintenance, RunRecordStore $runs): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('update', Device::class);
@@ -192,27 +209,39 @@ final class SemaphoreTaskController
             }
 
             $username = (string) ($user?->username ?: 'user');
-            $maintId = ($maintMinutes > 0 && $eval['uncoveredIds'] !== [])
-                ? $maintenance->scheduleForDevices($eval['uncoveredIds'], $maintMinutes, $template['name'], $username)
-                : null;
-
+            $userId = (int) ($user?->user_id ?? 0);
+            $eligibleDeviceIds = array_values(array_unique(array_map(static fn (array $c): int => (int) $c['device_id'], $eval['eligible'])));
             $scopeSuffix = $selectedFilter !== null ? " ({$this->pluralHosts(count($targets))} selected)" : '';
-            $task = $service->trigger(
-                $templateId,
+
+            $exec = $this->executeWithMaintenance(
+                $service,
+                $maintenance,
+                $runs,
+                $resolvedProject,
+                $template,
                 $targets,
+                $eligibleDeviceIds,
+                $eval['uncoveredIds'],
+                $maintMinutes,
+                $userId,
                 $username,
                 $dryRun,
                 $debug,
                 $note,
                 "group {$group->name}{$scopeSuffix}",
-                $resolvedProject,
                 $diff,
                 $tags,
                 $skipTags,
                 $gitBranch,
-                $survey
+                $survey,
+                null
             );
+            if ($exec['errorResponse'] !== null) {
+                return $exec['errorResponse'];
+            }
 
+            $task = $exec['task'];
+            $maintId = $exec['maintId'];
             AuditLogger::recordTrigger($username, $template['name'], (int) $task['id'], $dryRun, null, (string) $group->name, count($targets));
 
             return response()->json([
@@ -230,7 +259,7 @@ final class SemaphoreTaskController
         }
     }
 
-    public function runAdhoc(Request $request, TaskService $service, MaintenanceService $maintenance): JsonResponse
+    public function runAdhoc(Request $request, TaskService $service, MaintenanceService $maintenance, RunRecordStore $runs): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('update', Device::class);
@@ -315,26 +344,38 @@ final class SemaphoreTaskController
             }
 
             $username = (string) ($user?->username ?: 'user');
-            $maintId = ($maintMinutes > 0 && $eval['uncoveredIds'] !== [])
-                ? $maintenance->scheduleForDevices($eval['uncoveredIds'], $maintMinutes, $template['name'], $username)
-                : null;
+            $userId = (int) ($user?->user_id ?? 0);
+            $eligibleDeviceIds = array_values(array_unique(array_map(static fn (array $c): int => (int) $c['device_id'], $eval['eligible'])));
 
-            $task = $service->trigger(
-                $templateId,
+            $exec = $this->executeWithMaintenance(
+                $service,
+                $maintenance,
+                $runs,
+                $resolvedProject,
+                $template,
                 $targets,
+                $eligibleDeviceIds,
+                $eval['uncoveredIds'],
+                $maintMinutes,
+                $userId,
                 $username,
                 $dryRun,
                 $debug,
                 $note,
                 "ad-hoc ({$this->pluralHosts(count($targets))})",
-                $resolvedProject,
                 $diff,
                 $tags,
                 $skipTags,
                 $gitBranch,
-                $survey
+                $survey,
+                null
             );
+            if ($exec['errorResponse'] !== null) {
+                return $exec['errorResponse'];
+            }
 
+            $task = $exec['task'];
+            $maintId = $exec['maintId'];
             AuditLogger::recordTrigger($username, $template['name'], (int) $task['id'], $dryRun, null, 'ad-hoc selection', count($targets));
 
             return response()->json([
@@ -372,30 +413,31 @@ final class SemaphoreTaskController
         ], $saved ? 200 : 500);
     }
 
-    public function endMaintenance(int $schedule, Request $request, MaintenanceService $maintenance): JsonResponse
+    public function endMaintenance(int $schedule, Request $request, MaintenanceService $maintenance, RunRecordStore $runs, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('update', Device::class);
 
-        $ended = $maintenance->endScheduleNow($schedule);
-        if ($ended) {
-            $username = (string) ($request->user()?->username ?: 'user');
+        $user = $request->user();
+        $res = $maintenance->endScheduleAuthorized($schedule, $user, $runs, $taskAuth);
+        if ($res['ok']) {
+            $username = (string) ($user?->username ?: 'user');
             AuditLogger::recordResourceChange($username, 'ended early', 'maintenance_window', $schedule);
         }
 
         return response()->json([
-            'ok' => $ended,
-            'message' => $ended
-                ? "LibreNMS maintenance window #{$schedule} ended — alerting resumed."
-                : 'Maintenance window could not be ended (only Semaphore-created windows can be ended here).',
-        ], $ended ? 200 : 422);
+            'ok' => $res['ok'],
+            'message' => $res['message'],
+            'error' => $res['ok'] ? null : $res['message'],
+        ], $res['status']);
     }
 
-    public function history(Request $request, TaskService $service): JsonResponse
+    public function history(Request $request, TaskService $service, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
+        $user = $request->user();
         $device = null;
         $rawDevice = $request->query('device');
         if (is_scalar($rawDevice) && ctype_digit((string) $rawDevice) && (int) $rawDevice > 0) {
@@ -406,7 +448,8 @@ final class SemaphoreTaskController
         try {
             $projectId = $service->resolveProjectId($this->requestedProject($request));
             $templates = $service->templates($projectId);
-            $allTasks = $service->recentTasks($templates, 40, $projectId);
+            $rawAll = $service->recentTasks($templates, 40, $projectId);
+            $allTasks = $taskAuth->filterVisibleTasks($user, $projectId, $rawAll);
             $deviceTasks = $device !== null ? TaskService::tasksForDevice($device, $allTasks) : $allTasks;
             $runningCount = 0;
             foreach ($deviceTasks as $t) {
@@ -428,13 +471,18 @@ final class SemaphoreTaskController
         }
     }
 
-    public function show(int $task, Request $request, TaskService $service): JsonResponse
+    public function show(int $task, Request $request, TaskService $service, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         try {
-            return response()->json(['ok' => true] + $service->taskWithOutput($task, $this->requestedProject($request)));
+            $data = $service->taskWithOutput($task, $this->requestedProject($request));
+            if (! $taskAuth->canViewTask($request->user(), $data['task'])) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to view logs for this task.'], 403);
+            }
+
+            return response()->json(['ok' => true] + $data);
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
@@ -442,12 +490,14 @@ final class SemaphoreTaskController
         }
     }
 
-    public function download(int $task, Request $request, TaskService $service): Response
+    public function download(int $task, Request $request, TaskService $service, TaskAuthorizationService $taskAuth): Response
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         $data = $service->taskWithOutput($task, $this->requestedProject($request));
+        abort_unless($taskAuth->canViewTask($request->user(), $data['task']), 403);
+
         $lines = array_map(static fn (array $row): string => (string) ($row['output'] ?? ''), $data['lines']);
         $header = sprintf(
             "# Semaphore Task #%d (%s) — status: %s — limit: %s\n\n",
@@ -464,13 +514,19 @@ final class SemaphoreTaskController
         ]);
     }
 
-    public function stop(int $task, Request $request, TaskService $service): JsonResponse
+    public function stop(int $task, Request $request, TaskService $service, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('update', Device::class);
 
         try {
-            $service->stopTask($task, $this->requestedProject($request));
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $meta = $service->taskMetadata($task, $proj);
+            if (! $taskAuth->canManageTask($request->user(), $meta)) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to stop this task.'], 403);
+            }
+
+            $service->stopTask($task, $proj);
             $username = (string) ($request->user()?->username ?: 'user');
             AuditLogger::recordStop($username, $task);
 
@@ -482,13 +538,19 @@ final class SemaphoreTaskController
         }
     }
 
-    public function destroyTask(int $task, Request $request, TaskService $service): JsonResponse
+    public function destroyTask(int $task, Request $request, TaskService $service, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('update', Device::class);
 
         try {
-            $service->deleteTask($task, $this->requestedProject($request));
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $meta = $service->taskMetadata($task, $proj);
+            if (! $taskAuth->canManageTask($request->user(), $meta)) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to delete this task.'], 403);
+            }
+
+            $service->deleteTask($task, $proj);
             $username = (string) ($request->user()?->username ?: 'user');
             AuditLogger::recordResourceChange($username, 'deleted', 'task', $task);
 
@@ -503,7 +565,8 @@ final class SemaphoreTaskController
     public function stopTemplateTasks(int $template, Request $request, TaskService $service): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
-        Gate::authorize('update', Device::class);
+        // Project-wide emergency cancellation affects all targets and engineers; restrict to LibreNMS admins.
+        Gate::authorize('plugin.admin');
 
         try {
             $service->stopTemplateTasks($template, $this->requestedProject($request));
@@ -578,13 +641,14 @@ final class SemaphoreTaskController
         }
     }
 
-    public function templateTasks(int $template, Request $request, TaskService $service): JsonResponse
+    public function templateTasks(int $template, Request $request, TaskService $service, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         try {
-            $tasks = $service->templateTasks($template, 15, $this->requestedProject($request));
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $tasks = $taskAuth->filterVisibleTasks($request->user(), $proj, $service->templateTasks($template, 15, $proj));
 
             return response()->json(['ok' => true, 'tasks' => $tasks]);
         } catch (InvalidArgumentException $e) {
@@ -610,6 +674,108 @@ final class SemaphoreTaskController
             'Cache-Control' => 'no-store, private',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    /**
+     * Fail-closed maintenance scheduling + persistent RunRecord + compensating cleanup
+     * on definitive Semaphore rejection (and safe preservation on ambiguous network timeout).
+     *
+     * @param array<string,mixed> $template
+     * @param list<string> $targets
+     * @param list<int> $allDeviceIds
+     * @param list<int> $uncoveredIds
+     * @param array<string,mixed> $survey
+     * @return array{task:?array<string,mixed>,maintId:?int,errorResponse:?JsonResponse}
+     */
+    private function executeWithMaintenance(
+        TaskService $service,
+        MaintenanceService $maintenance,
+        RunRecordStore $runs,
+        int $projectId,
+        array $template,
+        array $targets,
+        array $allDeviceIds,
+        array $uncoveredIds,
+        int $maintMinutes,
+        int $userId,
+        string $username,
+        bool $dryRun,
+        bool $debug,
+        ?string $note,
+        string $scopeLabel,
+        bool $diff,
+        ?string $tags,
+        ?string $skipTags,
+        ?string $gitBranch,
+        array $survey,
+        ?Device $auditDevice,
+    ): array {
+        $maintId = null;
+        if ($maintMinutes > 0 && $uncoveredIds !== []) {
+            try {
+                $maintId = $maintenance->scheduleForDevices($uncoveredIds, $maintMinutes, (string) $template['name'], $username);
+            } catch (RuntimeException $e) {
+                AuditLogger::recordMaintenanceFailure($username, (string) $template['name'], $e->getMessage(), $auditDevice);
+
+                return [
+                    'task' => null,
+                    'maintId' => null,
+                    'errorResponse' => response()->json([
+                        'ok' => false,
+                        'error' => 'Failed to create LibreNMS maintenance window — Semaphore execution aborted: '.$e->getMessage(),
+                    ], 503),
+                ];
+            }
+        }
+
+        $recordId = $runs->createPending($projectId, (int) $template['id'], $userId, $username, $allDeviceIds, $maintId);
+
+        try {
+            $task = $service->trigger(
+                (int) $template['id'],
+                $targets,
+                $username,
+                $dryRun,
+                $debug,
+                $note,
+                $scopeLabel,
+                $projectId,
+                $diff,
+                $tags,
+                $skipTags,
+                $gitBranch,
+                $survey
+            );
+            $runs->markSubmitted($recordId, (int) ($task['id'] ?? 0));
+
+            return ['task' => $task, 'maintId' => $maintId, 'errorResponse' => null];
+        } catch (SemaphoreTransportException $e) {
+            $runs->markAmbiguousTimeout($recordId);
+
+            return [
+                'task' => null,
+                'maintId' => $maintId,
+                'errorResponse' => response()->json([
+                    'ok' => false,
+                    'ambiguous' => true,
+                    'maintenance_schedule_id' => $maintId,
+                    'error' => $e->getMessage().($maintId !== null ? " (Maintenance window #{$maintId} was kept active because Semaphore may have accepted the job.)" : ''),
+                ], 504),
+            ];
+        } catch (InvalidArgumentException|SemaphoreHttpException $e) {
+            $cleaned = $maintenance->cancelCreatedSchedule($maintId);
+            $runs->markFailedTrigger($recordId, $cleaned);
+            if ($cleaned && $maintId !== null) {
+                AuditLogger::recordMaintenanceCleanup($username, $maintId, 'Semaphore rejected task submission');
+            }
+            $status = $e instanceof InvalidArgumentException ? 422 : 502;
+
+            return [
+                'task' => null,
+                'maintId' => null,
+                'errorResponse' => response()->json(['ok' => false, 'error' => $e->getMessage()], $status),
+            ];
+        }
     }
 
     private function requestedProject(Request $request): ?int

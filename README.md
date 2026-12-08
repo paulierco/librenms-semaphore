@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.11.0`)
+## Features (up to `v0.12.0`)
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -57,10 +57,11 @@ Available to read-write/admin users (toggleable via `SEMAPHORE_MANAGE_PROJECT` /
 - **Dynamic Inventory Endpoint (`/plugin/semaphore/inventory`):** Opt-in Sanctum-authenticated JSON feed exporting authorized LibreNMS devices, IPs, `ansible_network_os`, `os_*` groups, and `group_*` Device Groups, with drop-in [`scripts/librenms_inventory.py`](scripts/librenms_inventory.py).
 
 ### Security, RBAC & Audit Trail
-- **LibreNMS RBAC:**
-  - **Admins (`plugin.admin`)** can access **Semaphore Settings**.
-  - **Read-write / admin** users (`update` permission on the device/group) can trigger/stop/delete jobs and manage Semaphore resources.
-  - **Read-only** users can inspect job history, console logs, schedules, and activity, but cannot execute, stop, or modify anything.
+- **LibreNMS RBAC & Per-Task Authorization:**
+  - **Admins (`plugin.admin`)** can access **Semaphore Settings**, trigger emergency **Stop all** across a template, and manage any task or plugin-created maintenance window.
+  - **Read-write** engineers (`update` permission) can trigger jobs on their authorized switches, stop/delete their own tasks, and end their own plugin-created maintenance windows (optional team-scoped control via `SEMAPHORE_ALLOW_TEAM_TASK_CONTROL=true`).
+  - **Scoped / Read-only** users only see history and logs for tasks whose target devices they are authorized to `view` (backed by a persistent `semaphore_runs` mapping table).
+- **Fail-Closed Maintenance & Compensating Rollback:** If creating a requested LibreNMS maintenance window fails, execution aborts immediately before contacting Semaphore. If Semaphore definitively rejects a submission, the newly created maintenance window is automatically rolled back; on ambiguous network timeouts, maintenance is preserved and its ID is returned for reconciliation.
 - **Safety Guardrails:** Optional template allowlist (`SEMAPHORE_ALLOWED_TEMPLATES`), typed confirmation prompt for disruptive/upgrade keywords (bypassed in Dry run), CSRF protection, strict host/input validation, zero shell execution in PHP, and zero secret exposure.
 - **Audit Logging:** Every job trigger, stop, rediscovery, schedule change, resource CRUD action, and settings update is recorded in LibreNMS **Eventlog** and tagged in Semaphore task messages (`[LibreNMS:<username>]`).
 
@@ -98,7 +99,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.11.0
+./lnms plugin:add community/librenms-semaphore 0.12.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -139,6 +140,7 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_AUTO_MAINTENANCE_MINUTES` | `0` | Default Auto-Maintenance duration (`0`, `15`, `30`, `60`, `120` min) pre-selected on Run forms |
 | `SEMAPHORE_REQUIRE_MAINTENANCE` | `false` | Require an active LibreNMS Scheduled Maintenance window (or Auto-Maintenance > 0) for disruptive/upgrade jobs |
 | `SEMAPHORE_EXCLUDE_IN_MAINTENANCE` | `false` | Exclude switches already in an active LibreNMS maintenance window by default during Group/Ad-hoc runs |
+| `SEMAPHORE_ALLOW_TEAM_TASK_CONTROL` | `false` | Allow non-admin engineers with `update` access on all target devices to stop/delete another engineer's task or end its maintenance window |
 
 ## Dynamic Inventory Setup (Optional)
 

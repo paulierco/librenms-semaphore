@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.12.0
+
+### Security & Reliability Hardening
+- **Fail-Closed Maintenance Scheduling (P0):** `MaintenanceService::scheduleForDevices()` now throws on failure instead of silently returning `null`; `SemaphoreTaskController` aborts execution before calling Semaphore, returns HTTP `503`, and logs the aborted attempt to LibreNMS **Eventlog**.
+- **Eliminate Orphaned Maintenance Windows (P1):** Distinguishes definitive Semaphore rejections (`SemaphoreHttpException` / `InvalidArgumentException`) from ambiguous network/timeout errors (`SemaphoreTransportException`). On definitive rejection, the newly created LibreNMS `AlertSchedule` is immediately removed via compensating cleanup; on ambiguous timeout, maintenance is preserved and its schedule ID is returned for operator reconciliation.
+- **Persistent Run Records (`semaphore_runs`) & Per-Task View/Log Authorization (P0):** Adds a persistent mapping (`semaphore_runs` migration + auto-created table) linking each Semaphore task to its project, requester (`user_id`), target `device_ids`, and maintenance schedule ID. `history()`, `show()`, `download()`, `templateTasks()`, `SemaphoreTab`, and `SemaphoreGlobalController` now filter and authorize every task against the requesting user's per-device `view` permissions.
+- **Scoped Task Stop / Delete & Admin-Only Emergency Stop All (P1):** `stop()` and `destroyTask()` now enforce per-task ownership + target device `update` authorization (with optional team-scoped override via `SEMAPHORE_ALLOW_TEAM_TASK_CONTROL=true`, default `false`), and project-wide `stopTemplateTasks()` is restricted strictly to LibreNMS global admins (`plugin.admin`).
+- **Ownership & Device-Scope Verification for Ending Maintenance Early (P1):** Replaces the `Semaphore: ` title-prefix check with persistent `semaphore_runs` schedule ownership lookup and per-device `update` verification across every device attached to the `AlertSchedule`.
+
 ## v0.11.0
 
 - Add **Live LibreNMS Scheduled Maintenance Status Badges** (`Device::isUnderMaintenance()`) on the device **Automation** tab (`In LibreNMS Maintenance`) and on switch chips (`[maint]`) in the Group and Ad-hoc Runners.
