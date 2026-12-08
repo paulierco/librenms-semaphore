@@ -44,6 +44,7 @@ final class SettingsService
         'url',
         'project_id',
         'allowed_templates',
+        'safe_dry_run_templates',
         'confirm_keywords',
         'target_field',
     ];
@@ -69,6 +70,7 @@ final class SettingsService
             'device_tab' => (bool) config('semaphore.device_tab', true),
             'overview_panel' => (bool) config('semaphore.overview_panel', false),
             'allowed_templates' => (string) config('semaphore.allowed_templates', ''),
+            'safe_dry_run_templates' => (string) config('semaphore.safe_dry_run_templates', ''),
             'confirm_keywords' => (string) config('semaphore.confirm_keywords', 'upgrade,firmware,reboot,reload,reset,wipe,factory'),
             'max_group_hosts' => (int) config('semaphore.max_group_hosts', 50),
             'show_direct_link' => (bool) config('semaphore.show_direct_link', true),
@@ -180,6 +182,22 @@ final class SettingsService
             $allowedTemplates = implode(',', array_keys($tplIds));
         }
 
+        $safeDryRunTemplates = trim((string) ($input['safe_dry_run_templates'] ?? ''));
+        if ($safeDryRunTemplates !== '') {
+            $safeIds = [];
+            foreach (explode(',', $safeDryRunTemplates) as $part) {
+                $p = trim($part);
+                if ($p === '') {
+                    continue;
+                }
+                if (! ctype_digit($p) || (int) $p <= 0) {
+                    throw new InvalidArgumentException("Invalid template ID in safe dry-run list: {$p}");
+                }
+                $safeIds[(int) $p] = true;
+            }
+            $safeDryRunTemplates = implode(',', array_keys($safeIds));
+        }
+
         $confirmKeywords = trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($input['confirm_keywords'] ?? '')));
         $targetField = strtolower(trim((string) ($input['target_field'] ?? 'hostname')));
         if (! in_array($targetField, ['hostname', 'ip'], true)) {
@@ -195,6 +213,7 @@ final class SettingsService
             'device_tab' => ! empty($input['device_tab']),
             'overview_panel' => ! empty($input['overview_panel']),
             'allowed_templates' => $allowedTemplates,
+            'safe_dry_run_templates' => $safeDryRunTemplates,
             'confirm_keywords' => $confirmKeywords,
             'max_group_hosts' => max(1, min(200, (int) ($input['max_group_hosts'] ?? 50))),
             'show_direct_link' => ! empty($input['show_direct_link']),
@@ -275,6 +294,7 @@ final class SettingsService
                 'device_tab' => (bool) config('semaphore.device_tab', true),
                 'overview_panel' => (bool) config('semaphore.overview_panel', false),
                 'allowed_templates' => (string) config('semaphore.allowed_templates', ''),
+                'safe_dry_run_templates' => (string) config('semaphore.safe_dry_run_templates', ''),
                 'confirm_keywords' => (string) config('semaphore.confirm_keywords', 'upgrade,firmware,reboot,reload,reset,wipe,factory'),
                 'max_group_hosts' => (int) config('semaphore.max_group_hosts', 50),
                 'show_direct_link' => (bool) config('semaphore.show_direct_link', true),

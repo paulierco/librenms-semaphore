@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.13.0
+
+### Security & Reliability Hardening (2.7 – 2.10)
+- **Reviewed Safe Dry-Run Allowlist (2.7):** Dry run (`--check`) no longer automatically bypasses disruptive confirmation or maintenance window requirements, since Ansible playbooks can override check mode. Only templates explicitly listed in `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES` (configurable in **Semaphore Settings**) may bypass those guards during a dry run.
+- **Three-State Maintenance Detection (2.8):** `MaintenanceService::deviceMaintenanceState()` now returns `active`, `inactive`, or `unknown` instead of silently collapsing lookup failures into `false`. Disruptive runs (and runs with maintenance exclusion/requirement policies enabled) fail closed with HTTP `503` whenever any target's maintenance state is `unknown`.
+- **Strict `selected_device_ids` Validation (2.9):** Malformed scalar, empty, or non-integer `selected_device_ids` payloads in `runGroup()` / `runAdhoc()` now return HTTP `422` via `SemaphorePolicy::parseSelectedDeviceIds()` instead of silently widening a group run to all hosts.
+- **Sanitized Error Responses with Correlation IDs (2.10):** Added `ErrorSanitizer` across all controllers, `SemaphoreTab`, and `SemaphoreGlobalController` so internal/upstream/DB exceptions are logged server-side with a `sem-xxxxxxxx` correlation ID while browsers receive sanitized error messages + `correlation_id`.
+
 ## v0.12.0
 
 ### Security & Reliability Hardening

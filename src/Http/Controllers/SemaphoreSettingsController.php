@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\SettingsService;
 
 /**
@@ -41,7 +42,9 @@ final class SemaphoreSettingsController
         } catch (InvalidArgumentException $e) {
             return redirect()->back()->withInput($request->except('token'))->with('semaphore_settings_err', $e->getMessage());
         } catch (\Throwable $e) {
-            return redirect()->back()->withInput($request->except('token'))->with('semaphore_settings_err', 'Failed to save settings: '.$e->getMessage());
+            $captured = ErrorSanitizer::capture($e, 'Failed to save Semaphore plugin settings.', ['controller' => 'SemaphoreSettingsController']);
+
+            return redirect()->back()->withInput($request->except('token'))->with('semaphore_settings_err', $captured['message']);
         }
     }
 
@@ -73,7 +76,7 @@ final class SemaphoreSettingsController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Connection test to Semaphore API failed.', 502, ['controller' => 'SemaphoreSettingsController']);
         }
     }
 }

@@ -261,6 +261,7 @@
                                     @foreach($templates as $tpl)
                                         <option value="{{ $tpl['id'] }}"
                                                 data-requires-confirm="{{ $tpl['requiresConfirm'] ? '1' : '0' }}"
+                                                data-safe-dry-run="{{ !empty($tpl['safeDryRun']) ? '1' : '0' }}"
                                                 data-desc="{{ $tpl['description'] }}"
                                                 data-playbook="{{ $tpl['playbook'] }}">
                                             {{ $tpl['name'] }}@if($tpl['requiresConfirm']) (confirm required)@endif

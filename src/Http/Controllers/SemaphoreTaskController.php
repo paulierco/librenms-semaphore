@@ -15,6 +15,7 @@ use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
@@ -40,7 +41,8 @@ final class SemaphoreTaskController
         $gitBranch = is_string($request->input('git_branch')) ? $request->input('git_branch') : null;
         $survey = is_array($request->input('survey')) ? $request->input('survey') : [];
         $confirmText = is_string($request->input('confirm_text')) ? trim($request->input('confirm_text')) : '';
-        $maintMinutes = $dryRun ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+        $dryRunBypass = $dryRun && SemaphorePolicy::isDryRunBypassAllowed($templateId);
+        $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
 
         $target = SemaphorePolicy::deviceTarget($device);
         if ($target === null) {
@@ -50,22 +52,28 @@ final class SemaphoreTaskController
         try {
             $resolvedProject = $service->resolveProjectId($projectId);
             $template = $this->findTemplate($service, $templateId, $resolvedProject);
-            if ($template['requiresConfirm'] && ! $dryRun && strcasecmp($confirmText, (string) $device->hostname) !== 0) {
+            if ($template['requiresConfirm'] && ! $dryRunBypass && strcasecmp($confirmText, (string) $device->hostname) !== 0) {
                 return response()->json([
                     'ok' => false,
                     'error' => "Confirmation required: type '{$device->hostname}' to run '{$template['name']}'.",
                 ], 422);
             }
 
-            $inMaint = $maintenance->isDeviceInMaintenance($device);
+            $maintState = $maintenance->deviceMaintenanceState($device);
             $eval = MaintenanceService::evaluateTargets(
-                [['device_id' => (int) $device->device_id, 'target' => $target, 'in_maintenance' => $inMaint]],
+                [['device_id' => (int) $device->device_id, 'target' => $target, 'maintenance_state' => $maintState]],
                 false,
                 (bool) config('semaphore.require_maintenance', false),
                 $maintMinutes,
                 (bool) $template['requiresConfirm'],
-                $dryRun
+                $dryRunBypass
             );
+            if ($eval['blockedByUnknown']) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => "Could not determine LibreNMS maintenance status for '{$device->hostname}'; execution blocked until maintenance state can be verified.",
+                ], 503);
+            }
             if ($eval['blockedByRequire']) {
                 return response()->json([
                     'ok' => false,
@@ -117,7 +125,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Failed to trigger Semaphore task.', 502, ['action' => 'runDevice', 'device_id' => $device->device_id]);
         }
     }
 
@@ -141,18 +149,15 @@ final class SemaphoreTaskController
         $gitBranch = is_string($request->input('git_branch')) ? $request->input('git_branch') : null;
         $survey = is_array($request->input('survey')) ? $request->input('survey') : [];
         $confirmText = is_string($request->input('confirm_text')) ? trim($request->input('confirm_text')) : '';
-        $maintMinutes = $dryRun ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+        $dryRunBypass = $dryRun && SemaphorePolicy::isDryRunBypassAllowed($templateId);
+        $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
 
-        $selectedIdsRaw = $request->input('selected_device_ids');
-        $selectedFilter = null;
-        if (is_array($selectedIdsRaw)) {
-            $selectedFilter = [];
-            foreach ($selectedIdsRaw as $rawId) {
-                if (is_scalar($rawId) && ctype_digit((string) $rawId) && (int) $rawId > 0) {
-                    $selectedFilter[(int) $rawId] = true;
-                }
-            }
+        try {
+            $parsedIds = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids'), false);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         }
+        $selectedFilter = $parsedIds !== null ? array_fill_keys($parsedIds, true) : null;
 
         $excludeInMaint = $request->has('exclude_in_maintenance')
             ? (bool) $request->boolean('exclude_in_maintenance', false)
@@ -172,7 +177,7 @@ final class SemaphoreTaskController
                 $candidates[] = [
                     'device_id' => (int) $dev->device_id,
                     'target' => $target,
-                    'in_maintenance' => $maintenance->isDeviceInMaintenance($dev),
+                    'maintenance_state' => $maintenance->deviceMaintenanceState($dev),
                 ];
             }
         }
@@ -189,8 +194,14 @@ final class SemaphoreTaskController
                 (bool) config('semaphore.require_maintenance', false),
                 $maintMinutes,
                 (bool) $template['requiresConfirm'],
-                $dryRun
+                $dryRunBypass
             );
+            if ($eval['blockedByUnknown']) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'Could not determine LibreNMS maintenance status for '.count($eval['unknownTargets']).' switch(es); group execution blocked until maintenance state can be verified.',
+                ], 503);
+            }
             $targets = array_values(array_unique(array_map(static fn (array $c): string => $c['target'], $eval['eligible'])));
             if ($targets === []) {
                 return response()->json(['ok' => false, 'error' => 'All selected switches were excluded because they are currently in a LibreNMS maintenance window.'], 422);
@@ -198,10 +209,10 @@ final class SemaphoreTaskController
             if ($eval['blockedByRequire']) {
                 return response()->json([
                     'ok' => false,
-                    'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) or enable Dry run.',
+                    'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) first.',
                 ], 422);
             }
-            if ($template['requiresConfirm'] && ! $dryRun && strcasecmp($confirmText, (string) $group->name) !== 0) {
+            if ($template['requiresConfirm'] && ! $dryRunBypass && strcasecmp($confirmText, (string) $group->name) !== 0) {
                 return response()->json([
                     'ok' => false,
                     'error' => "Confirmation required: type '{$group->name}' to run '{$template['name']}' on this group.",
@@ -255,7 +266,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Failed to trigger group Semaphore task.', 502, ['action' => 'runGroup', 'group_id' => $group->id]);
         }
     }
 
@@ -276,20 +287,13 @@ final class SemaphoreTaskController
         $gitBranch = is_string($request->input('git_branch')) ? $request->input('git_branch') : null;
         $survey = is_array($request->input('survey')) ? $request->input('survey') : [];
         $confirmText = is_string($request->input('confirm_text')) ? trim($request->input('confirm_text')) : '';
-        $maintMinutes = $dryRun ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+        $dryRunBypass = $dryRun && SemaphorePolicy::isDryRunBypassAllowed($templateId);
+        $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
 
-        $selectedIdsRaw = $request->input('selected_device_ids');
-        $ids = [];
-        if (is_array($selectedIdsRaw)) {
-            foreach ($selectedIdsRaw as $rawId) {
-                if (is_scalar($rawId) && ctype_digit((string) $rawId) && (int) $rawId > 0) {
-                    $ids[(int) $rawId] = true;
-                }
-            }
-        }
-        $ids = array_keys($ids);
-        if ($ids === []) {
-            return response()->json(['ok' => false, 'error' => 'Select at least one target switch for an ad-hoc run.'], 422);
+        try {
+            $ids = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids'), true) ?? [];
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         }
 
         $excludeInMaint = $request->has('exclude_in_maintenance')
@@ -307,7 +311,7 @@ final class SemaphoreTaskController
                 $candidates[] = [
                     'device_id' => (int) $dev->device_id,
                     'target' => $target,
-                    'in_maintenance' => $maintenance->isDeviceInMaintenance($dev),
+                    'maintenance_state' => $maintenance->deviceMaintenanceState($dev),
                 ];
             }
         }
@@ -324,8 +328,14 @@ final class SemaphoreTaskController
                 (bool) config('semaphore.require_maintenance', false),
                 $maintMinutes,
                 (bool) $template['requiresConfirm'],
-                $dryRun
+                $dryRunBypass
             );
+            if ($eval['blockedByUnknown']) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'Could not determine LibreNMS maintenance status for '.count($eval['unknownTargets']).' switch(es); execution blocked until maintenance state can be verified.',
+                ], 503);
+            }
             $targets = array_values(array_unique(array_map(static fn (array $c): string => $c['target'], $eval['eligible'])));
             if ($targets === []) {
                 return response()->json(['ok' => false, 'error' => 'All selected switches were excluded because they are currently in a LibreNMS maintenance window.'], 422);
@@ -333,10 +343,10 @@ final class SemaphoreTaskController
             if ($eval['blockedByRequire']) {
                 return response()->json([
                     'ok' => false,
-                    'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) or enable Dry run.',
+                    'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) first.',
                 ], 422);
             }
-            if ($template['requiresConfirm'] && ! $dryRun && strcasecmp($confirmText, 'CONFIRM') !== 0) {
+            if ($template['requiresConfirm'] && ! $dryRunBypass && strcasecmp($confirmText, 'CONFIRM') !== 0) {
                 return response()->json([
                     'ok' => false,
                     'error' => "Confirmation required: type 'CONFIRM' to run '{$template['name']}' on {$this->pluralHosts(count($targets))}.",
@@ -389,7 +399,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -467,7 +477,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -486,7 +496,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -534,7 +544,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -558,7 +568,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -577,7 +587,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -600,7 +610,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -619,7 +629,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -637,7 +647,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -654,7 +664,7 @@ final class SemaphoreTaskController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
         }
     }
 
@@ -720,10 +730,12 @@ final class SemaphoreTaskController
                 return [
                     'task' => null,
                     'maintId' => null,
-                    'errorResponse' => response()->json([
-                        'ok' => false,
-                        'error' => 'Failed to create LibreNMS maintenance window — Semaphore execution aborted: '.$e->getMessage(),
-                    ], 503),
+                    'errorResponse' => ErrorSanitizer::json(
+                        $e,
+                        'Failed to create LibreNMS maintenance window — Semaphore execution aborted.',
+                        503,
+                        ['action' => 'scheduleForDevices', 'template_id' => $template['id']]
+                    ),
                 ];
             }
         }
@@ -755,12 +767,14 @@ final class SemaphoreTaskController
             return [
                 'task' => null,
                 'maintId' => $maintId,
-                'errorResponse' => response()->json([
-                    'ok' => false,
-                    'ambiguous' => true,
-                    'maintenance_schedule_id' => $maintId,
-                    'error' => $e->getMessage().($maintId !== null ? " (Maintenance window #{$maintId} was kept active because Semaphore may have accepted the job.)" : ''),
-                ], 504),
+                'errorResponse' => ErrorSanitizer::json(
+                    $e,
+                    'Semaphore request timed out — submission outcome is ambiguous.'
+                        .($maintId !== null ? " Maintenance window #{$maintId} was kept active because Semaphore may have accepted the job." : ''),
+                    504,
+                    ['action' => 'trigger', 'template_id' => $template['id'], 'maintenance_schedule_id' => $maintId],
+                    ['ambiguous' => true, 'maintenance_schedule_id' => $maintId]
+                ),
             ];
         } catch (InvalidArgumentException|SemaphoreHttpException $e) {
             $cleaned = $maintenance->cancelCreatedSchedule($maintId);
@@ -768,12 +782,23 @@ final class SemaphoreTaskController
             if ($cleaned && $maintId !== null) {
                 AuditLogger::recordMaintenanceCleanup($username, $maintId, 'Semaphore rejected task submission');
             }
-            $status = $e instanceof InvalidArgumentException ? 422 : 502;
+            if ($e instanceof InvalidArgumentException) {
+                return [
+                    'task' => null,
+                    'maintId' => null,
+                    'errorResponse' => response()->json(['ok' => false, 'error' => $e->getMessage()], 422),
+                ];
+            }
 
             return [
                 'task' => null,
                 'maintId' => null,
-                'errorResponse' => response()->json(['ok' => false, 'error' => $e->getMessage()], $status),
+                'errorResponse' => ErrorSanitizer::json(
+                    $e,
+                    'Semaphore rejected the task submission.',
+                    502,
+                    ['action' => 'trigger', 'template_id' => $template['id'], 'status_code' => $e->statusCode]
+                ),
             ];
         }
     }

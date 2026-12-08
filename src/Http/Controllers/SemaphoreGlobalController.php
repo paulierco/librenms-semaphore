@@ -9,6 +9,7 @@ use App\Models\DeviceGroup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
@@ -132,7 +133,7 @@ final class SemaphoreGlobalController
             $stats = TaskService::computeStats($recentTasks, $schedules);
             $runningCount = $stats['running'];
         } catch (\Throwable $e) {
-            $error = $e->getMessage();
+            $error = ErrorSanitizer::capture($e, 'Unable to reach Semaphore API.', ['view' => 'SemaphoreGlobalController'])['message'];
         }
 
         return view('semaphore::global.index', [

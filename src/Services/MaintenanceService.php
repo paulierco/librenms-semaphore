@@ -23,29 +23,54 @@ use RuntimeException;
 final class MaintenanceService
 {
     public const TITLE_PREFIX = 'Semaphore: ';
+    public const STATE_ACTIVE = 'active';
+    public const STATE_INACTIVE = 'inactive';
+    public const STATE_UNKNOWN = 'unknown';
 
-    /** Check whether a LibreNMS Device model is currently under an active maintenance window. */
-    public function isDeviceInMaintenance(object $device): bool
+    /**
+     * Three-state LibreNMS maintenance status (`active`, `inactive`, `unknown`).
+     * Never silently collapses lookup failures into `inactive`.
+     */
+    public function deviceMaintenanceState(object $device): string
     {
         try {
-            if (method_exists($device, 'isUnderMaintenance')) {
-                return (bool) $device->isUnderMaintenance();
+            if (! method_exists($device, 'isUnderMaintenance')) {
+                return self::STATE_UNKNOWN;
             }
-        } catch (\Throwable) {
-            return false;
-        }
 
-        return false;
+            return $device->isUnderMaintenance() ? self::STATE_ACTIVE : self::STATE_INACTIVE;
+        } catch (\Throwable $e) {
+            try {
+                if (class_exists(Log::class)) {
+                    Log::warning('Semaphore plugin: failed to determine LibreNMS maintenance state', [
+                        'device_id' => $device->device_id ?? null,
+                        'exception' => get_class($e),
+                    ]);
+                }
+            } catch (\Throwable) {
+                // Ignore in CLI unit tests.
+            }
+
+            return self::STATE_UNKNOWN;
+        }
+    }
+
+    /** Convenience boolean for UI badges (true only when definitively active). */
+    public function isDeviceInMaintenance(object $device): bool
+    {
+        return $this->deviceMaintenanceState($device) === self::STATE_ACTIVE;
     }
 
     /**
-     * Partition a list of target devices according to maintenance exclusion/requirement rules.
+     * Partition a list of target devices according to three-state maintenance rules.
      *
-     * @param list<array{device_id:int,target:string,in_maintenance:bool}> $candidates
+     * @param list<array{device_id:int,target:string,maintenance_state?:string,in_maintenance?:bool}> $candidates
      * @return array{
-     *     eligible:list<array{device_id:int,target:string,in_maintenance:bool}>,
+     *     eligible:list<array{device_id:int,target:string,maintenance_state:string,in_maintenance:bool}>,
      *     excluded:list<string>,
      *     uncoveredIds:list<int>,
+     *     unknownTargets:list<string>,
+     *     blockedByUnknown:bool,
      *     blockedByRequire:bool
      * }
      */
@@ -55,26 +80,54 @@ final class MaintenanceService
         bool $requireMaintenance,
         int $autoMaintMinutes,
         bool $isDisruptive,
-        bool $dryRun,
+        bool $dryRunBypassAllowed,
     ): array {
         $eligible = [];
         $excluded = [];
         $uncoveredIds = [];
+        $unknownTargets = [];
 
         foreach ($candidates as $c) {
-            if ($excludeInMaintenance && $c['in_maintenance']) {
+            $state = $c['maintenance_state']
+                ?? (! empty($c['in_maintenance']) ? self::STATE_ACTIVE : self::STATE_INACTIVE);
+
+            if ($state === self::STATE_UNKNOWN) {
+                $unknownTargets[] = $c['target'];
+                $eligible[] = [
+                    'device_id' => $c['device_id'],
+                    'target' => $c['target'],
+                    'maintenance_state' => self::STATE_UNKNOWN,
+                    'in_maintenance' => false,
+                ];
+                $uncoveredIds[] = $c['device_id'];
+                continue;
+            }
+
+            if ($excludeInMaintenance && $state === self::STATE_ACTIVE) {
                 $excluded[] = $c['target'];
                 continue;
             }
-            $eligible[] = $c;
-            if (! $c['in_maintenance']) {
+
+            $eligible[] = [
+                'device_id' => $c['device_id'],
+                'target' => $c['target'],
+                'maintenance_state' => $state,
+                'in_maintenance' => $state === self::STATE_ACTIVE,
+            ];
+            if ($state !== self::STATE_ACTIVE) {
                 $uncoveredIds[] = $c['device_id'];
             }
         }
 
+        // Fail closed when maintenance state cannot be determined on any target for
+        // disruptive operations, or when exclusion/requirement policies are active.
+        $blockedByUnknown = $unknownTargets !== []
+            && ! $dryRunBypassAllowed
+            && ($isDisruptive || $excludeInMaintenance || $requireMaintenance);
+
         $blockedByRequire = $requireMaintenance
             && $isDisruptive
-            && ! $dryRun
+            && ! $dryRunBypassAllowed
             && $autoMaintMinutes <= 0
             && $uncoveredIds !== [];
 
@@ -82,6 +135,8 @@ final class MaintenanceService
             'eligible' => $eligible,
             'excluded' => $excluded,
             'uncoveredIds' => array_values(array_unique($uncoveredIds)),
+            'unknownTargets' => $unknownTargets,
+            'blockedByUnknown' => $blockedByUnknown,
             'blockedByRequire' => $blockedByRequire,
         ];
     }

@@ -166,6 +166,7 @@ final class TaskService
                 'inventory_id' => (int) ($item['inventory_id'] ?? 0),
                 'environment_id' => (int) ($item['environment_id'] ?? 0),
                 'requiresConfirm' => SemaphorePolicy::requiresTypedConfirmation($name),
+                'safeDryRun' => SemaphorePolicy::isDryRunBypassAllowed($id),
                 'allowBranch' => ! empty($item['allow_override_branch_in_task']),
                 'surveyVars' => $surveyVars,
                 'lastStatus' => $lastStatus,

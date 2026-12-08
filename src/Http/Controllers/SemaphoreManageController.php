@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\InventoryBuilder;
 use LibreNMS\Plugins\Semaphore\Services\ProjectManagementService;
 
@@ -605,7 +606,7 @@ final class SemaphoreManageController
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            return response()->json(['ok' => false, 'error' => $e->getMessage()], 502);
+            return ErrorSanitizer::json($e, 'Semaphore management request failed.', 502, ['controller' => 'SemaphoreManageController']);
         }
     }
 }

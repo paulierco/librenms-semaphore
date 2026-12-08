@@ -208,7 +208,8 @@
             renderSurveyFields(Number(tplSelect.value || 0));
             syncTemplateCardHighlight();
         }
-        const needsConfirm = !!(opt && opt.dataset.requiresConfirm === '1' && !(dryRunBox && dryRunBox.checked));
+        const dryBypass = !!(dryRunBox && dryRunBox.checked && opt && opt.dataset.safeDryRun === '1');
+        const needsConfirm = !!(opt && opt.dataset.requiresConfirm === '1' && !dryBypass);
         if (confirmBox) confirmBox.hidden = !needsConfirm;
         if (confirmInput) confirmInput.required = needsConfirm;
 

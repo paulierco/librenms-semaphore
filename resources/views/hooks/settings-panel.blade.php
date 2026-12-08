@@ -113,6 +113,11 @@
                         <input id="sem-set-allow" name="allowed_templates" type="text" class="form-control input-sm" value="{{ old('allowed_templates', $v['allowed_templates'] ?? '') }}" placeholder="Empty = all templates (e.g. 1,4,7)">
                     </div>
                     <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-safedry" style="font-size:12px">Reviewed Safe Dry-Run Template IDs (<code>SEMAPHORE_SAFE_DRY_RUN_TEMPLATES</code>)</label>
+                        <input id="sem-set-safedry" name="safe_dry_run_templates" type="text" class="form-control input-sm" value="{{ old('safe_dry_run_templates', $v['safe_dry_run_templates'] ?? '') }}" placeholder="Empty = dry-run never bypasses guards">
+                        <div class="sem-set-sub">Only templates explicitly listed here may bypass confirmation &amp; maintenance guards under <code>--check</code>.</div>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
                         <label for="sem-set-confirm" style="font-size:12px">Confirmation Keywords (<code>SEMAPHORE_CONFIRM_KEYWORDS</code>)</label>
                         <input id="sem-set-confirm" name="confirm_keywords" type="text" class="form-control input-sm" value="{{ old('confirm_keywords', $v['confirm_keywords'] ?? 'upgrade,firmware,reboot,reload,reset,wipe,factory') }}">
                     </div>

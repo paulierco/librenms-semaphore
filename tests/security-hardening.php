@@ -5,11 +5,14 @@ declare(strict_types=1);
 require_once __DIR__.'/../src/Exceptions/SemaphoreHttpException.php';
 require_once __DIR__.'/../src/Exceptions/SemaphoreTransportException.php';
 require_once __DIR__.'/../src/Services/SemaphorePolicy.php';
+require_once __DIR__.'/../src/Services/ErrorSanitizer.php';
 require_once __DIR__.'/../src/Services/MaintenanceService.php';
 require_once __DIR__.'/../src/Services/RunRecordStore.php';
 require_once __DIR__.'/../src/Services/TaskAuthorizationService.php';
 
+use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
+use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 
 function assertSec(bool $cond, string $label): void
@@ -76,4 +79,60 @@ assertSec(TaskAuthorizationService::evaluateMaintenanceEnd(false, 10, $record, [
 assertSec(TaskAuthorizationService::evaluateMaintenanceEnd(true, 99, $record, [1, 2, 3], false, static fn (int $id): bool => false) === true,
     '2.5 global admin may end any plugin-recorded maintenance window');
 
-echo "All v0.12.0 security hardening tests passed.\n";
+// 2.7 Dry run bypass only permitted for templates explicitly listed in safe_dry_run_templates.
+assertSec(SemaphorePolicy::isDryRunBypassAllowed(2, '') === false,
+    '2.7 dry-run bypass denied by default when safe_dry_run_templates is empty');
+assertSec(SemaphorePolicy::isDryRunBypassAllowed(2, '1,2,5') === true
+    && SemaphorePolicy::isDryRunBypassAllowed(3, '1,2,5') === false,
+    '2.7 dry-run bypass allowed only for explicitly reviewed template IDs');
+
+// 2.8 Three-state maintenance detection (active / inactive / unknown) + fail-closed on unknown.
+$unknownDev = (object) ['device_id' => 5];
+assertSec($maint->deviceMaintenanceState($unknownDev) === MaintenanceService::STATE_UNKNOWN,
+    '2.8 deviceMaintenanceState returns unknown when LibreNMS method is unavailable');
+$throwingDev = new class {
+    public int $device_id = 6;
+    public function isUnderMaintenance(): bool { throw new RuntimeException('DB offline'); }
+};
+assertSec($maint->deviceMaintenanceState($throwingDev) === MaintenanceService::STATE_UNKNOWN,
+    '2.8 deviceMaintenanceState returns unknown when isUnderMaintenance throws');
+$unknownEval = MaintenanceService::evaluateTargets(
+    [['device_id' => 6, 'target' => 'sw6.lan', 'maintenance_state' => MaintenanceService::STATE_UNKNOWN]],
+    false,
+    false,
+    0,
+    true,
+    false
+);
+assertSec($unknownEval['blockedByUnknown'] === true && $unknownEval['unknownTargets'] === ['sw6.lan'],
+    '2.8 evaluateTargets blocks disruptive execution when maintenance state is unknown');
+
+// 2.9 Malformed selected_device_ids rejected (HTTP 422) instead of widening group run.
+foreach (['12', 12, true, [], ['abc'], [0], [-1], [1, 'bad']] as $badSel) {
+    try {
+        SemaphorePolicy::parseSelectedDeviceIds($badSel, false);
+        assertSec(false, '2.9 malformed selected_device_ids must throw InvalidArgumentException');
+    } catch (InvalidArgumentException) {
+        assertSec(true, '2.9 rejected malformed selected_device_ids: '.json_encode($badSel));
+    }
+}
+assertSec(SemaphorePolicy::parseSelectedDeviceIds(null, false) === null
+    && SemaphorePolicy::parseSelectedDeviceIds(['1', 2, '2'], false) === [1, 2],
+    '2.9 parseSelectedDeviceIds accepts valid integer arrays and deduplicates');
+
+// 2.10 ErrorSanitizer strips internal exception messages and attaches correlation ID; controllers do not leak $e->getMessage() on 502.
+$captured = ErrorSanitizer::capture(new RuntimeException('SQLSTATE[HY000] internal://10.0.0.5:3000'), 'Semaphore API request failed.');
+assertSec(str_starts_with($captured['correlationId'], 'sem-')
+    && str_contains($captured['message'], $captured['correlationId'])
+    && ! str_contains($captured['message'], 'SQLSTATE')
+    && ! str_contains($captured['message'], '10.0.0.5'),
+    '2.10 ErrorSanitizer redacts internal exception details and includes correlation ID');
+
+$mgmtSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreManageController.php');
+$setSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreSettingsController.php');
+assertSec(! str_contains($ctrlSrc, "'error' => \$e->getMessage()], 502")
+    && ! str_contains($mgmtSrc, "'error' => \$e->getMessage()], 502")
+    && ! str_contains($setSrc, "'error' => \$e->getMessage()], 502"),
+    '2.10 controllers do not expose raw internal exception messages on 502 responses');
+
+echo "All v0.13.0 security hardening tests passed.\n";

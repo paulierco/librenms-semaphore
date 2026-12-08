@@ -39,6 +39,56 @@ final class SemaphorePolicy
         return $allowed === [] || in_array($templateId, $allowed, true);
     }
 
+    /**
+     * Dry-run (`--check`) is NOT guaranteed read-only in Ansible because tasks can set
+     * `check_mode: no`. Only templates explicitly reviewed and listed in
+     * `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES` may bypass disruptive confirmation and
+     * maintenance requirements during a dry run.
+     */
+    public static function isDryRunBypassAllowed(int $templateId, ?string $raw = null): bool
+    {
+        if ($templateId <= 0) {
+            return false;
+        }
+        $list = $raw ?? (string) config('semaphore.safe_dry_run_templates', '');
+        $safe = self::allowedTemplateIds($list);
+
+        return in_array($templateId, $safe, true);
+    }
+
+    /**
+     * Strictly validate `selected_device_ids` so malformed scalar or partial input
+     * returns HTTP 422 instead of silently widening a group run to all hosts.
+     *
+     * @return ?list<int> Null only when $raw is null and $required is false.
+     */
+    public static function parseSelectedDeviceIds(mixed $raw, bool $required = false): ?array
+    {
+        if ($raw === null) {
+            if ($required) {
+                throw new InvalidArgumentException('Select at least one target device.');
+            }
+
+            return null;
+        }
+        if (! is_array($raw)) {
+            throw new InvalidArgumentException('selected_device_ids must be an array of positive device IDs.');
+        }
+        if ($raw === []) {
+            throw new InvalidArgumentException('Select at least one target device.');
+        }
+
+        $ids = [];
+        foreach ($raw as $item) {
+            if (is_bool($item) || ! is_scalar($item) || ! ctype_digit((string) $item) || (int) $item <= 0) {
+                throw new InvalidArgumentException('selected_device_ids contains an invalid device ID.');
+            }
+            $ids[(int) $item] = true;
+        }
+
+        return array_keys($ids);
+    }
+
     public static function requiresTypedConfirmation(string $templateName, ?string $rawKeywords = null): bool
     {
         $source = $rawKeywords ?? (string) config('semaphore.confirm_keywords', 'upgrade,firmware,reboot,reload,reset,wipe,factory');
