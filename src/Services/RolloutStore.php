@@ -142,6 +142,47 @@ class RolloutStore
         return $this->find($id);
     }
 
+    /**
+     * Atomically claim a wave state transition (e.g. pending -> submitting) inside a
+     * database row-locked transaction so concurrent advance/poll requests never launch
+     * duplicate Semaphore tasks for the same rollout wave (2.6).
+     *
+     * @return ?array<string,mixed> Updated rollout if claim succeeded, or null if another request won
+     */
+    public function claimWaveTransition(int $id, int $waveIndex, string $fromStatus, string $toStatus): ?array
+    {
+        if ($id <= 0 || ! $this->ensureTable()) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($id, $waveIndex, $fromStatus, $toStatus): ?array {
+            $row = DB::table(self::TABLE)->where('id', $id)->lockForUpdate()->first();
+            if ($row === null) {
+                return null;
+            }
+            $hydrated = $this->hydrate($row);
+            $waves = $hydrated['waves'];
+            if (! isset($waves[$waveIndex]) || ($waves[$waveIndex]['status'] ?? '') !== $fromStatus) {
+                return null;
+            }
+            $waves[$waveIndex]['status'] = $toStatus;
+            $waves[$waveIndex]['attempts'] = (int) ($waves[$waveIndex]['attempts'] ?? 0) + 1;
+
+            DB::table(self::TABLE)->where('id', $id)->update([
+                'status' => 'running',
+                'current_wave' => $waveIndex,
+                'waves_json' => json_encode($waves, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'updated_at' => now(),
+            ]);
+
+            $hydrated['status'] = 'running';
+            $hydrated['current_wave'] = $waveIndex;
+            $hydrated['waves'] = $waves;
+
+            return $hydrated;
+        });
+    }
+
     /** @return array<string,mixed> */
     private function hydrate(object $row): array
     {

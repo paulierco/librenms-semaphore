@@ -33,6 +33,24 @@ final class ExecutionOrchestrator
         private readonly DeviceStateSnapshotService $snapshots,
     ) {}
 
+    /** Compute a deterministic parameter fingerprint for idempotency binding (2.4). */
+    public static function computeParamsHash(ExecutionRequest $req): string
+    {
+        $ids = $req->allDeviceIds;
+        sort($ids);
+        $canonical = [
+            'project_id' => $req->projectId,
+            'template_id' => (int) ($req->template['id'] ?? 0),
+            'device_ids' => $ids,
+            'dry_run' => $req->dryRun,
+            'git_branch' => (string) ($req->gitBranch ?? ''),
+            'tags' => (string) ($req->tags ?? ''),
+            'skip_tags' => (string) ($req->skipTags ?? ''),
+        ];
+
+        return hash('sha256', (string) json_encode($canonical));
+    }
+
     /**
      * @return array{
      *   task:?array<string,mixed>,
@@ -44,10 +62,40 @@ final class ExecutionOrchestrator
      */
     public function execute(ExecutionRequest $req): array
     {
-        // 1. Execution idempotency: prevent duplicate triggers on retries/double-clicks.
+        $paramsHash = self::computeParamsHash($req);
+
+        // 1. Execution idempotency (2.4): covers pending, submitted, running, success, AND ambiguous_timeout.
         if ($req->idempotencyKey !== null && trim($req->idempotencyKey) !== '') {
             $existing = $this->runs->findByIdempotencyKey($req->projectId, $req->userId, $req->idempotencyKey);
-            if ($existing !== null && ! empty($existing['task_id'])) {
+            if ($existing !== null) {
+                if (! empty($existing['params_hash']) && $existing['params_hash'] !== $paramsHash) {
+                    return [
+                        'task' => null,
+                        'maintId' => null,
+                        'runUuid' => $existing['run_uuid'],
+                        'idempotentReplay' => false,
+                        'errorResponse' => response()->json([
+                            'ok' => false,
+                            'error' => 'Idempotency key was already used with different execution parameters.',
+                            'run_uuid' => $existing['run_uuid'],
+                        ], 422),
+                    ];
+                }
+                if (in_array((string) ($existing['status'] ?? ''), ['ambiguous_timeout', 'pending'], true) || empty($existing['task_id'])) {
+                    return [
+                        'task' => null,
+                        'maintId' => $existing['maintenance_schedule_id'],
+                        'runUuid' => $existing['run_uuid'],
+                        'idempotentReplay' => true,
+                        'errorResponse' => response()->json([
+                            'ok' => false,
+                            'error' => "Previous submission with this idempotency key is in '{$existing['status']}' state (run {$existing['run_uuid']}). Reconcile the task in Semaphore before resubmitting to prevent duplicate execution.",
+                            'ambiguous' => ($existing['status'] ?? '') === 'ambiguous_timeout',
+                            'run_uuid' => $existing['run_uuid'],
+                            'maintenance_schedule_id' => $existing['maintenance_schedule_id'],
+                        ], 409),
+                    ];
+                }
                 try {
                     $task = $this->tasks->taskMetadata((int) $existing['task_id'], $req->projectId);
 
@@ -58,7 +106,20 @@ final class ExecutionOrchestrator
                         'idempotentReplay' => true,
                         'errorResponse' => null,
                     ];
-                } catch (\Throwable) {
+                } catch (\Throwable $e) {
+                    return [
+                        'task' => null,
+                        'maintId' => $existing['maintenance_schedule_id'],
+                        'runUuid' => $existing['run_uuid'],
+                        'idempotentReplay' => true,
+                        'errorResponse' => ErrorSanitizer::json(
+                            $e,
+                            "Previous submission already created task #{$existing['task_id']} (run {$existing['run_uuid']}), but Semaphore could not be queried to replay its status.",
+                            503,
+                            ['action' => 'idempotent_replay', 'task_id' => $existing['task_id']],
+                            ['run_uuid' => $existing['run_uuid'], 'task_id' => $existing['task_id']]
+                        ),
+                    ];
                 }
             }
         }
@@ -97,17 +158,18 @@ final class ExecutionOrchestrator
 
         $keepLock = false;
         try {
-            // 3. Pre-execution LibreNMS health snapshot & optional Pre-flight enforcement.
+            // 3. Pre-execution LibreNMS health snapshot & fail-closed Pre-flight enforcement (2.3).
+            $enforcePreflight = (bool) config('semaphore.preflight_enforce', false)
+                && ! ($req->dryRun && SemaphorePolicy::isDryRunBypassAllowed((int) $req->template['id']));
             $beforeSnapshot = [];
-            try {
-                if (class_exists(Device::class) && $req->allDeviceIds !== []) {
+            if (class_exists(Device::class) && $req->allDeviceIds !== []) {
+                try {
                     $snapDevices = Device::query()
                         ->whereIn('device_id', $req->allDeviceIds)
                         ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']);
                     $beforeSnapshot = $this->snapshots->captureForDevices($snapDevices);
 
-                    if ((bool) config('semaphore.preflight_enforce', false)
-                        && ! ($req->dryRun && SemaphorePolicy::isDryRunBypassAllowed((int) $req->template['id']))) {
+                    if ($enforcePreflight) {
                         $pfTargets = [];
                         foreach ($snapDevices as $sd) {
                             $tHost = SemaphorePolicy::deviceTarget($sd);
@@ -120,6 +182,18 @@ final class ExecutionOrchestrator
                                 'target' => $tHost,
                                 'ip' => SemaphorePolicy::deviceIp($sd),
                                 'maintenance_state' => $this->maintenance->deviceMaintenanceState($sd),
+                            ];
+                        }
+                        if (count($pfTargets) < count($req->allDeviceIds)) {
+                            return [
+                                'task' => null,
+                                'maintId' => null,
+                                'runUuid' => null,
+                                'idempotentReplay' => false,
+                                'errorResponse' => response()->json([
+                                    'ok' => false,
+                                    'error' => 'Pre-flight check incomplete — not all target devices could be evaluated; execution blocked.',
+                                ], 503),
                             ];
                         }
                         $recent = $this->tasks->recentTasks([$req->template], 40, $req->projectId);
@@ -139,8 +213,22 @@ final class ExecutionOrchestrator
                             ];
                         }
                     }
+                } catch (\Throwable $e) {
+                    if ($enforcePreflight) {
+                        return [
+                            'task' => null,
+                            'maintId' => null,
+                            'runUuid' => null,
+                            'idempotentReplay' => false,
+                            'errorResponse' => ErrorSanitizer::json(
+                                $e,
+                                'Pre-flight enforcement is enabled, but pre-flight evaluation failed — execution aborted for safety.',
+                                503,
+                                ['action' => 'preflight_enforce', 'template_id' => $req->template['id'] ?? 0]
+                            ),
+                        ];
+                    }
                 }
-            } catch (\Throwable) {
             }
 
             // 4. Fail-closed maintenance scheduling.
@@ -182,6 +270,7 @@ final class ExecutionOrchestrator
                     'approval_id' => $req->approvalId,
                     'approval_state' => $req->approvalState,
                     'idempotency_key' => $req->idempotencyKey,
+                    'params_hash' => $paramsHash,
                 ]
             );
             if ($beforeSnapshot !== []) {

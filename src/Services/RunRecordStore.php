@@ -47,6 +47,7 @@ class RunRecordStore
                     $table->string('status', 32)->default('pending');
                     $table->string('validation_state', 24)->default('not_run');
                     $table->string('idempotency_key', 64)->nullable();
+                    $table->string('params_hash', 64)->nullable();
                     $table->unsignedInteger('duration_seconds')->nullable();
                     $table->json('before_snapshot')->nullable();
                     $table->json('after_snapshot')->nullable();
@@ -90,6 +91,9 @@ class RunRecordStore
                     }
                     if (! Schema::hasColumn(self::TABLE, 'idempotency_key')) {
                         $table->string('idempotency_key', 64)->nullable();
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'params_hash')) {
+                        $table->string('params_hash', 64)->nullable();
                     }
                     if (! Schema::hasColumn(self::TABLE, 'duration_seconds')) {
                         $table->unsignedInteger('duration_seconds')->nullable();
@@ -155,6 +159,7 @@ class RunRecordStore
             'status' => 'pending',
             'validation_state' => 'not_run',
             'idempotency_key' => ! empty($meta['idempotency_key']) ? substr((string) $meta['idempotency_key'], 0, 64) : null,
+            'params_hash' => ! empty($meta['params_hash']) ? substr((string) $meta['params_hash'], 0, 64) : null,
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -171,7 +176,7 @@ class RunRecordStore
             ->where('project_id', $projectId)
             ->where('user_id', $userId)
             ->where('idempotency_key', substr($clean, 0, 64))
-            ->whereIn('status', ['pending', 'submitted', 'running', 'success'])
+            ->whereIn('status', ['pending', 'submitted', 'running', 'success', 'ambiguous_timeout'])
             ->orderByDesc('id')
             ->first();
 
@@ -346,6 +351,7 @@ class RunRecordStore
             'status' => (string) ($row->status ?? ''),
             'validation_state' => (string) ($row->validation_state ?? 'not_run'),
             'idempotency_key' => isset($row->idempotency_key) ? (string) $row->idempotency_key : null,
+            'params_hash' => isset($row->params_hash) ? (string) $row->params_hash : null,
             'duration_seconds' => isset($row->duration_seconds) ? (int) $row->duration_seconds : null,
             'before_snapshot' => is_array($before) ? $before : null,
             'after_snapshot' => is_array($after) ? $after : null,

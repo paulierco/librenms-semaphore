@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.22.0
+
+### Critical & High Reliability Fixes (2.3 – 2.8)
+- **Fail-Closed Pre-flight Enforcement (2.3 — Critical):** Split snapshot capture from enforced pre-flight evaluation in `ExecutionOrchestrator`. When `SEMAPHORE_PREFLIGHT_ENFORCE=true`, exceptions or incomplete target evaluations never bypass enforcement — execution aborts cleanly with HTTP `503`.
+- **Ambiguous Timeout Idempotency & Parameter Binding (2.4 — Critical):** `RunRecordStore::findByIdempotencyKey()` now includes `ambiguous_timeout` records, and `ExecutionOrchestrator` binds each idempotency key to a SHA-256 `params_hash` (`2026_12_08_000009_add_idempotency_hash_to_semaphore_runs_table.php`). Retrying after an ambiguous timeout returns HTTP `409 Conflict` with the existing `run_uuid` for reconciliation instead of launching a duplicate task.
+- **Unified Rollout Execution via `ExecutionOrchestrator` (2.5 — Critical):** `RolloutService::launchWave()` and `triggerRollback()` now route through `ExecutionOrchestrator::execute(new ExecutionRequest(...))` instead of calling `TaskService::trigger()` directly, ensuring every rolling deployment wave inherits device locks, idempotency, enforced pre-flight, maintenance rollback, and timeout handling.
+- **Atomic Rollout Wave Claiming (2.6 — High):** Added `RolloutStore::claimWaveTransition()` using `DB::transaction()` + `lockForUpdate()` for atomic `pending → submitting → running` transitions so concurrent poll/advance requests can never launch duplicate waves.
+- **Strict Approved Firmware Lists (2.7 — High):** `FirmwareComplianceService::classifyVersion()` no longer auto-approves versions newer than `approved_version`. Supports explicit comma-separated approved lists and prohibited versions, classifying newer unapproved releases as `unapproved`.
+- **Vendor-Aware Firmware Version Comparators (2.8 — High):** Added `FirmwareComplianceService::parseVendorVersion()` and `compareVendorVersions()` preserving Alcatel-Lucent AOS6/AOS7/AOS8 `.R01`/`.R02`/`.R03` revisions (`8.10.93.R01 < 8.10.93.R02`, `6.4.6.440.R01 < 6.4.6.440.R02`), Cisco IOS/IOS-XE/NX-OS builds & maintenance letters, FortiOS, Aruba AOS-CX, and MikroTik RouterOS.
+
 ## v0.21.2
 
 ### Critical Execution Reservation Fix (2.2)

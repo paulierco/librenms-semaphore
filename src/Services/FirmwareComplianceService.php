@@ -17,6 +17,7 @@ final class FirmwareComplianceService
 {
     public const STATUS_APPROVED = 'approved';
     public const STATUS_UPGRADE_RECOMMENDED = 'upgrade_recommended';
+    public const STATUS_UNAPPROVED = 'unapproved';
     public const STATUS_UNSUPPORTED = 'unsupported';
     public const STATUS_UNKNOWN = 'unknown';
 
@@ -137,6 +138,7 @@ final class FirmwareComplianceService
         $counts = [
             self::STATUS_APPROVED => 0,
             self::STATUS_UPGRADE_RECOMMENDED => 0,
+            self::STATUS_UNAPPROVED => 0,
             self::STATUS_UNSUPPORTED => 0,
             self::STATUS_UNKNOWN => 0,
         ];
@@ -149,7 +151,7 @@ final class FirmwareComplianceService
             $ver = trim((string) ($dev['version'] ?? ''));
 
             $policy = self::matchPolicy($os, $hw, $policies);
-            $status = self::classifyVersion($ver, $policy);
+            $status = self::classifyVersion($ver, $policy, $os);
             $counts[$status]++;
 
             $platKey = $os !== '' ? $os : 'unknown';
@@ -165,7 +167,7 @@ final class FirmwareComplianceService
                 $platforms[$platKey]['approved']++;
             }
 
-            if ($status === self::STATUS_UPGRADE_RECOMMENDED || $status === self::STATUS_UNSUPPORTED) {
+            if (in_array($status, [self::STATUS_UPGRADE_RECOMMENDED, self::STATUS_UNAPPROVED, self::STATUS_UNSUPPORTED], true)) {
                 $nonCompliant[] = [
                     'device_id' => (int) ($dev['device_id'] ?? 0),
                     'hostname' => (string) ($dev['hostname'] ?? ''),
@@ -239,51 +241,171 @@ final class FirmwareComplianceService
         return $wildcardMatch;
     }
 
-    /** Classify a device's running firmware version against its matched policy. */
-    public static function classifyVersion(string $currentVersion, ?array $policy): string
+    /**
+     * Classify a device's running firmware version against its matched policy using
+     * strict approved version matching (2.7) and vendor-aware version comparison (2.8).
+     *
+     * Newer versions NOT in the explicit approved list are classified as `unapproved`
+     * (never auto-approved).
+     */
+    public static function classifyVersion(string $currentVersion, ?array $policy, string $os = ''): string
     {
         if ($policy === null || trim($currentVersion) === '') {
             return self::STATUS_UNKNOWN;
         }
-        $cur = self::normalizeVersion($currentVersion);
-        $approved = self::normalizeVersion((string) ($policy['approved_version'] ?? ''));
-        $minSup = self::normalizeVersion((string) ($policy['min_supported_version'] ?? ''));
-
-        if ($approved === '' || $cur === '') {
+        $effOs = strtolower(trim($os !== '' ? $os : (string) ($policy['os'] ?? '')));
+        $curTuple = self::parseVendorVersion($effOs, $currentVersion);
+        if ($curTuple === []) {
             return self::STATUS_UNKNOWN;
         }
-        if (version_compare($cur, $approved, '>=')) {
-            return self::STATUS_APPROVED;
+
+        // 1. Check explicit prohibited versions list if provided
+        $prohibitedRaw = trim((string) ($policy['prohibited_versions'] ?? ''));
+        if ($prohibitedRaw !== '') {
+            foreach (explode(',', $prohibitedRaw) as $pVer) {
+                $pTuple = self::parseVendorVersion($effOs, $pVer);
+                if ($pTuple !== [] && self::compareTuples($curTuple, $pTuple) === 0) {
+                    return self::STATUS_UNSUPPORTED;
+                }
+            }
         }
-        if ($minSup !== '' && version_compare($cur, $minSup, '<')) {
-            return self::STATUS_UNSUPPORTED;
+
+        // 2. Parse explicit approved version list (supports single version or comma-separated list)
+        $approvedRaw = trim((string) ($policy['approved_version'] ?? ''));
+        $approvedTuples = [];
+        foreach (explode(',', $approvedRaw) as $aVer) {
+            $t = self::parseVendorVersion($effOs, $aVer);
+            if ($t !== []) {
+                $approvedTuples[] = $t;
+            }
+        }
+        if ($approvedTuples === []) {
+            return self::STATUS_UNKNOWN;
+        }
+
+        // Exact match against any explicitly approved version
+        $highestApproved = $approvedTuples[0];
+        foreach ($approvedTuples as $aTuple) {
+            if (self::compareTuples($curTuple, $aTuple) === 0) {
+                return self::STATUS_APPROVED;
+            }
+            if (self::compareTuples($aTuple, $highestApproved) > 0) {
+                $highestApproved = $aTuple;
+            }
+        }
+
+        // 3. Check minimum supported version
+        $minRaw = trim((string) ($policy['min_supported_version'] ?? ''));
+        if ($minRaw !== '') {
+            $minTuple = self::parseVendorVersion($effOs, $minRaw);
+            if ($minTuple !== [] && self::compareTuples($curTuple, $minTuple) < 0) {
+                return self::STATUS_UNSUPPORTED;
+            }
+        }
+
+        // 4. Newer than approved (and not in explicit approved list) -> unapproved (2.7)
+        if (self::compareTuples($curTuple, $highestApproved) > 0) {
+            return self::STATUS_UNAPPROVED;
         }
 
         return self::STATUS_UPGRADE_RECOMMENDED;
     }
 
     /**
-     * Extract and normalize the leading dotted version token so network vendor
-     * maintenance letters (e.g. Cisco "17.9.4a" -> "17.9.4.1") compare as newer
-     * than "17.9.4" rather than PHP's alpha/beta pre-release semantics.
+     * Vendor-aware firmware version comparison (2.8):
+     *   - Alcatel-Lucent AOS6/AOS7/AOS8: preserves all numeric segments + `.R(\d+)` revision
+     *     (e.g. 8.10.93.R01 < 8.10.93.R02 < 8.10.93.R03; 6.4.6.440.R01 < 6.4.6.440.R02)
+     *   - Cisco IOS / IOS-XE / NX-OS: preserves dotted numbers, parenthesized builds, and
+     *     trailing maintenance letters (e.g. 17.9.4 < 17.9.4a < 17.12.1; 10.3(4) < 10.3(4a))
+     *   - FortiOS / Aruba AOS-CX / MikroTik RouterOS / Generic: dotted numeric tuples + suffix
      */
-    public static function normalizeVersion(string $raw): string
+    public static function compareVendorVersions(string $os, string $a, string $b): int
+    {
+        return self::compareTuples(
+            self::parseVendorVersion($os, $a),
+            self::parseVendorVersion($os, $b)
+        );
+    }
+
+    /** @return list<int> */
+    public static function parseVendorVersion(string $os, string $raw): array
     {
         $clean = trim($raw);
         if ($clean === '') {
-            return '';
+            return [];
         }
-        if (preg_match('/(\d+(?:\.\d+){1,3})([a-z])?/i', $clean, $m)) {
-            $base = $m[1];
-            if (! empty($m[2])) {
-                $ord = ord(strtolower($m[2])) - ord('a') + 1;
+        $osKey = strtolower(trim($os));
 
-                return $base.'.'.$ord;
+        // Alcatel-Lucent OmniSwitch AOS6 / AOS7 / AOS8: e.g. "8.10.93.R01", "6.4.6.440.R02"
+        if (in_array($osKey, ['aos', 'aos6', 'aos7', 'aos8'], true)
+            || preg_match('/\d+(?:\.\d+){2,4}\.R\d+/i', $clean)) {
+            if (preg_match('/(\d+(?:\.\d+){1,4})(?:\.R(\d+))?/i', $clean, $m)) {
+                $nums = array_map('intval', explode('.', $m[1]));
+                $nums[] = isset($m[2]) && $m[2] !== '' ? (int) $m[2] : 0;
+
+                return $nums;
+            }
+        }
+
+        // Cisco IOS / IOS-XE / NX-OS: e.g. "17.9.4a", "10.3(4a)", "15.2(7)E8"
+        if (in_array($osKey, ['ios', 'iosxe', 'nxos'], true)) {
+            if (preg_match('/(\d+(?:\.\d+){1,3})(?:\((\d+)([a-z])?\))?(?:([a-z])(\d*))?/i', $clean, $m)) {
+                $nums = array_map('intval', explode('.', $m[1]));
+                if (isset($m[2]) && $m[2] !== '') {
+                    $nums[] = (int) $m[2];
+                }
+                if (! empty($m[3])) {
+                    $nums[] = ord(strtolower($m[3])) - ord('a') + 1;
+                } elseif (! empty($m[4])) {
+                    $nums[] = ord(strtolower($m[4])) - ord('a') + 1;
+                    if (isset($m[5]) && $m[5] !== '') {
+                        $nums[] = (int) $m[5];
+                    }
+                } else {
+                    $nums[] = 0;
+                }
+
+                return $nums;
+            }
+        }
+
+        // Generic / FortiOS / Aruba AOS-CX / MikroTik RouterOS
+        if (preg_match('/(\d+(?:\.\d+){1,4})([a-z])?/i', $clean, $m)) {
+            $nums = array_map('intval', explode('.', $m[1]));
+            if (! empty($m[2])) {
+                $nums[] = ord(strtolower($m[2])) - ord('a') + 1;
             }
 
-            return $base;
+            return $nums;
         }
 
-        return strtolower($clean);
+        return [];
+    }
+
+    /**
+     * Compare two integer version tuples (shorter tuple zero-padded on the right).
+     * @param list<int> $a
+     * @param list<int> $b
+     */
+    private static function compareTuples(array $a, array $b): int
+    {
+        $len = max(count($a), count($b));
+        for ($i = 0; $i < $len; $i++) {
+            $va = $a[$i] ?? 0;
+            $vb = $b[$i] ?? 0;
+            if ($va !== $vb) {
+                return $va <=> $vb;
+            }
+        }
+
+        return 0;
+    }
+
+    /** Legacy normalized string helper (kept for backward compatibility). */
+    public static function normalizeVersion(string $raw, string $os = ''): string
+    {
+        $tuple = self::parseVendorVersion($os, $raw);
+
+        return $tuple !== [] ? implode('.', $tuple) : strtolower(trim($raw));
     }
 }

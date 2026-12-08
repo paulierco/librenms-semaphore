@@ -6,20 +6,21 @@ namespace LibreNMS\Plugins\Semaphore\Services;
 
 use App\Models\Device;
 use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
 use RuntimeException;
 
 /**
  * Orchestrates Topology-Aware Automated Rolling Deployments (3.1 & 3.2):
- *   planned -> running -> soaking -> awaiting_approval -> next wave -> completed
- * with automatic pause on failure-threshold or post-flight validation failure,
- * manual approval gates, retry failed wave, resume, and optional rollback template.
+ *   planned -> submitting -> running -> soaking -> awaiting_approval -> next wave -> completed
+ * with atomic wave claiming (2.6) and unified ExecutionOrchestrator execution (2.5)
+ * for device locks, idempotency, enforced pre-flight, maintenance rollback, and timeout handling.
  */
 final class RolloutService
 {
     public function __construct(
         private readonly RolloutStore $store,
         private readonly TaskService $tasks,
-        private readonly MaintenanceService $maintenance,
+        private readonly ExecutionOrchestrator $orchestrator,
         private readonly RunRecordStore $runs,
         private readonly DeviceStateSnapshotService $snapshots,
         private readonly TopologyPlannerService $topology,
@@ -165,9 +166,13 @@ final class RolloutService
         $wave = $waves[$idx];
         $cfg = $rollout['config'];
 
-        // 1. Launch pending wave
+        // 1. Launch pending wave via atomic pending -> submitting claim (2.6)
         if ($wave['status'] === 'pending') {
             return $this->launchWave($rollout, $idx, $actorUsername);
+        }
+        if ($wave['status'] === 'submitting') {
+            // Another concurrent request already claimed this wave submission.
+            return $rollout;
         }
 
         // 2. Poll running wave task in Semaphore
@@ -297,7 +302,7 @@ final class RolloutService
         return $this->launchWave($updated, $idx, $actorUsername);
     }
 
-    /** Trigger the configured rollback template on the current (or last executed) wave. */
+    /** Trigger the configured rollback template on the current (or last executed) wave via ExecutionOrchestrator (2.5). */
     public function triggerRollback(int $rolloutId, string $actorUsername): array
     {
         $rollout = $this->requireRollout($rolloutId);
@@ -313,17 +318,29 @@ final class RolloutService
         }
 
         $wave = $waves[$idx];
-        $task = $this->tasks->trigger(
-            (int) $rbTplId,
-            $wave['targets'],
-            $actorUsername,
-            false,
-            false,
-            "Rollback of rollout #{$rolloutId} ({$wave['label']})",
-            "rollout #{$rolloutId} rollback",
-            (int) $rollout['project_id']
-        );
-        $waves[$idx]['rollback_task_id'] = (int) ($task['id'] ?? 0);
+        $cfg = $rollout['config'];
+        $exec = $this->orchestrator->execute(new ExecutionRequest(
+            projectId: (int) $rollout['project_id'],
+            template: ['id' => (int) $rbTplId, 'name' => "Rollback #{$rbTplId}", 'requiresConfirm' => true],
+            targets: $wave['targets'],
+            allDeviceIds: $wave['device_ids'],
+            uncoveredIds: $wave['device_ids'],
+            maintenanceMinutes: (int) ($cfg['maintenance_minutes'] ?? 0),
+            userId: (int) $rollout['user_id'],
+            username: $actorUsername,
+            dryRun: false,
+            note: "Rollback of rollout #{$rolloutId} ({$wave['label']})",
+            scopeLabel: "rollout #{$rolloutId} rollback",
+            idempotencyKey: "rollout-{$rolloutId}-wave-{$idx}-rollback",
+        ));
+
+        if ($exec['errorResponse'] !== null) {
+            $errData = $exec['errorResponse']->getData(true);
+            $errMsg = is_array($errData) && isset($errData['error']) ? (string) $errData['error'] : 'Rollback execution failed.';
+            throw new RuntimeException($errMsg);
+        }
+
+        $waves[$idx]['rollback_task_id'] = (int) ($exec['task']['id'] ?? 0);
         $waves[$idx]['status'] = 'rolled_back';
 
         return $this->store->update($rolloutId, [
@@ -336,58 +353,65 @@ final class RolloutService
     /** @param array<string,mixed> $rollout @return array<string,mixed> */
     private function launchWave(array $rollout, int $idx, string $actorUsername): array
     {
-        $waves = $rollout['waves'];
+        // Atomic pending -> submitting claim prevents duplicate waves during concurrent requests (2.6).
+        $claimed = $this->store->claimWaveTransition((int) $rollout['id'], $idx, 'pending', 'submitting');
+        if ($claimed === null) {
+            return $this->store->find((int) $rollout['id']) ?? $rollout;
+        }
+
+        $waves = $claimed['waves'];
         $wave = $waves[$idx];
-        $cfg = $rollout['config'];
-        $projId = (int) $rollout['project_id'];
-        $tplId = (int) $rollout['template_id'];
+        $cfg = $claimed['config'];
+        $projId = (int) $claimed['project_id'];
+        $tplId = (int) $claimed['template_id'];
         $maintMins = (int) ($cfg['maintenance_minutes'] ?? 0);
         $dryRun = ! empty($cfg['dry_run']);
+        $attempt = max(1, (int) ($wave['attempts'] ?? 1));
 
-        $beforeSnap = [];
-        try {
-            if (class_exists(Device::class)) {
-                $devs = Device::query()->whereIn('device_id', $wave['device_ids'])->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']);
-                $beforeSnap = $this->snapshots->captureForDevices($devs);
-            }
-        } catch (\Throwable) {
+        // Route wave execution through the unified ExecutionOrchestrator (2.5) for full safety guarantees.
+        $exec = $this->orchestrator->execute(new ExecutionRequest(
+            projectId: $projId,
+            template: ['id' => $tplId, 'name' => (string) ($claimed['template_name'] ?: "Template #{$tplId}"), 'requiresConfirm' => true],
+            targets: $wave['targets'],
+            allDeviceIds: $wave['device_ids'],
+            uncoveredIds: $wave['device_ids'],
+            maintenanceMinutes: $dryRun ? 0 : $maintMins,
+            userId: (int) $claimed['user_id'],
+            username: $actorUsername,
+            dryRun: $dryRun,
+            note: "Rollout #{$claimed['id']} — {$wave['label']}",
+            scopeLabel: "rollout #{$claimed['id']} {$wave['label']}",
+            idempotencyKey: "rollout-{$claimed['id']}-wave-{$idx}-try-{$attempt}",
+        ));
+
+        if ($exec['errorResponse'] !== null) {
+            $errData = $exec['errorResponse']->getData(true);
+            $errMsg = is_array($errData) && isset($errData['error']) ? (string) $errData['error'] : 'Wave submission blocked or failed.';
+            $isAmbiguous = is_array($errData) && ! empty($errData['ambiguous']);
+            $waves[$idx]['status'] = $isAmbiguous ? 'ambiguous_timeout' : 'failed';
+            $waves[$idx]['error'] = $errMsg;
+
+            return $this->store->update((int) $claimed['id'], [
+                'status' => 'paused',
+                'current_wave' => $idx,
+                'pause_reason' => substr("{$wave['label']}: {$errMsg}", 0, 255),
+                'waves' => $waves,
+            ]) ?? $claimed;
         }
-
-        $maintId = null;
-        if (! $dryRun && $maintMins > 0) {
-            $maintId = $this->maintenance->scheduleForDevices($wave['device_ids'], $maintMins, "{$rollout['name']} ({$wave['label']})", $actorUsername);
-        }
-
-        $recId = $this->runs->createPending($projId, $tplId, (int) $rollout['user_id'], $actorUsername, $wave['device_ids'], $maintId);
-        if ($beforeSnap !== []) {
-            $this->runs->saveBeforeSnapshot($recId, $beforeSnap);
-        }
-
-        $task = $this->tasks->trigger(
-            $tplId,
-            $wave['targets'],
-            $actorUsername,
-            $dryRun,
-            false,
-            "Rollout #{$rollout['id']} — {$wave['label']}",
-            "rollout #{$rollout['id']} {$wave['label']}",
-            $projId
-        );
-        $taskId = (int) ($task['id'] ?? 0);
-        $this->runs->markSubmitted($recId, $taskId);
 
         $wave['status'] = 'running';
-        $wave['task_id'] = $taskId;
-        $wave['maintenance_schedule_id'] = $maintId;
+        $wave['task_id'] = (int) ($exec['task']['id'] ?? 0);
+        $wave['run_uuid'] = $exec['runUuid'];
+        $wave['maintenance_schedule_id'] = $exec['maintId'];
         $wave['started_at'] = gmdate('c');
         $waves[$idx] = $wave;
 
-        return $this->store->update((int) $rollout['id'], [
+        return $this->store->update((int) $claimed['id'], [
             'status' => 'running',
             'current_wave' => $idx,
             'pause_reason' => null,
             'waves' => $waves,
-        ]) ?? $rollout;
+        ]) ?? $claimed;
     }
 
     /**

@@ -27,6 +27,7 @@
             <div style="margin-top:10px;display:grid;grid-template-columns:1fr auto;gap:4px 10px;font-size:12px">
                 <span><span class="sem-badge sem-badge-ok">Approved</span></span><strong>{{ $fwCounts['approved'] ?? 0 }}</strong>
                 <span><span class="sem-badge sem-badge-warn">Upgrade recommended</span></span><strong>{{ $fwCounts['upgrade_recommended'] ?? 0 }}</strong>
+                <span><span class="sem-badge sem-badge-warn">Unapproved (newer)</span></span><strong>{{ $fwCounts['unapproved'] ?? 0 }}</strong>
                 <span><span class="sem-badge sem-badge-err">Unsupported / Vulnerable</span></span><strong>{{ $fwCounts['unsupported'] ?? 0 }}</strong>
                 <span><span class="sem-badge sem-badge-muted">Unknown / No policy</span></span><strong>{{ $fwCounts['unknown'] ?? 0 }}</strong>
             </div>

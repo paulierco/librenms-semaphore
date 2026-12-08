@@ -114,4 +114,22 @@ $ctrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/Semaphor
 assertArch(str_contains($ctrlSrc, '$lockService->renew(') && str_contains($ctrlSrc, '$lockService->release('),
     '2.2 SemaphoreTaskController renews lease while running and releases lock on terminal state');
 
-echo "All v0.21.2 architecture & renewable device lease tests passed.\n";
+// 2.3 Critical: Pre-flight enforcement fails closed (HTTP 503) when an exception occurs
+assertArch(str_contains($orchSrc, 'if ($enforcePreflight)') && str_contains($orchSrc, 'Pre-flight enforcement is enabled, but pre-flight evaluation failed'),
+    '2.3 ExecutionOrchestrator fails closed with HTTP 503 when enforced pre-flight throws');
+
+// 2.4 Critical: Idempotency covers ambiguous_timeout and binds params_hash
+$runStoreSrc = (string) file_get_contents(__DIR__.'/../src/Services/RunRecordStore.php');
+assertArch(str_contains($runStoreSrc, "'ambiguous_timeout'") && str_contains($orchSrc, 'computeParamsHash'),
+    '2.4 Idempotency lookup includes ambiguous_timeout and binds execution params_hash');
+
+// 2.5 & 2.6 Critical/High: RolloutService routes via ExecutionOrchestrator and claims waves atomically
+$rolloutSrc = (string) file_get_contents(__DIR__.'/../src/Services/RolloutService.php');
+$rolloutStoreSrc = (string) file_get_contents(__DIR__.'/../src/Services/RolloutStore.php');
+assertArch(str_contains($rolloutSrc, '$this->orchestrator->execute(')
+    && ! str_contains($rolloutSrc, '$this->tasks->trigger(')
+    && str_contains($rolloutSrc, "claimWaveTransition((int) \$rollout['id'], \$idx, 'pending', 'submitting')")
+    && str_contains($rolloutStoreSrc, 'lockForUpdate()'),
+    '2.5+2.6 RolloutService routes waves & rollbacks through ExecutionOrchestrator with atomic pending->submitting claim');
+
+echo "All v0.22.0 architecture, orchestrator, rollout & lock tests passed.\n";
