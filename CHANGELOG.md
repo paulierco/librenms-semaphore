@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.21.0
+
+### Offline-Importable Firmware Management & Compliance Module (Section 7)
+- **Approved Firmware & Vulnerability Matrix:** Added `semaphore_firmware_policies` migration, `FirmwarePolicyStore`, `FirmwareComplianceService`, and `SemaphoreFirmwareController` supporting per-OS and per-hardware-model approved versions, minimum supported versions, image filename + SHA-256 checksums, and CVE/advisory notes.
+- **Offline JSON/CSV Import & Export:** Designed for air-gapped / restricted-internet LibreNMS environments — import approved firmware & vulnerability catalogs by pasting JSON or CSV (`POST /plugin/semaphore/firmware/import`) and export the active matrix as JSON (`GET /plugin/semaphore/firmware/export`).
+- **Firmware Compliance Dashboard & One-Click Rolling Upgrade Campaign:** Added a **Firmware compliance** tab to the Group Runner displaying overall fleet compliance %, Approved / Upgrade Recommended / Unsupported / Unknown counts, per-platform progress bars, a non-compliant/vulnerable device table, and a one-click **Launch Rolling Upgrade Campaign** button wired directly into the Topology-Aware Rolling Deployment engine (`v0.18.0`).
+
 ## v0.20.1
 
 ### Testing & CI Hardening (Section 10)

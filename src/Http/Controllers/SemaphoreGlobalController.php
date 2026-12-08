@@ -12,6 +12,8 @@ use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
+use LibreNMS\Plugins\Semaphore\Services\FirmwareComplianceService;
+use LibreNMS\Plugins\Semaphore\Services\FirmwarePolicyStore;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
@@ -177,6 +179,11 @@ final class SemaphoreGlobalController
             'runningCount' => $runningCount,
             'rollouts' => app(RolloutStore::class)->recentForProject($activeProjectId > 0 ? $activeProjectId : null, 20),
             'approvals' => app(ChangeApprovalService::class)->recent($activeProjectId > 0 ? $activeProjectId : null, 30),
+            'firmwarePolicies' => ($fwPols = app(FirmwarePolicyStore::class)->all()),
+            'firmwareReport' => FirmwareComplianceService::evaluateFleet(
+                SemaphoreFirmwareController::loadAccessibleDevices($user),
+                $fwPols
+            ),
             'canApprove' => Gate::allows('plugin.admin') || (
                 ($r = app(AutomationRbacService::class)->findForUser((int) ($user?->user_id ?? 0))) !== null
                 && AutomationRbacService::evaluate($r['role'], 'approve_changes')['decision'] === 'allow'

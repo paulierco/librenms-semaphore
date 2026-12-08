@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Route;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreApprovalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreFirmwareController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
@@ -100,6 +101,19 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::delete('/plugin/semaphore/rbac/roles/{user}', [SemaphoreApprovalController::class, 'destroyRole'])
         ->whereNumber('user')
         ->name('semaphore.rbac.roles.destroy');
+
+    // Offline-Importable Firmware Management & Compliance Module (Section 7)
+    Route::get('/plugin/semaphore/firmware/report', [SemaphoreFirmwareController::class, 'report'])
+        ->name('semaphore.firmware.report');
+    Route::post('/plugin/semaphore/firmware/policies', [SemaphoreFirmwareController::class, 'store'])
+        ->name('semaphore.firmware.store');
+    Route::post('/plugin/semaphore/firmware/import', [SemaphoreFirmwareController::class, 'import'])
+        ->name('semaphore.firmware.import');
+    Route::get('/plugin/semaphore/firmware/export', [SemaphoreFirmwareController::class, 'export'])
+        ->name('semaphore.firmware.export');
+    Route::delete('/plugin/semaphore/firmware/policies/{policy}', [SemaphoreFirmwareController::class, 'destroy'])
+        ->whereNumber('policy')
+        ->name('semaphore.firmware.destroy');
 
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')
