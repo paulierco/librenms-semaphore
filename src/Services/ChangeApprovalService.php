@@ -230,6 +230,180 @@ class ChangeApprovalService
     }
 
     /**
+     * Distinguish ServiceNow ticket format validation from live verification that the change
+     * is approved, scheduled/implement, within its active change window, and authorized for
+     * the target devices.
+     *
+     * @param list<string> $targetHostnames
+     * @param ?callable(string,array<string,string>):array{status:int,body:string} $http Optional HTTP transport for testing
+     * @return array{
+     *   ticket:string,
+     *   format_valid:bool,
+     *   live_verification_performed:bool,
+     *   verified:bool,
+     *   approval:string,
+     *   state:string,
+     *   in_window:bool,
+     *   devices_authorized:bool,
+     *   reason:string
+     * }
+     */
+    public static function verifyServiceNowTicket(
+        string $changeTicket,
+        array $targetHostnames = [],
+        ?int $nowTs = null,
+        ?callable $http = null,
+        ?string $overrideUrl = null,
+        ?string $overrideToken = null,
+    ): array {
+        $ticket = strtoupper(trim($changeTicket));
+        $regex = function_exists('config')
+            ? (string) config('semaphore.servicenow_ticket_regex', '/\ACHG[0-9]{6,10}\z/i')
+            : '/\ACHG[0-9]{6,10}\z/i';
+        $formatValid = $ticket !== '' && (bool) @preg_match($regex, $ticket);
+        if (! $formatValid) {
+            return [
+                'ticket' => $ticket,
+                'format_valid' => false,
+                'live_verification_performed' => false,
+                'verified' => false,
+                'approval' => 'unknown',
+                'state' => 'unknown',
+                'in_window' => false,
+                'devices_authorized' => false,
+                'reason' => "Ticket '{$ticket}' does not match required ServiceNow change format.",
+            ];
+        }
+
+        $baseUrl = rtrim((string) ($overrideUrl ?? (function_exists('config') ? config('semaphore.servicenow_url', '') : '')), '/');
+        $token = trim((string) ($overrideToken ?? (function_exists('config') ? config('semaphore.servicenow_token', '') : '')));
+        if ($baseUrl === '' || $token === '') {
+            return [
+                'ticket' => $ticket,
+                'format_valid' => true,
+                'live_verification_performed' => false,
+                'verified' => false,
+                'approval' => 'unverified',
+                'state' => 'unverified',
+                'in_window' => false,
+                'devices_authorized' => false,
+                'reason' => 'Format is valid, but live ServiceNow verification is not configured (set SEMAPHORE_SERVICENOW_URL and SEMAPHORE_SERVICENOW_TOKEN).',
+            ];
+        }
+
+        $queryUrl = $baseUrl.'/api/now/table/change_request?'.http_build_query([
+            'sysparm_query' => 'number='.$ticket,
+            'sysparm_fields' => 'sys_id,number,approval,state,start_date,end_date,cmdb_ci,short_description,u_affected_devices',
+            'sysparm_display_value' => 'true',
+            'sysparm_limit' => '1',
+        ]);
+
+        if ($http !== null) {
+            $resp = $http($queryUrl, ['Authorization' => "Bearer {$token}"]);
+        } else {
+            try {
+                $r = Http::acceptJson()->withToken($token)->timeout(8)->get($queryUrl);
+                $resp = ['status' => $r->status(), 'body' => (string) $r->body()];
+            } catch (\Throwable) {
+                $resp = ['status' => 0, 'body' => ''];
+            }
+        }
+
+        if ($resp['status'] < 200 || $resp['status'] >= 300) {
+            return [
+                'ticket' => $ticket,
+                'format_valid' => true,
+                'live_verification_performed' => true,
+                'verified' => false,
+                'approval' => 'unavailable',
+                'state' => 'unavailable',
+                'in_window' => false,
+                'devices_authorized' => false,
+                'reason' => "ServiceNow API unavailable (HTTP {$resp['status']}) — failing closed.",
+            ];
+        }
+
+        $decoded = json_decode($resp['body'], true);
+        $rec = is_array($decoded['result'] ?? null) ? ($decoded['result'][0] ?? null) : null;
+        if (! is_array($rec)) {
+            return [
+                'ticket' => $ticket,
+                'format_valid' => true,
+                'live_verification_performed' => true,
+                'verified' => false,
+                'approval' => 'not_found',
+                'state' => 'not_found',
+                'in_window' => false,
+                'devices_authorized' => false,
+                'reason' => "Change ticket '{$ticket}' was not found in ServiceNow.",
+            ];
+        }
+
+        $approval = strtolower(trim((string) ($rec['approval'] ?? '')));
+        $state = strtolower(trim((string) ($rec['state'] ?? '')));
+        $isApproved = $approval === 'approved';
+        $isScheduled = in_array($state, ['-2', '-1', 'scheduled', 'implement'], true);
+
+        $ts = $nowTs ?? time();
+        $startRaw = trim((string) ($rec['start_date'] ?? ''));
+        $endRaw = trim((string) ($rec['end_date'] ?? ''));
+        $inWindow = true;
+        if ($startRaw !== '' && ($sTs = strtotime($startRaw)) !== false && $ts < $sTs) {
+            $inWindow = false;
+        }
+        if ($endRaw !== '' && ($eTs = strtotime($endRaw)) !== false && $ts > $eTs) {
+            $inWindow = false;
+        }
+
+        // Verify target devices are authorized by the change ticket when CI scope is specified
+        $ciScope = strtolower(trim(implode(' ', [
+            is_array($rec['cmdb_ci'] ?? null) ? (string) ($rec['cmdb_ci']['display_value'] ?? '') : (string) ($rec['cmdb_ci'] ?? ''),
+            (string) ($rec['u_affected_devices'] ?? ''),
+        ])));
+        $devicesAuthorized = true;
+        $unauthorized = [];
+        if ($ciScope !== '' && $targetHostnames !== []) {
+            foreach ($targetHostnames as $hn) {
+                $cleanHn = strtolower(trim($hn));
+                if ($cleanHn !== '' && ! str_contains($ciScope, $cleanHn)) {
+                    $devicesAuthorized = false;
+                    $unauthorized[] = $hn;
+                }
+            }
+        }
+
+        $reasons = [];
+        if (! $isApproved) {
+            $reasons[] = "approval is '{$approval}' (must be 'approved')";
+        }
+        if (! $isScheduled) {
+            $reasons[] = "state is '{$state}' (must be Scheduled or Implement)";
+        }
+        if (! $inWindow) {
+            $reasons[] = "current time is outside scheduled window ({$startRaw} to {$endRaw})";
+        }
+        if (! $devicesAuthorized) {
+            $reasons[] = 'target device(s) not listed in change CI scope: '.implode(', ', $unauthorized);
+        }
+
+        $verified = $isApproved && $isScheduled && $inWindow && $devicesAuthorized;
+
+        return [
+            'ticket' => $ticket,
+            'format_valid' => true,
+            'live_verification_performed' => true,
+            'verified' => $verified,
+            'approval' => $approval ?: 'unknown',
+            'state' => $state ?: 'unknown',
+            'in_window' => $inWindow,
+            'devices_authorized' => $devicesAuthorized,
+            'reason' => $verified
+                ? "ServiceNow change {$ticket} is approved, active in window, and authorized for target devices."
+                : "ServiceNow verification failed for {$ticket}: ".implode('; ', $reasons).'.',
+        ];
+    }
+
+    /**
      * Optionally post an execution summary work note back to ServiceNow Change Management.
      */
     public function notifyServiceNow(string $changeTicket, string $summary): bool

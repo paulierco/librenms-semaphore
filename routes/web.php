@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Route;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreApprovalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreCalendarController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreComplianceController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreEcosystemController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreFirmwareController;
@@ -156,6 +157,22 @@ Route::middleware(['web', 'auth'])->group(function (): void {
         ->name('semaphore.tasks.evidence');
     Route::post('/plugin/semaphore/ai/proposals', [SemaphoreEcosystemController::class, 'createAiProposal'])
         ->name('semaphore.ai.proposals.create');
+
+    // Configuration Compliance (4.1), Per-Port Automation (4.2), Live ServiceNow Verify, Prometheus Metrics & Change Reports
+    Route::get('/plugin/semaphore/compliance/report', [SemaphoreComplianceController::class, 'report'])
+        ->name('semaphore.compliance.report');
+    Route::post('/plugin/semaphore/compliance/ingest/{task}', [SemaphoreComplianceController::class, 'ingestAuditTask'])
+        ->whereNumber('task')
+        ->name('semaphore.compliance.ingest');
+    Route::post('/plugin/semaphore/device/{device}/port/{port}/run', [SemaphoreComplianceController::class, 'runPortAction'])
+        ->whereNumber(['device', 'port'])
+        ->name('semaphore.port.run');
+    Route::post('/plugin/semaphore/servicenow/verify', [SemaphoreComplianceController::class, 'verifyServiceNow'])
+        ->name('semaphore.servicenow.verify');
+    Route::get('/plugin/semaphore/metrics', [SemaphoreComplianceController::class, 'metrics'])
+        ->name('semaphore.metrics');
+    Route::get('/plugin/semaphore/reports/changes', [SemaphoreComplianceController::class, 'changeReport'])
+        ->name('semaphore.reports.changes');
 
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')

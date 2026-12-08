@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.27.0
+
+### Configuration Compliance, Per-Port Automation, Live ServiceNow Verification, Prometheus Metrics & Change Reports
+- **Network Configuration Compliance Engine (4.1):** Added `semaphore_config_compliance` migration, `ConfigComplianceService`, and `SemaphoreComplianceController` (`GET /plugin/semaphore/compliance/report`, `POST /plugin/semaphore/compliance/ingest/{task}`) tracking fleet & per-rule compliance across NTP, Syslog, RADIUS, TACACS+, SNMPv3, 802.1X, MAC auth, LLDP, Loop protection, Management ACLs, VLAN trunks, and STP.
+- **Per-Port Automation with Infrastructure Protection (4.2):** Added `PortAutomationService` (`POST /plugin/semaphore/device/{device}/port/{port}/run`) supporting diagnostics, transceiver/cable tests, 802.1X, auth reset, PoE reset, VLAN change, and port toggle while strictly protecting uplinks, trunks, LACP/Port-Channel members, LLDP neighbor links, and management interfaces from unsafe modifications.
+- **Live ServiceNow Approval Verification:** Added `ChangeApprovalService::verifyServiceNowTicket()` (`POST /plugin/semaphore/servicenow/verify`) explicitly distinguishing regex format validation from live ServiceNow verification (approval state, Scheduled/Implement lifecycle, active change window `[start_date, end_date]`, and target CI authorization).
+- **Prometheus Metrics Endpoint:** Added `GET /plugin/semaphore/metrics` exposing `librenms_semaphore_runs_total`, `librenms_semaphore_rollouts_total`, `librenms_semaphore_device_locks_active`, and `librenms_semaphore_firmware_policies_total` in Prometheus text exposition format.
+- **CSV & Printable HTML/PDF Change Audit Reports:** Added `GET /plugin/semaphore/reports/changes?format=csv|html|json` with spreadsheet formula-injection protection and print-to-PDF styling.
+
 ## v0.26.0
 
 ### Cross-Plugin Ecosystem Integration & Human-in-the-Loop AI Proposals (Section 5)
