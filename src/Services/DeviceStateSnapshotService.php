@@ -33,16 +33,30 @@ class DeviceStateSnapshotService
                 continue;
             }
             $ids[] = $id;
+            $lastPolled = isset($dev->last_polled) && trim((string) $dev->last_polled) !== ''
+                ? trim((string) $dev->last_polled)
+                : null;
+            $pollAgeMins = null;
+            if ($lastPolled !== null && ($ts = strtotime($lastPolled)) !== false) {
+                $pollAgeMins = round(max(0.0, (time() - $ts) / 60.0), 1);
+            }
             $byId[$id] = [
                 'device_id' => $id,
                 'hostname' => (string) ($dev->hostname ?? "device-{$id}"),
                 'os' => trim((string) ($dev->os ?? '')),
                 'snmp_reachable' => ((int) ($dev->status ?? 0) === 1) && empty($dev->disabled),
+                'last_polled' => $lastPolled,
+                'poll_age_minutes' => $pollAgeMins,
                 'firmware' => trim((string) ($dev->version ?? '')),
                 'active_interfaces' => 0,
                 'lldp_neighbors' => 0,
                 'lacp_members' => 0,
+                'lacp_down' => 0,
                 'cpu_percent' => null,
+                'memory_percent' => null,
+                'psu_total' => 0,
+                'psu_failed' => 0,
+                'stack_members' => 0,
                 'critical_alerts' => 0,
                 'min_free_storage_pct' => null,
                 'captured_at' => gmdate('c'),
@@ -180,6 +194,67 @@ class DeviceStateSnapshotService
         } catch (\Throwable) {
         }
 
+        // Average memory utilization per device (4.4)
+        try {
+            if (Schema::hasTable('mempools')) {
+                $rows = DB::table('mempools')
+                    ->selectRaw('device_id, AVG(mempool_perc) AS avg_mem')
+                    ->whereIn('device_id', $ids)
+                    ->groupBy('device_id')
+                    ->get();
+                foreach ($rows as $r) {
+                    $did = (int) $r->device_id;
+                    if (isset($byId[$did]) && $r->avg_mem !== null) {
+                        $byId[$did]['memory_percent'] = round((float) $r->avg_mem, 1);
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        // Power supply redundancy & failed PSU sensors (4.4)
+        try {
+            if (Schema::hasTable('sensors')) {
+                $rows = DB::table('sensors')
+                    ->selectRaw('device_id, COUNT(*) AS total_psu, SUM(CASE WHEN sensor_alert = 1 THEN 1 ELSE 0 END) AS failed_psu')
+                    ->whereIn('device_id', $ids)
+                    ->where('sensor_class', 'state')
+                    ->where(static function ($q): void {
+                        $q->where('sensor_descr', 'like', '%power%')
+                            ->orWhere('sensor_descr', 'like', '%psu%');
+                    })
+                    ->groupBy('device_id')
+                    ->get();
+                foreach ($rows as $r) {
+                    $did = (int) $r->device_id;
+                    if (isset($byId[$did])) {
+                        $byId[$did]['psu_total'] = (int) $r->total_psu;
+                        $byId[$did]['psu_failed'] = (int) $r->failed_psu;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        // Stack / Virtual Chassis member count (Cisco stack / Alcatel-Lucent VC — 4.4)
+        try {
+            if (Schema::hasTable('entPhysical')) {
+                $rows = DB::table('entPhysical')
+                    ->selectRaw('device_id, COUNT(*) AS cnt')
+                    ->whereIn('device_id', $ids)
+                    ->whereIn('entPhysicalClass', ['stack', 'chassis'])
+                    ->groupBy('device_id')
+                    ->get();
+                foreach ($rows as $r) {
+                    $did = (int) $r->device_id;
+                    if (isset($byId[$did])) {
+                        $byId[$did]['stack_members'] = (int) $r->cnt;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+
         return $byId;
     }
 
@@ -208,6 +283,8 @@ class DeviceStateSnapshotService
     {
         $maxCpu = (float) ($thresholds['maxCpuPercent'] ?? 85.0);
         $maxCpuDelta = (float) ($thresholds['maxCpuDelta'] ?? 25.0);
+        $maxMem = (float) ($thresholds['maxMemoryPercent'] ?? 90.0);
+        $expectedFirmware = trim((string) ($thresholds['expectedFirmware'] ?? ''));
 
         $deviceResults = [];
         $totalChecks = 0;
@@ -238,15 +315,35 @@ class DeviceStateSnapshotService
                 'status' => $aSnmp ? 'pass' : 'fail',
             ];
 
-            // 2. Firmware version
+            // 1b. Fresh LibreNMS poll guard (4.5): detect stale pre-reboot data
+            $bPoll = trim((string) ($before['last_polled'] ?? ''));
+            $aPoll = trim((string) ($after['last_polled'] ?? ''));
+            if ($bPoll !== '' && $aPoll !== '') {
+                $bTs = strtotime($bPoll);
+                $aTs = strtotime($aPoll);
+                $isFresh = ($bTs !== false && $aTs !== false) ? ($aTs > $bTs) : ($aPoll !== $bPoll);
+                $metrics[] = [
+                    'key' => 'fresh_poll',
+                    'label' => 'Fresh LibreNMS poll',
+                    'before' => $bPoll,
+                    'after' => $aPoll,
+                    'status' => $isFresh ? 'pass' : 'fail',
+                ];
+            }
+
+            // 2. Firmware version (with optional expected-firmware verification — 4.5)
             $bFw = trim((string) ($before['firmware'] ?? '')) ?: '—';
             $aFw = trim((string) ($after['firmware'] ?? '')) ?: '—';
+            $fwStatus = ($aFw !== '—') ? 'pass' : 'info';
+            if ($expectedFirmware !== '') {
+                $fwStatus = ($aFw !== '—' && strcasecmp($aFw, $expectedFirmware) === 0) ? 'pass' : 'fail';
+            }
             $metrics[] = [
                 'key' => 'firmware',
-                'label' => 'Firmware',
+                'label' => $expectedFirmware !== '' ? "Firmware (expected {$expectedFirmware})" : 'Firmware',
                 'before' => $bFw,
                 'after' => $aFw,
-                'status' => ($aFw !== '—') ? 'pass' : 'info',
+                'status' => $fwStatus,
             ];
 
             // 3. Active interfaces
@@ -295,6 +392,32 @@ class DeviceStateSnapshotService
                     'before' => $bCpu !== null ? round($bCpu, 1).'%' : '—',
                     'after' => $aCpu !== null ? round($aCpu, 1).'%' : '—',
                     'status' => $cpuOk ? 'pass' : 'fail',
+                ];
+            }
+
+            // 6b. Memory utilization (4.5)
+            $bMem = isset($before['memory_percent']) && is_numeric($before['memory_percent']) ? (float) $before['memory_percent'] : null;
+            $aMem = isset($after['memory_percent']) && is_numeric($after['memory_percent']) ? (float) $after['memory_percent'] : null;
+            if ($bMem !== null || $aMem !== null) {
+                $metrics[] = [
+                    'key' => 'memory_percent',
+                    'label' => 'Memory utilization',
+                    'before' => $bMem !== null ? round($bMem, 1).'%' : '—',
+                    'after' => $aMem !== null ? round($aMem, 1).'%' : '—',
+                    'status' => ($aMem === null || $aMem <= $maxMem) ? 'pass' : 'fail',
+                ];
+            }
+
+            // 6c. Stack / Virtual Chassis member recovery (4.5)
+            $bStack = (int) ($before['stack_members'] ?? 0);
+            $aStack = (int) ($after['stack_members'] ?? 0);
+            if ($bStack > 1 || $aStack > 1) {
+                $metrics[] = [
+                    'key' => 'stack_members',
+                    'label' => 'Stack / VC members',
+                    'before' => (string) $bStack,
+                    'after' => (string) $aStack,
+                    'status' => $aStack >= $bStack ? 'pass' : 'fail',
                 ];
             }
 

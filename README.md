@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.23.0`)
+## Features (up to `v0.24.0`)
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -103,7 +103,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.23.0
+./lnms plugin:add community/librenms-semaphore 0.24.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -162,6 +162,10 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_SERVICENOW_TOKEN` | Empty | Optional ServiceNow API bearer token |
 | `SEMAPHORE_SERVICENOW_TICKET_REGEX` | `/\ACHG[0-9]{6,10}\z/i` | Regular expression validating change ticket numbers |
 | `SEMAPHORE_LOCK_TTL_SECONDS` | `1800` | Renewable device execution reservation lease TTL in seconds (clamped `60–7200`, default 30m) |
+| `SEMAPHORE_OXIDIZED_URL` | Empty | Optional Oxidized REST API URL (falls back to LibreNMS's native `oxidized.url` when enabled) |
+| `SEMAPHORE_OXIDIZED_AUTO_BACKUP` | `false` | Automatically trigger pre-change and post-change Oxidized backups for non-dry-run tasks |
+| `SEMAPHORE_OXIDIZED_MAX_AGE_HOURS` | `24` | Maximum allowed Oxidized backup age in hours for Pre-flight backup freshness checks |
+| `SEMAPHORE_PREFLIGHT_MAX_POLL_AGE_MINUTES` | `15` | Maximum allowed LibreNMS SNMP poll age in minutes for Pre-flight SNMP freshness checks |
 
 ## Dynamic Inventory Setup (Optional)
 

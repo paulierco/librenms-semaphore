@@ -63,7 +63,7 @@ class RunRecordStore
             } else {
                 // Zero-friction schema upgrade for existing v0.12-v0.19 installations.
                 Schema::table(self::TABLE, static function (Blueprint $table): void {
-                    foreach (['before_snapshot', 'after_snapshot', 'validation_result'] as $jsonCol) {
+                    foreach (['before_snapshot', 'after_snapshot', 'validation_result', 'device_results', 'oxidized_revisions'] as $jsonCol) {
                         if (! Schema::hasColumn(self::TABLE, $jsonCol)) {
                             $table->json($jsonCol)->nullable();
                         }
@@ -264,6 +264,36 @@ class RunRecordStore
         }
     }
 
+    /** @param array<string,mixed> $deviceResults */
+    public function saveDeviceResults(int $recordId, array $deviceResults): void
+    {
+        if ($recordId <= 0 || ! $this->ensureTable()) {
+            return;
+        }
+        try {
+            DB::table(self::TABLE)->where('id', $recordId)->update([
+                'device_results' => json_encode($deviceResults, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'updated_at' => now(),
+            ]);
+        } catch (\Throwable) {
+        }
+    }
+
+    /** @param array<string,mixed> $oxidizedRevisions */
+    public function saveOxidizedRevisions(int $recordId, array $oxidizedRevisions): void
+    {
+        if ($recordId <= 0 || ! $this->ensureTable()) {
+            return;
+        }
+        try {
+            DB::table(self::TABLE)->where('id', $recordId)->update([
+                'oxidized_revisions' => json_encode($oxidizedRevisions, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'updated_at' => now(),
+            ]);
+        } catch (\Throwable) {
+        }
+    }
+
     /** @return ?array{id:int,project_id:int,task_id:?int,template_id:int,user_id:int,username:string,device_ids:list<int>,maintenance_schedule_id:?int,status:string} */
     public function findByTask(int $projectId, int $taskId): ?array
     {
@@ -332,6 +362,8 @@ class RunRecordStore
         $before = is_string($row->before_snapshot ?? null) ? json_decode($row->before_snapshot, true) : null;
         $after = is_string($row->after_snapshot ?? null) ? json_decode($row->after_snapshot, true) : null;
         $validation = is_string($row->validation_result ?? null) ? json_decode($row->validation_result, true) : null;
+        $devResults = is_string($row->device_results ?? null) ? json_decode($row->device_results, true) : null;
+        $oxRevs = is_string($row->oxidized_revisions ?? null) ? json_decode($row->oxidized_revisions, true) : null;
 
         return [
             'id' => (int) ($row->id ?? 0),
@@ -356,6 +388,8 @@ class RunRecordStore
             'before_snapshot' => is_array($before) ? $before : null,
             'after_snapshot' => is_array($after) ? $after : null,
             'validation_result' => is_array($validation) ? $validation : null,
+            'device_results' => is_array($devResults) ? $devResults : null,
+            'oxidized_revisions' => is_array($oxRevs) ? $oxRevs : null,
             'created_at' => (string) ($row->created_at ?? ''),
         ];
     }

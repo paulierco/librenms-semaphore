@@ -23,9 +23,11 @@ use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\ExecutionOrchestrator;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
+use LibreNMS\Plugins\Semaphore\Services\OxidizedService;
 use LibreNMS\Plugins\Semaphore\Services\PreflightService;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
+use LibreNMS\Plugins\Semaphore\Services\StructuredResultService;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
 use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
@@ -647,7 +649,7 @@ final class SemaphoreTaskController
                 return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
             }
             $selectedFilter = $parsedIds !== null ? array_fill_keys($parsedIds, true) : null;
-            foreach ($group->devices()->get(['devices.device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']) as $dev) {
+            foreach ($group->devices()->get(['devices.device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']) as $dev) {
                 if (! Gate::forUser($user)->allows('update', $dev)) {
                     continue;
                 }
@@ -662,7 +664,7 @@ final class SemaphoreTaskController
             } catch (InvalidArgumentException $e) {
                 return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
             }
-            foreach (Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']) as $dev) {
+            foreach (Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']) as $dev) {
                 if (Gate::forUser($user)->allows('update', $dev)) {
                     $deviceModels[] = $dev;
                 }
@@ -695,6 +697,18 @@ final class SemaphoreTaskController
             }
 
             $captured = $snapshots->captureForDevices($deviceModels);
+            $oxidized = new OxidizedService();
+            if ($oxidized->isEnabled() && count($deviceModels) <= 25) {
+                $maxAge = max(1, (int) config('semaphore.oxidized_max_age_hours', 24));
+                foreach ($deviceModels as $dm) {
+                    $did = (int) $dm->device_id;
+                    $fresh = $oxidized->checkBackupFreshness((string) $dm->hostname, $maxAge);
+                    if (isset($captured[$did])) {
+                        $captured[$did]['oxidized_fresh'] = $fresh['fresh'];
+                        $captured[$did]['oxidized_status'] = $fresh['status'];
+                    }
+                }
+            }
             $recent = $service->recentTasks([$template], 40, $proj);
             $required = PreflightService::requiredChecksForTemplate($templateId, (bool) $template['requiresConfirm']);
             $report = PreflightService::evaluate($targets, $captured, $recent, $required, $maintMinutes, 10.0, $includeSsh);
@@ -740,17 +754,277 @@ final class SemaphoreTaskController
             $deviceIds = $runRec['device_ids'];
             $devices = Device::query()
                 ->whereIn('device_id', $deviceIds)
-                ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']);
+                ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']);
 
             $after = $snapshots->captureForDevices($devices);
-            $diff = DeviceStateSnapshotService::compareSnapshots($runRec['before_snapshot'], $after);
+            $thresholds = [];
+            $expFw = is_string($request->input('expected_firmware')) ? trim($request->input('expected_firmware')) : '';
+            if ($expFw !== '') {
+                $thresholds['expectedFirmware'] = $expFw;
+            }
+            $diff = DeviceStateSnapshotService::compareSnapshots($runRec['before_snapshot'], $after, $thresholds);
             $runs->saveValidation((int) $runRec['id'], $after, $diff);
+
+            // 4.6 Post-change Oxidized backup & revision recording when enabled
+            $oxidized = new OxidizedService();
+            if ($oxidized->isEnabled() && count($devices) <= 25) {
+                $revs = is_array($runRec['oxidized_revisions'] ?? null) ? $runRec['oxidized_revisions'] : [];
+                $autoBak = (bool) config('semaphore.oxidized_auto_backup', false);
+                $actor = (string) ($request->user()?->username ?: 'user');
+                foreach ($devices as $dm) {
+                    $hn = (string) $dm->hostname;
+                    if ($autoBak) {
+                        $oxidized->triggerBackup($hn, "Post-change backup after Semaphore task #{$task}", $actor);
+                    }
+                    $latest = $oxidized->latestRevision($hn);
+                    if ($latest !== null) {
+                        $revs[$hn] = [
+                            'before' => $revs[$hn]['before'] ?? null,
+                            'after' => $latest['oid'],
+                        ];
+                    }
+                }
+                if ($revs !== []) {
+                    $runs->saveOxidizedRevisions((int) $runRec['id'], $revs);
+                }
+            }
 
             return response()->json(['ok' => true, 'validation' => $diff]);
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
             return ErrorSanitizer::json($e, 'Post-flight validation failed.', 502, ['action' => 'validateTask', 'task_id' => $task]);
+        }
+    }
+
+    /**
+     * 4.3 Structured per-device JSON results (parsed from LIBRENMS_SEMAPHORE_RESULT markers
+     * or Ansible PLAY RECAP + enriched with LibreNMS before/after snapshots & validation).
+     */
+    public function results(
+        int $task,
+        Request $request,
+        TaskService $service,
+        TaskAuthorizationService $taskAuth,
+        RunRecordStore $runs,
+    ): JsonResponse {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('viewAny', Device::class);
+
+        try {
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $data = $service->taskWithOutput($task, $proj, 0);
+            if (! $taskAuth->canViewTask($request->user(), $data['task'])) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to view results for this task.'], 403);
+            }
+
+            $runRec = $runs->findByTask($proj, $task);
+            $knownDevices = [];
+            if ($runRec !== null && $runRec['device_ids'] !== []) {
+                foreach (Device::query()->whereIn('device_id', $runRec['device_ids'])->get(['device_id', 'hostname', 'ip']) as $d) {
+                    $knownDevices[] = [
+                        'device_id' => (int) $d->device_id,
+                        'hostname' => (string) $d->hostname,
+                        'target' => SemaphorePolicy::deviceTarget($d) ?? (string) $d->hostname,
+                    ];
+                }
+            }
+
+            $structured = StructuredResultService::buildFromTaskOutput(
+                (string) ($data['output'] ?? ''),
+                $knownDevices,
+                $runRec['before_snapshot'] ?? null,
+                $runRec['after_snapshot'] ?? null,
+                $runRec['validation_result'] ?? null
+            );
+
+            if ($runRec !== null && ! empty($data['terminal'])) {
+                $runs->saveDeviceResults((int) $runRec['id'], $structured);
+            }
+
+            return response()->json([
+                'ok' => true,
+                'task_id' => $task,
+                'run_uuid' => $runRec['run_uuid'] ?? null,
+                'oxidized_revisions' => $runRec['oxidized_revisions'] ?? null,
+            ] + $structured);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to build structured task results.', 502, ['action' => 'results', 'task_id' => $task]);
+        }
+    }
+
+    /**
+     * 4.3 Retry ONLY the failed or unreachable devices from a previous task.
+     */
+    public function retryFailed(
+        int $task,
+        Request $request,
+        TaskService $service,
+        TaskAuthorizationService $taskAuth,
+        MaintenanceService $maintenance,
+        RunRecordStore $runs,
+    ): JsonResponse {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return response()->json(['ok' => false, 'error' => 'Semaphore plugin is currently in Read-Only Mode.'], 423);
+        }
+        Gate::authorize('update', Device::class);
+
+        try {
+            $user = $request->user();
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $data = $service->taskWithOutput($task, $proj, 0);
+            if (! $taskAuth->canViewTask($user, $data['task'])) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to inspect this task.'], 403);
+            }
+
+            $runRec = $runs->findByTask($proj, $task);
+            $templateId = (int) ($runRec['template_id'] ?? ($data['task']['template_id'] ?? 0));
+            $template = $this->findTemplate($service, $templateId, $proj);
+
+            $knownDevices = [];
+            if ($runRec !== null && $runRec['device_ids'] !== []) {
+                foreach (Device::query()->whereIn('device_id', $runRec['device_ids'])->get(['device_id', 'hostname', 'ip']) as $d) {
+                    $knownDevices[] = [
+                        'device_id' => (int) $d->device_id,
+                        'hostname' => (string) $d->hostname,
+                        'target' => SemaphorePolicy::deviceTarget($d) ?? (string) $d->hostname,
+                    ];
+                }
+            }
+
+            $structured = StructuredResultService::buildFromTaskOutput((string) ($data['output'] ?? ''), $knownDevices);
+            $failedIds = $structured['failedDeviceIds'];
+            if ($failedIds === []) {
+                return response()->json(['ok' => false, 'error' => 'No failed or unreachable devices were found in this task to retry.'], 422);
+            }
+
+            $targets = [];
+            $authorizedIds = [];
+            foreach (Device::query()->hasAccess($user)->whereIn('device_id', $failedIds)->get(['device_id', 'hostname', 'ip']) as $d) {
+                if (! Gate::forUser($user)->allows('update', $d)) {
+                    continue;
+                }
+                $tgt = SemaphorePolicy::deviceTarget($d);
+                if ($tgt !== null) {
+                    $targets[] = $tgt;
+                    $authorizedIds[] = (int) $d->device_id;
+                }
+            }
+            if ($targets === []) {
+                return response()->json(['ok' => false, 'error' => 'You do not have update permission on any of the failed devices.'], 403);
+            }
+
+            $username = (string) ($user?->username ?: 'user');
+            $userId = (int) ($user?->user_id ?? 0);
+            $maintMins = SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+
+            $exec = $this->executeWithMaintenance(
+                $service,
+                $maintenance,
+                $runs,
+                $proj,
+                $template,
+                $targets,
+                $authorizedIds,
+                $authorizedIds,
+                $maintMins,
+                $userId,
+                $username,
+                false,
+                false,
+                "Retry failed devices from task #{$task}",
+                "retry-failed #{$task} ({$this->pluralHosts(count($targets))})",
+                false,
+                null,
+                null,
+                $runRec['git_ref'] ?? null,
+                [],
+                null
+            );
+            if ($exec['errorResponse'] !== null) {
+                return $exec['errorResponse'];
+            }
+
+            AuditLogger::recordTrigger($username, (string) $template['name'], (int) $exec['task']['id'], false, null, "retry-failed #{$task}", count($targets));
+
+            return response()->json([
+                'ok' => true,
+                'task' => $exec['task'],
+                'retriedDeviceIds' => $authorizedIds,
+                'hostCount' => count($targets),
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Retry of failed devices failed.', 502, ['action' => 'retryFailed', 'task_id' => $task]);
+        }
+    }
+
+    /**
+     * 4.6 One-click Oxidized configuration diff between baseline and post-change revision.
+     */
+    public function oxidizedDiff(
+        int $task,
+        Request $request,
+        TaskService $service,
+        TaskAuthorizationService $taskAuth,
+        RunRecordStore $runs,
+    ): JsonResponse {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('viewAny', Device::class);
+
+        try {
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $meta = $service->taskMetadata($task, $proj);
+            if (! $taskAuth->canViewTask($request->user(), $meta)) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to view config diffs for this task.'], 403);
+            }
+
+            $oxidized = new OxidizedService();
+            if (! $oxidized->isEnabled()) {
+                return response()->json(['ok' => false, 'error' => 'Oxidized integration is not configured (set SEMAPHORE_OXIDIZED_URL or enable Oxidized in LibreNMS).'], 422);
+            }
+
+            $runRec = $runs->findByTask($proj, $task);
+            $revs = is_array($runRec['oxidized_revisions'] ?? null) ? $runRec['oxidized_revisions'] : [];
+            $host = trim((string) $request->query('hostname', ''));
+            if ($host === '' && $revs !== []) {
+                $host = (string) array_key_first($revs);
+            }
+            if ($host === '' || ! isset($revs[$host])) {
+                return response()->json(['ok' => false, 'error' => 'No Oxidized baseline revision was recorded for this device/task.'], 404);
+            }
+
+            $fromOid = trim((string) ($revs[$host]['before'] ?? ''));
+            $toOid = trim((string) ($revs[$host]['after'] ?? ''));
+            if ($toOid === '') {
+                $latest = $oxidized->latestRevision($host);
+                $toOid = $latest['oid'] ?? '';
+            }
+            if ($fromOid === '' || $toOid === '') {
+                return response()->json(['ok' => false, 'error' => 'Both before and after Oxidized revisions are required to compute a diff.'], 422);
+            }
+            if ($fromOid === $toOid) {
+                return response()->json(['ok' => true, 'hostname' => $host, 'from' => $fromOid, 'to' => $toOid, 'changed' => false, 'diff' => '']);
+            }
+
+            $diff = $oxidized->getDiff($host, $fromOid, $toOid);
+
+            return response()->json([
+                'ok' => true,
+                'hostname' => $host,
+                'from' => $fromOid,
+                'to' => $toOid,
+                'changed' => $diff !== null && trim($diff) !== '',
+                'diff' => $diff ?? '',
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to fetch Oxidized configuration diff.', 502, ['action' => 'oxidizedDiff', 'task_id' => $task]);
         }
     }
 

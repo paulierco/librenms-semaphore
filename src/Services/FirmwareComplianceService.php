@@ -43,12 +43,39 @@ final class FirmwareComplianceService
             throw new InvalidArgumentException('Image SHA-256 checksum must be a 64-character hex string.');
         }
 
+        $parseDate = static function (mixed $raw, string $field): ?string {
+            $s = trim((string) ($raw ?? ''));
+            if ($s === '') {
+                return null;
+            }
+            if (! preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $s)) {
+                throw new InvalidArgumentException("{$field} must use YYYY-MM-DD format.");
+            }
+
+            return $s;
+        };
+
+        $severity = strtolower(trim((string) ($input['cve_severity'] ?? 'none')));
+        if (! in_array($severity, ['none', 'low', 'medium', 'high', 'critical'], true)) {
+            $severity = 'none';
+        }
+
         return [
             'os' => $os,
             'platform_label' => trim((string) ($input['platform_label'] ?? '')) ?: strtoupper($os),
             'model_pattern' => $model,
             'approved_version' => $approved,
             'min_supported_version' => $minSupported,
+            'approved_branches' => trim((string) ($input['approved_branches'] ?? '')),
+            'prohibited_versions' => trim((string) ($input['prohibited_versions'] ?? '')),
+            'end_of_sale_date' => $parseDate($input['end_of_sale_date'] ?? null, 'end_of_sale_date'),
+            'end_of_support_date' => $parseDate($input['end_of_support_date'] ?? null, 'end_of_support_date'),
+            'end_of_security_date' => $parseDate($input['end_of_security_date'] ?? null, 'end_of_security_date'),
+            'cve_severity' => $severity,
+            'required_intermediate_version' => trim((string) ($input['required_intermediate_version'] ?? '')),
+            'min_bootloader_version' => trim((string) ($input['min_bootloader_version'] ?? '')),
+            'local_image_location' => trim((string) ($input['local_image_location'] ?? '')),
+            'checksum_verified' => ! empty($input['checksum_verified']) && ! in_array(strtolower((string) $input['checksum_verified']), ['0', 'false', 'no'], true),
             'image_filename' => trim((string) ($input['image_filename'] ?? '')),
             'image_sha256' => $sha,
             'cve_notes' => trim((string) ($input['cve_notes'] ?? '')),
@@ -168,6 +195,8 @@ final class FirmwareComplianceService
             }
 
             if (in_array($status, [self::STATUS_UPGRADE_RECOMMENDED, self::STATUS_UNAPPROVED, self::STATUS_UNSUPPORTED], true)) {
+                $upgradePath = self::buildUpgradePath($ver, $policy, $os);
+                $lifecycleWarnings = self::evaluateLifecycleWarnings($policy);
                 $nonCompliant[] = [
                     'device_id' => (int) ($dev['device_id'] ?? 0),
                     'hostname' => (string) ($dev['hostname'] ?? ''),
@@ -178,7 +207,13 @@ final class FirmwareComplianceService
                     'approved_version' => (string) ($policy['approved_version'] ?? ''),
                     'min_supported_version' => (string) ($policy['min_supported_version'] ?? ''),
                     'status' => $status,
+                    'cve_severity' => (string) ($policy['cve_severity'] ?? 'none'),
                     'cve_notes' => (string) ($policy['cve_notes'] ?? ''),
+                    'upgrade_path' => $upgradePath,
+                    'min_bootloader_version' => (string) ($policy['min_bootloader_version'] ?? ''),
+                    'local_image_location' => (string) ($policy['local_image_location'] ?? ''),
+                    'checksum_verified' => ! empty($policy['checksum_verified']),
+                    'lifecycle_warnings' => $lifecycleWarnings,
                     'upgrade_template_id' => $policy['upgrade_template_id'] ?? null,
                 ];
             }
@@ -416,6 +451,66 @@ final class FirmwareComplianceService
         }
 
         return 0;
+    }
+
+    /**
+     * Compute multi-hop upgrade path when a required intermediate version is defined (4.7).
+     *
+     * @param ?array<string,mixed> $policy
+     * @return list<string>
+     */
+    public static function buildUpgradePath(string $currentVersion, ?array $policy, string $os = ''): array
+    {
+        if ($policy === null || trim($currentVersion) === '') {
+            return [];
+        }
+        $target = trim(explode(',', (string) ($policy['approved_version'] ?? ''))[0] ?? '');
+        if ($target === '') {
+            return [];
+        }
+        $inter = trim((string) ($policy['required_intermediate_version'] ?? ''));
+        $effOs = $os !== '' ? $os : (string) ($policy['os'] ?? '');
+        if ($inter !== '' && self::compareVendorVersions($effOs, $currentVersion, $inter) < 0) {
+            return [$currentVersion, $inter, $target];
+        }
+
+        return [$currentVersion, $target];
+    }
+
+    /**
+     * Evaluate vendor End-of-Sale / End-of-Support / End-of-Security lifecycle dates (4.7).
+     *
+     * @param ?array<string,mixed> $policy
+     * @return list<string>
+     */
+    public static function evaluateLifecycleWarnings(?array $policy, ?string $today = null): array
+    {
+        if ($policy === null) {
+            return [];
+        }
+        $nowStr = $today ?? gmdate('Y-m-d');
+        $nowTs = strtotime($nowStr) ?: time();
+        $warnThreshold = $nowTs + (180 * 86400);
+        $warnings = [];
+
+        $checks = [
+            'end_of_security_date' => 'End of Security Updates',
+            'end_of_support_date' => 'End of Support',
+            'end_of_sale_date' => 'End of Sale',
+        ];
+        foreach ($checks as $key => $label) {
+            $d = trim((string) ($policy[$key] ?? ''));
+            if ($d === '' || ($ts = strtotime($d)) === false) {
+                continue;
+            }
+            if ($ts <= $nowTs) {
+                $warnings[] = "{$label} reached ({$d})";
+            } elseif ($ts <= $warnThreshold) {
+                $warnings[] = "{$label} approaching ({$d})";
+            }
+        }
+
+        return $warnings;
     }
 
     /** Legacy normalized string helper (kept for backward compatibility). */

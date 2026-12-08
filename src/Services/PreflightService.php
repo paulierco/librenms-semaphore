@@ -19,8 +19,13 @@ class PreflightService
 {
     public const ALL_CHECKS = [
         'snmp_reachability',
+        'snmp_freshness',
         'ssh_reachability',
         'available_storage',
+        'cpu_memory',
+        'power_redundancy',
+        'stack_health',
+        'backup_freshness',
         'active_critical_alerts',
         'maintenance_coverage',
         'existing_automation_jobs',
@@ -29,10 +34,24 @@ class PreflightService
     public const ALIAS_MAP = [
         'snmp' => 'snmp_reachability',
         'snmp_reachability' => 'snmp_reachability',
+        'freshness' => 'snmp_freshness',
+        'snmp_freshness' => 'snmp_freshness',
         'ssh' => 'ssh_reachability',
         'ssh_reachability' => 'ssh_reachability',
         'storage' => 'available_storage',
         'available_storage' => 'available_storage',
+        'cpu' => 'cpu_memory',
+        'memory' => 'cpu_memory',
+        'cpu_memory' => 'cpu_memory',
+        'psu' => 'power_redundancy',
+        'power' => 'power_redundancy',
+        'power_redundancy' => 'power_redundancy',
+        'stack' => 'stack_health',
+        'vc' => 'stack_health',
+        'stack_health' => 'stack_health',
+        'backup' => 'backup_freshness',
+        'oxidized' => 'backup_freshness',
+        'backup_freshness' => 'backup_freshness',
         'alerts' => 'active_critical_alerts',
         'active_critical_alerts' => 'active_critical_alerts',
         'maintenance' => 'maintenance_coverage',
@@ -285,6 +304,80 @@ class PreflightService
             $busyFailed === [] ? 'None' : count($busyFailed).' running',
             $busyFailed
         );
+
+        // 7. SNMP poll freshness (4.4 — detect stale LibreNMS data before acting)
+        $maxPollAge = function_exists('config') ? max(1, (int) config('semaphore.preflight_max_poll_age_minutes', 15)) : 15;
+        $freshChecked = 0;
+        $freshFailed = [];
+        foreach ($targets as $t) {
+            $snap = $snapshots[$t['device_id']] ?? null;
+            if (is_array($snap) && isset($snap['poll_age_minutes']) && is_numeric($snap['poll_age_minutes'])) {
+                $freshChecked++;
+                if ((float) $snap['poll_age_minutes'] > $maxPollAge) {
+                    $freshFailed[] = $t['hostname'].' ('.round((float) $snap['poll_age_minutes'], 1).'m old)';
+                }
+            }
+        }
+        if ($freshChecked > 0 || isset($reqMap['snmp_freshness'])) {
+            $freshPass = $freshChecked - count($freshFailed);
+            $addCheck('snmp_freshness', 'SNMP poll freshness', $freshPass, max(1, $freshChecked), $freshChecked === 0 ? 'Unknown' : "{$freshPass}/{$freshChecked}", $freshChecked === 0 ? ['No poll timestamp'] : $freshFailed);
+        }
+
+        // 8. CPU & Memory utilization (4.4)
+        $resChecked = 0;
+        $resFailed = [];
+        foreach ($targets as $t) {
+            $snap = $snapshots[$t['device_id']] ?? null;
+            if (! is_array($snap)) {
+                continue;
+            }
+            $cpu = isset($snap['cpu_percent']) && is_numeric($snap['cpu_percent']) ? (float) $snap['cpu_percent'] : null;
+            $mem = isset($snap['memory_percent']) && is_numeric($snap['memory_percent']) ? (float) $snap['memory_percent'] : null;
+            if ($cpu !== null || $mem !== null) {
+                $resChecked++;
+                if (($cpu !== null && $cpu > 85.0) || ($mem !== null && $mem > 90.0)) {
+                    $resFailed[] = $t['hostname'].' (CPU '.($cpu ?? '?').'% / Mem '.($mem ?? '?').'%)';
+                }
+            }
+        }
+        if ($resChecked > 0 || isset($reqMap['cpu_memory'])) {
+            $resPass = $resChecked - count($resFailed);
+            $addCheck('cpu_memory', 'CPU & memory headroom', $resPass, max(1, $resChecked), $resChecked === 0 ? 'N/A' : "{$resPass}/{$resChecked}", $resFailed, $resChecked === 0);
+        }
+
+        // 9. Power supply redundancy (4.4)
+        $psuChecked = 0;
+        $psuFailed = [];
+        foreach ($targets as $t) {
+            $snap = $snapshots[$t['device_id']] ?? null;
+            if (is_array($snap) && ((int) ($snap['psu_total'] ?? 0) > 0 || (int) ($snap['psu_failed'] ?? 0) > 0)) {
+                $psuChecked++;
+                if ((int) ($snap['psu_failed'] ?? 0) > 0) {
+                    $psuFailed[] = $t['hostname'].' ('.$snap['psu_failed'].' failed PSU)';
+                }
+            }
+        }
+        if ($psuChecked > 0 || isset($reqMap['power_redundancy'])) {
+            $psuPass = $psuChecked - count($psuFailed);
+            $addCheck('power_redundancy', 'Power supply redundancy', $psuPass, max(1, $psuChecked), $psuChecked === 0 ? 'N/A' : "{$psuPass}/{$psuChecked}", $psuFailed, $psuChecked === 0);
+        }
+
+        // 10. Oxidized configuration backup freshness (4.4 + 4.6)
+        $bakChecked = 0;
+        $bakFailed = [];
+        foreach ($targets as $t) {
+            $snap = $snapshots[$t['device_id']] ?? null;
+            if (is_array($snap) && array_key_exists('oxidized_fresh', $snap)) {
+                $bakChecked++;
+                if (empty($snap['oxidized_fresh'])) {
+                    $bakFailed[] = $t['hostname'].' ('.($snap['oxidized_status'] ?? 'stale').')';
+                }
+            }
+        }
+        if ($bakChecked > 0 || isset($reqMap['backup_freshness'])) {
+            $bakPass = $bakChecked - count($bakFailed);
+            $addCheck('backup_freshness', 'Config backup freshness (Oxidized)', $bakPass, max(1, $bakChecked), $bakChecked === 0 ? 'Not configured' : "{$bakPass}/{$bakChecked}", $bakChecked === 0 ? ['Oxidized backup status unavailable'] : $bakFailed);
+        }
 
         return [
             'ready' => $blockers === 0,

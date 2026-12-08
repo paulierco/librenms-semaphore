@@ -75,4 +75,12 @@ return [
     'servicenow_ticket_regex' => (string) env('SEMAPHORE_SERVICENOW_TICKET_REGEX', '/\\ACHG[0-9]{6,10}\\z/i'),
     // Renewable device execution reservation lease TTL in seconds (clamped 60-7200, default 1800 = 30m).
     'lock_ttl_seconds' => (int) env('SEMAPHORE_LOCK_TTL_SECONDS', 1800),
+    // Optional Oxidized REST API URL (defaults to LibreNMS's native oxidized.url when enabled).
+    'oxidized_url' => rtrim((string) env('SEMAPHORE_OXIDIZED_URL', ''), '/'),
+    // Automatically trigger Oxidized backup before and after non-dry-run Semaphore tasks.
+    'oxidized_auto_backup' => (bool) env('SEMAPHORE_OXIDIZED_AUTO_BACKUP', false),
+    // Maximum allowed Oxidized backup age in hours for Pre-flight backup freshness check.
+    'oxidized_max_age_hours' => (int) env('SEMAPHORE_OXIDIZED_MAX_AGE_HOURS', 24),
+    // Maximum allowed LibreNMS SNMP poll age in minutes for Pre-flight SNMP freshness check.
+    'preflight_max_poll_age_minutes' => (int) env('SEMAPHORE_PREFLIGHT_MAX_POLL_AGE_MINUTES', 15),
 ];

@@ -35,11 +35,50 @@ class FirmwarePolicyStore
                     $table->string('min_supported_version', 80)->default('');
                     $table->string('image_filename', 180)->default('');
                     $table->string('image_sha256', 64)->default('');
+                    $table->string('end_of_sale_date', 10)->nullable();
+                    $table->string('end_of_support_date', 10)->nullable();
+                    $table->string('end_of_security_date', 10)->nullable();
+                    $table->string('approved_branches', 160)->default('');
+                    $table->string('prohibited_versions', 255)->default('');
+                    $table->string('cve_severity', 16)->default('none');
+                    $table->string('required_intermediate_version', 80)->default('');
+                    $table->string('min_bootloader_version', 80)->default('');
+                    $table->string('local_image_location', 255)->default('');
+                    $table->boolean('checksum_verified')->default(false);
                     $table->text('cve_notes')->nullable();
                     $table->unsignedInteger('upgrade_template_id')->nullable();
                     $table->timestamps();
 
                     $table->unique(['os', 'model_pattern'], 'semaphore_fw_os_model_uq');
+                });
+            } else {
+                Schema::table(self::TABLE, static function (Blueprint $table): void {
+                    foreach (['end_of_sale_date', 'end_of_support_date', 'end_of_security_date'] as $dCol) {
+                        if (! Schema::hasColumn(self::TABLE, $dCol)) {
+                            $table->string($dCol, 10)->nullable();
+                        }
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'approved_branches')) {
+                        $table->string('approved_branches', 160)->default('');
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'prohibited_versions')) {
+                        $table->string('prohibited_versions', 255)->default('');
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'cve_severity')) {
+                        $table->string('cve_severity', 16)->default('none');
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'required_intermediate_version')) {
+                        $table->string('required_intermediate_version', 80)->default('');
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'min_bootloader_version')) {
+                        $table->string('min_bootloader_version', 80)->default('');
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'local_image_location')) {
+                        $table->string('local_image_location', 255)->default('');
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'checksum_verified')) {
+                        $table->boolean('checksum_verified')->default(false);
+                    }
                 });
             }
             self::$tableChecked = true;
@@ -82,6 +121,16 @@ class FirmwarePolicyStore
             'model_pattern' => substr($model, 0, 100),
             'approved_version' => substr(trim((string) $policy['approved_version']), 0, 80),
             'min_supported_version' => substr(trim((string) ($policy['min_supported_version'] ?? '')), 0, 80),
+            'approved_branches' => substr(trim((string) ($policy['approved_branches'] ?? '')), 0, 160),
+            'prohibited_versions' => substr(trim((string) ($policy['prohibited_versions'] ?? '')), 0, 255),
+            'end_of_sale_date' => ! empty($policy['end_of_sale_date']) ? substr((string) $policy['end_of_sale_date'], 0, 10) : null,
+            'end_of_support_date' => ! empty($policy['end_of_support_date']) ? substr((string) $policy['end_of_support_date'], 0, 10) : null,
+            'end_of_security_date' => ! empty($policy['end_of_security_date']) ? substr((string) $policy['end_of_security_date'], 0, 10) : null,
+            'cve_severity' => substr(strtolower(trim((string) ($policy['cve_severity'] ?? 'none'))), 0, 16),
+            'required_intermediate_version' => substr(trim((string) ($policy['required_intermediate_version'] ?? '')), 0, 80),
+            'min_bootloader_version' => substr(trim((string) ($policy['min_bootloader_version'] ?? '')), 0, 80),
+            'local_image_location' => substr(trim((string) ($policy['local_image_location'] ?? '')), 0, 255),
+            'checksum_verified' => ! empty($policy['checksum_verified']),
             'image_filename' => substr(trim((string) ($policy['image_filename'] ?? '')), 0, 180),
             'image_sha256' => substr(strtolower(trim((string) ($policy['image_sha256'] ?? ''))), 0, 64),
             'cve_notes' => isset($policy['cve_notes']) && trim((string) $policy['cve_notes']) !== ''
@@ -124,6 +173,16 @@ class FirmwarePolicyStore
             'model_pattern' => (string) ($row->model_pattern ?? '*'),
             'approved_version' => (string) ($row->approved_version ?? ''),
             'min_supported_version' => (string) ($row->min_supported_version ?? ''),
+            'approved_branches' => (string) ($row->approved_branches ?? ''),
+            'prohibited_versions' => (string) ($row->prohibited_versions ?? ''),
+            'end_of_sale_date' => isset($row->end_of_sale_date) ? (string) $row->end_of_sale_date : null,
+            'end_of_support_date' => isset($row->end_of_support_date) ? (string) $row->end_of_support_date : null,
+            'end_of_security_date' => isset($row->end_of_security_date) ? (string) $row->end_of_security_date : null,
+            'cve_severity' => (string) ($row->cve_severity ?? 'none'),
+            'required_intermediate_version' => (string) ($row->required_intermediate_version ?? ''),
+            'min_bootloader_version' => (string) ($row->min_bootloader_version ?? ''),
+            'local_image_location' => (string) ($row->local_image_location ?? ''),
+            'checksum_verified' => ! empty($row->checksum_verified),
             'image_filename' => (string) ($row->image_filename ?? ''),
             'image_sha256' => (string) ($row->image_sha256 ?? ''),
             'cve_notes' => isset($row->cve_notes) ? (string) $row->cve_notes : '',

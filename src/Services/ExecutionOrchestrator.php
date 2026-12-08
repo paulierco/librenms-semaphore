@@ -166,8 +166,32 @@ final class ExecutionOrchestrator
                 try {
                     $snapDevices = Device::query()
                         ->whereIn('device_id', $req->allDeviceIds)
-                        ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']);
+                        ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']);
                     $beforeSnapshot = $this->snapshots->captureForDevices($snapDevices);
+
+                    // 4.6 Oxidized backup freshness & baseline revision capture (when Oxidized is configured)
+                    $oxidizedRevisions = [];
+                    $oxidized = new OxidizedService();
+                    if ($oxidized->isEnabled() && count($snapDevices) <= 25) {
+                        $maxAge = max(1, (int) config('semaphore.oxidized_max_age_hours', 24));
+                        $autoBak = (bool) config('semaphore.oxidized_auto_backup', false) && ! $req->dryRun;
+                        foreach ($snapDevices as $sd) {
+                            $did = (int) $sd->device_id;
+                            $hn = (string) $sd->hostname;
+                            $fresh = $oxidized->checkBackupFreshness($hn, $maxAge);
+                            if (isset($beforeSnapshot[$did])) {
+                                $beforeSnapshot[$did]['oxidized_fresh'] = $fresh['fresh'];
+                                $beforeSnapshot[$did]['oxidized_status'] = $fresh['status'];
+                                $beforeSnapshot[$did]['oxidized_revision'] = $fresh['revision'];
+                            }
+                            if ($fresh['revision'] !== null) {
+                                $oxidizedRevisions[$hn] = ['before' => $fresh['revision'], 'after' => null];
+                            }
+                            if ($autoBak) {
+                                $oxidized->triggerBackup($hn, "Pre-change backup before {$req->template['name']}", $req->username);
+                            }
+                        }
+                    }
 
                     if ($enforcePreflight) {
                         $pfTargets = [];
@@ -292,6 +316,9 @@ final class ExecutionOrchestrator
             }
             if ($beforeSnapshot !== []) {
                 $this->runs->saveBeforeSnapshot($recordId, $beforeSnapshot);
+            }
+            if (! empty($oxidizedRevisions)) {
+                $this->runs->saveOxidizedRevisions($recordId, $oxidizedRevisions);
             }
 
             // 6. Trigger Semaphore task with compensating cleanup on definitive rejection.

@@ -61,6 +61,18 @@ Route::middleware(['web', 'auth'])->group(function (): void {
         ->whereNumber('task')
         ->name('semaphore.tasks.validate');
 
+    Route::get('/plugin/semaphore/tasks/{task}/results', [SemaphoreTaskController::class, 'results'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.results');
+
+    Route::post('/plugin/semaphore/tasks/{task}/retry-failed', [SemaphoreTaskController::class, 'retryFailed'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.retry_failed');
+
+    Route::get('/plugin/semaphore/tasks/{task}/oxidized-diff', [SemaphoreTaskController::class, 'oxidizedDiff'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.oxidized_diff');
+
     // Topology-Aware Automated Rolling Deployments (3.1 & 3.2)
     Route::get('/plugin/semaphore/rollouts', [SemaphoreRolloutController::class, 'index'])
         ->name('semaphore.rollouts.index');

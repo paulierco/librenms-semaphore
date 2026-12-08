@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.24.0
+
+### Network Intelligence, Oxidized Integration, Structured Results & Firmware Lifecycle (4.3 – 4.7)
+- **Structured Ansible Per-Device Results & Retry-Failed-Only (4.3):** Added `StructuredResultService` (`GET /plugin/semaphore/tasks/{task}/results`) parsing `LIBRENMS_SEMAPHORE_RESULT: {...}` JSON markers with automatic Ansible `PLAY RECAP` fallback, enriched with LibreNMS before/after firmware versions and post-flight validation verdicts (persisted to `semaphore_runs.device_results`). Added `POST /plugin/semaphore/tasks/{task}/retry-failed` to re-run only failed/unreachable devices.
+- **Advanced Network-Specific Pre-Flight Validation (4.4):** Extended `DeviceStateSnapshotService` and `PreflightService` with SNMP poll freshness (`last_polled` age), CPU & memory headroom (`mempools`), power supply redundancy (`sensors`), Cisco stack / Alcatel-Lucent Virtual Chassis member counts (`entPhysical`), and Oxidized configuration backup freshness.
+- **Improved Fresh-Poll Post-Flight Validation (4.5):** `DeviceStateSnapshotService::compareSnapshots()` now detects stale pre-reboot LibreNMS polls (`fresh_poll` check), verifies optional `expected_firmware` targets, checks memory utilization, and validates stack/VC member recovery.
+- **Oxidized Integration (4.6):** Added `OxidizedService` reusing LibreNMS's native Oxidized deployment (`SEMAPHORE_OXIDIZED_URL` or LibreNMS `oxidized.url`) for backup freshness checks, optional pre/post-change backup triggers (`SEMAPHORE_OXIDIZED_AUTO_BACKUP`), baseline/post-change revision tracking (`semaphore_runs.oxidized_revisions`), and one-click configuration diffs (`GET /plugin/semaphore/tasks/{task}/oxidized-diff`).
+- **Firmware Lifecycle Tracking (4.7):** Extended `semaphore_firmware_policies` (`2026_12_08_000011_add_lifecycle_to_semaphore_firmware_policies_table.php`), `FirmwarePolicyStore`, and `FirmwareComplianceService` with `end_of_sale_date`, `end_of_support_date`, `end_of_security_date`, `approved_branches`, `prohibited_versions`, `cve_severity`, `required_intermediate_version` (multi-hop upgrade paths), `min_bootloader_version`, `local_image_location`, and `checksum_verified`.
+
 ## v0.23.0
 
 ### Rollout State Machine, Firmware Specificity & Persistence Hardening (2.9 – 2.15)
