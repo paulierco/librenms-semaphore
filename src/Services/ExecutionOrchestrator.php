@@ -8,6 +8,7 @@ use App\Models\Device;
 use Illuminate\Http\JsonResponse;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
+use LibreNMS\Plugins\Semaphore\Exceptions\DeviceLockUnavailableException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use RuntimeException;
@@ -62,9 +63,24 @@ final class ExecutionOrchestrator
             }
         }
 
-        // 2. Acquire per-device locks to prevent concurrent conflicting runs.
+        // 2. Acquire per-device locks to prevent concurrent conflicting runs (fail closed -> HTTP 503 if unavailable).
         $runUuid = RunRecordStore::generateUuid();
-        $lock = $this->locks->acquire($req->allDeviceIds, $runUuid, 45);
+        try {
+            $lock = $this->locks->acquire($req->allDeviceIds, $runUuid, 45);
+        } catch (DeviceLockUnavailableException $e) {
+            return [
+                'task' => null,
+                'maintId' => null,
+                'runUuid' => null,
+                'idempotentReplay' => false,
+                'errorResponse' => ErrorSanitizer::json(
+                    $e,
+                    'Device concurrency locking service is unavailable — execution aborted to prevent conflicting runs.',
+                    503,
+                    ['action' => 'device_lock', 'template_id' => $req->template['id'] ?? 0]
+                ),
+            ];
+        }
         if (! $lock['acquired']) {
             return [
                 'task' => null,

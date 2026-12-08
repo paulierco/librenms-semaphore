@@ -121,6 +121,13 @@
                         </select>
                     </form>
                 @endif
+                @if(!empty($lockHealth))
+                    @php
+                        $lhSt = (string) ($lockHealth['status'] ?? 'ok');
+                        $lhCls = $lhSt === 'ok' ? 'sem-pill-ok' : ($lhSt === 'degraded' ? 'sem-badge sem-badge-warn' : 'sem-pill-err');
+                    @endphp
+                    <span class="{{ $lhCls }}" title="{{ $lockHealth['detail'] ?? '' }}">● Locks: {{ $lockHealth['backend'] ?? 'cache' }}</span>
+                @endif
                 @if($apiReachable)
                     <span class="sem-pill-ok">● Semaphore API reachable</span>
                 @else

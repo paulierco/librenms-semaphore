@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Gate;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
+use LibreNMS\Plugins\Semaphore\Services\DeviceLockService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\FirmwareComplianceService;
 use LibreNMS\Plugins\Semaphore\Services\FirmwarePolicyStore;
@@ -189,6 +190,7 @@ final class SemaphoreGlobalController
                 && AutomationRbacService::evaluate($r['role'], 'approve_changes')['decision'] === 'allow'
             ),
             'warnings' => $warnings,
+            'lockHealth' => app(DeviceLockService::class)->health(),
             'error' => $error,
             'apiReachable' => $error === null,
             'maxGroupHosts' => max(1, min(200, (int) config('semaphore.max_group_hosts', 50))),

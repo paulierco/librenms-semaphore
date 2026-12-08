@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.21.1
+
+### Critical Concurrency Fix (2.1)
+- **Fail-Closed Device Concurrency Locking:** Fixed `DeviceLockService` so cache/Redis failures never fail open (`return true`). When the shared cache backend throws, `DeviceLockService` now falls back to a shared `semaphore_device_locks` database table (`2026_12_08_000008_create_semaphore_device_locks_table.php`) and throws `DeviceLockUnavailableException` if neither shared backend is available, rolling back any partial locks.
+- **HTTP `503` on Lock Outage & Health Pill:** `ExecutionOrchestrator` now catches `DeviceLockUnavailableException` and aborts execution with HTTP `503 Service Unavailable`. Added `DeviceLockService::health()` and a live **Locks** backend status badge to the Group Runner header.
+
 ## v0.21.0
 
 ### Offline-Importable Firmware Management & Compliance Module (Section 7)

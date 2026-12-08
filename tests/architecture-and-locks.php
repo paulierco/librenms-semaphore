@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+require_once __DIR__.'/../src/Exceptions/DeviceLockUnavailableException.php';
 require_once __DIR__.'/../src/DTO/ExecutionRequest.php';
 require_once __DIR__.'/../src/Services/DeviceLockService.php';
 require_once __DIR__.'/../src/Services/RunRecordStore.php';
 
 use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
+use LibreNMS\Plugins\Semaphore\Exceptions\DeviceLockUnavailableException;
 use LibreNMS\Plugins\Semaphore\Services\DeviceLockService;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 
@@ -69,4 +71,36 @@ $locks->release([10, 11], 'run-a');
 assertArch($locks->acquire([10, 11], 'run-d', 60)['acquired'] === true,
     '9.x DeviceLockService allows lock re-acquisition after owner releases');
 
-echo "All v0.20.0 architecture & device locking tests passed.\n";
+// 2.1 Critical: DeviceLockService MUST fail closed (throw DeviceLockUnavailableException, never return true)
+$releasedOnErr = [];
+$brokenLocks = new DeviceLockService(
+    static function (int $devId, string $owner, int $ttl): bool {
+        if ($devId === 21) {
+            throw new RuntimeException('Redis connection refused');
+        }
+
+        return true;
+    },
+    static function (int $devId, string $owner) use (&$releasedOnErr): void {
+        $releasedOnErr[] = $devId;
+    }
+);
+try {
+    $brokenLocks->acquire([20, 21], 'run-fail', 60);
+    assertArch(false, '2.1 DeviceLockService must NOT fail open when lock backend throws');
+} catch (DeviceLockUnavailableException) {
+    assertArch($releasedOnErr === [20],
+        '2.1 DeviceLockService fails closed with DeviceLockUnavailableException and rolls back partial lock on device 20');
+}
+
+// 2.1 Verify ExecutionOrchestrator returns HTTP 503 on DeviceLockUnavailableException
+$orchSrc = (string) file_get_contents(__DIR__.'/../src/Services/ExecutionOrchestrator.php');
+assertArch(str_contains($orchSrc, 'catch (DeviceLockUnavailableException') && str_contains($orchSrc, '503'),
+    '2.1 ExecutionOrchestrator returns HTTP 503 when locking service is unavailable');
+
+// 2.1 Verify DeviceLockService::health() reports backend status
+$health = $locks->health();
+assertArch(isset($health['status'], $health['backend'], $health['detail']),
+    '2.1 DeviceLockService::health() exposes lock backend status for plugin health dashboard');
+
+echo "All v0.21.1 architecture & fail-closed device locking tests passed.\n";
