@@ -53,4 +53,10 @@ return [
     'max_log_lines' => (int) env('SEMAPHORE_MAX_LOG_LINES', 5000),
     // Optional comma-separated allowlist of permitted Git branch/tag patterns (e.g. "main,release/*,v*,sha").
     'allowed_git_refs' => (string) env('SEMAPHORE_ALLOWED_GIT_REFS', ''),
+    // Hard-block execution when Pre-flight checks report blockers (default false = advisory interactive check).
+    'preflight_enforce' => (bool) env('SEMAPHORE_PREFLIGHT_ENFORCE', false),
+    // Include TCP port 22 SSH reachability probe in Pre-flight checks (for batches <= 25 hosts).
+    'preflight_ssh' => (bool) env('SEMAPHORE_PREFLIGHT_SSH', false),
+    // Optional per-template Pre-flight rules (e.g. "2:snmp,ssh,storage,alerts,maintenance,jobs; 1:snmp,jobs").
+    'preflight_rules' => (string) env('SEMAPHORE_PREFLIGHT_RULES', ''),
 ];

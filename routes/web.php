@@ -42,6 +42,13 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::post('/plugin/semaphore/adhoc/run', [SemaphoreTaskController::class, 'runAdhoc'])
         ->name('semaphore.adhoc.run');
 
+    Route::post('/plugin/semaphore/preflight', [SemaphoreTaskController::class, 'preflight'])
+        ->name('semaphore.preflight');
+
+    Route::post('/plugin/semaphore/tasks/{task}/validate', [SemaphoreTaskController::class, 'validateTask'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.validate');
+
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')
         ->name('semaphore.maintenance.end');

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.16.0
+
+### Pre-flight Checks & Automatic Post-flight Validation (3.3 & 3.4)
+- **Pre-flight Readiness Report (3.3):** Added `PreflightService` and `POST /plugin/semaphore/preflight` with a **Pre-flight check** button on both the Device Automation tab and Group/Ad-hoc Runner. Evaluates SNMP reachability, optional SSH port 22 probe (`SEMAPHORE_PREFLIGHT_SSH`), available storage (`>= 10%` free), active critical LibreNMS alerts, maintenance window coverage, and existing running Semaphore jobs on the same targets.
+- **Per-Template Pre-flight Rules & Optional Enforcement:** Configure per-template required checks via `SEMAPHORE_PREFLIGHT_RULES` (e.g. `2:snmp,ssh,storage,alerts,maintenance,jobs; 1:snmp,jobs`) and optionally hard-block job execution on blockers via `SEMAPHORE_PREFLIGHT_ENFORCE=true`.
+- **Automatic Post-flight Validation (3.4):** Added `DeviceStateSnapshotService`, `semaphore_runs` snapshot columns (`before_snapshot`, `after_snapshot`, `validation_result`), and `POST /plugin/semaphore/tasks/{task}/validate`. Automatically captures a pre-execution LibreNMS health snapshot before triggering Semaphore and lets engineers run **Validate after-state** in the console viewer to compare Before vs After metrics (SNMP reachability, firmware version, active up interfaces, LLDP neighbors, LACP members, CPU utilization, and active critical alerts) with Pass/Fail verdicts.
+
 ## v0.15.0
 
 ### Reliability, Performance & Policy Hardening (2.15 – 2.18)

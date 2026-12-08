@@ -99,7 +99,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.15.0
+./lnms plugin:add community/librenms-semaphore 0.16.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -146,6 +146,9 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_SCHEDULE_TIMEZONE` | `UTC` | Timezone matching Semaphore's cron scheduler for next-run previews (e.g. `Europe/London`, `America/New_York`) |
 | `SEMAPHORE_MAX_LOG_LINES` | `5000` | Maximum console output lines retained/returned per task poll (clamped `100–50000`) |
 | `SEMAPHORE_ALLOWED_GIT_REFS` | Empty | Optional comma-separated allowlist of permitted Git branch/tag patterns (e.g. `main,release/*,v*,sha` where `sha` allows 7–40 hex commit pinning; fails closed if malformed) |
+| `SEMAPHORE_PREFLIGHT_ENFORCE` | `false` | Hard-block job execution when Pre-flight checks report blockers (`Deployment blocked — resolve failed checks first.`) |
+| `SEMAPHORE_PREFLIGHT_SSH` | `false` | Include fast TCP port 22 SSH reachability probes in Pre-flight checks (batches up to 25 hosts) |
+| `SEMAPHORE_PREFLIGHT_RULES` | Empty | Optional per-template Pre-flight rules (e.g. `2:snmp,ssh,storage,alerts,maintenance,jobs; 1:snmp,jobs`) |
 
 ## Dynamic Inventory Setup (Optional)
 

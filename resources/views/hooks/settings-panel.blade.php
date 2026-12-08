@@ -158,6 +158,21 @@
                         <input id="sem-set-max-logs" type="number" min="100" max="50000" name="max_log_lines" class="form-control input-sm" value="{{ old('max_log_lines', $v['max_log_lines'] ?? 5000) }}">
                         <div class="sem-set-sub">Caps retained/rendered live console lines (100–50000) for large multi-switch playbooks.</div>
                     </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-pf-rules" style="font-size:12px">Per-Template Pre-flight Rules (<code>SEMAPHORE_PREFLIGHT_RULES</code>)</label>
+                        <input id="sem-set-pf-rules" type="text" name="preflight_rules" class="form-control input-sm" value="{{ old('preflight_rules', $v['preflight_rules'] ?? '') }}" placeholder="e.g. 2:snmp,ssh,storage,alerts,maintenance,jobs; 1:snmp,jobs">
+                        <div class="sem-set-sub">Optional <code>templateId:checks</code> rules (<code>snmp,ssh,storage,alerts,maintenance,jobs</code>). Empty uses smart defaults.</div>
+                    </div>
+                    <div>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="preflight_enforce" value="1" @checked((bool) old('preflight_enforce', !empty($v['preflight_enforce'])))>
+                            Hard-block job execution when Pre-flight checks report blockers (<code>SEMAPHORE_PREFLIGHT_ENFORCE</code>)
+                        </label>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="preflight_ssh" value="1" @checked((bool) old('preflight_ssh', !empty($v['preflight_ssh'])))>
+                            Include TCP port 22 SSH reachability probe in Pre-flight checks (<code>SEMAPHORE_PREFLIGHT_SSH</code>)
+                        </label>
+                    </div>
                 </div>
             </div>
 

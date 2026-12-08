@@ -19,6 +19,8 @@
      data-sem-project-id="{{ $activeProjectId }}"
      data-sem-group-run-url-template="{{ route('semaphore.group.run', ['group' => 999999]) }}"
      data-sem-adhoc-run-url="{{ route('semaphore.adhoc.run') }}"
+     data-sem-preflight-url="{{ route('semaphore.preflight') }}"
+     data-sem-validate-url-template="{{ route('semaphore.tasks.validate', ['task' => 999999]) }}"
      data-sem-end-maint-url-template="{{ route('semaphore.maintenance.end', ['schedule' => 999999]) }}"
      data-sem-history-url="{{ route('semaphore.history') }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
@@ -210,6 +212,9 @@
                         <div class="checkbox" style="margin:0 4px 5px">
                             <label style="font-size:12px"><input type="checkbox" name="debug" value="1"> Verbose</label>
                         </div>
+                        <button type="button" class="btn btn-default btn-sm" data-sem-preflight-btn title="Run LibreNMS readiness checks before executing">
+                            <i class="fa fa-check-square-o"></i> Pre-flight check
+                        </button>
                         <button type="submit" class="btn btn-primary btn-sm" data-sem-submit>
                             <i class="fa fa-play"></i> Run on group
                         </button>
@@ -260,6 +265,7 @@
                         <strong>Safety confirmation:</strong> This template matches a disruptive/upgrade keyword. Type <code data-sem-confirm-target></code> to confirm (or enable <em>Dry run</em>):
                         <input type="text" name="confirm_text" class="form-control input-sm" data-sem-confirm-input style="display:inline-block;width:220px;margin-left:8px">
                     </div>
+                    <div class="sem-members-box" data-sem-preflight-panel hidden></div>
                     <div class="alert alert-success" data-sem-form-notice hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                     <div class="alert alert-danger" data-sem-form-error hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                 </form>
@@ -285,6 +291,7 @@
                     <button type="button" class="btn btn-warning btn-xs" data-sem-end-maint hidden title="End the auto-created LibreNMS maintenance window now and resume alerts"><i class="fa fa-bell"></i> End maintenance now</button>
                     <button type="button" class="btn btn-danger btn-xs" data-sem-stop hidden><i class="fa fa-stop"></i> Stop task</button>
                 @endif
+                <button type="button" class="btn btn-info btn-xs" data-sem-validate-btn hidden title="Compare before/after LibreNMS device health snapshot"><i class="fa fa-check-circle"></i> Validate after-state</button>
                 <button type="button" class="btn btn-default btn-xs" data-sem-copy-log>Copy log</button>
                 <a href="#" class="btn btn-default btn-xs" data-sem-download-log hidden><i class="fa fa-download"></i> Download .log</a>
                 <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs" data-sem-external hidden>Open in Semaphore</a>
@@ -292,6 +299,7 @@
             </div>
         </div>
         <div data-sem-recap-panel hidden style="margin-top:10px"></div>
+        <div data-sem-validation-panel hidden style="margin-top:10px"></div>
         <div class="sem-console-tools">
             <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
             <span class="sem-sub" data-sem-log-matches></span>

@@ -32,6 +32,8 @@ final class SettingsService
         'exclude_in_maintenance',
         'allow_team_task_control',
         'allow_disruptive_schedules',
+        'preflight_enforce',
+        'preflight_ssh',
     ];
 
     public const INT_KEYS = [
@@ -51,6 +53,7 @@ final class SettingsService
         'target_field',
         'schedule_timezone',
         'allowed_git_refs',
+        'preflight_rules',
     ];
 
     /**
@@ -90,6 +93,9 @@ final class SettingsService
             'schedule_timezone' => (string) config('semaphore.schedule_timezone', 'UTC'),
             'max_log_lines' => max(100, min(50000, (int) config('semaphore.max_log_lines', 5000))),
             'allowed_git_refs' => (string) config('semaphore.allowed_git_refs', ''),
+            'preflight_enforce' => (bool) config('semaphore.preflight_enforce', false),
+            'preflight_ssh' => (bool) config('semaphore.preflight_ssh', false),
+            'preflight_rules' => (string) config('semaphore.preflight_rules', ''),
         ]);
 
         foreach ($merged as $k => $v) {
@@ -260,6 +266,9 @@ final class SettingsService
             'schedule_timezone' => $scheduleTimezone,
             'max_log_lines' => max(100, min(50000, (int) ($input['max_log_lines'] ?? 5000))),
             'allowed_git_refs' => $allowedGitRefs,
+            'preflight_enforce' => ! empty($input['preflight_enforce']),
+            'preflight_ssh' => ! empty($input['preflight_ssh']),
+            'preflight_rules' => trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($input['preflight_rules'] ?? ''))),
         ];
 
         $clearToken = ! empty($input['clear_token']);
@@ -345,6 +354,9 @@ final class SettingsService
                 'schedule_timezone' => (string) config('semaphore.schedule_timezone', 'UTC'),
                 'max_log_lines' => max(100, min(50000, (int) config('semaphore.max_log_lines', 5000))),
                 'allowed_git_refs' => (string) config('semaphore.allowed_git_refs', ''),
+                'preflight_enforce' => (bool) config('semaphore.preflight_enforce', false),
+                'preflight_ssh' => (bool) config('semaphore.preflight_ssh', false),
+                'preflight_rules' => (string) config('semaphore.preflight_rules', ''),
             ],
             'hasDbSettings' => $dbSettings !== [],
             'hasDbToken' => $hasDbToken,

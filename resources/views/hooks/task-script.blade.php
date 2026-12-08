@@ -19,6 +19,8 @@
     const adhocRunUrl = root.dataset.semAdhocRunUrl || '';
     const rediscoverUrl = root.dataset.semRediscoverUrl || '';
     const endMaintUrlTpl = root.dataset.semEndMaintUrlTemplate || '';
+    const preflightUrl = root.dataset.semPreflightUrl || '';
+    const validateUrlTpl = root.dataset.semValidateUrlTemplate || '';
     const canRun = root.dataset.semCanRun === '1';
 
     const form = root.querySelector('[data-sem-run-form]');
@@ -33,6 +35,8 @@
     const formNotice = root.querySelector('[data-sem-form-notice]');
     const formError = root.querySelector('[data-sem-form-error]');
     const submitBtn = root.querySelector('[data-sem-submit]');
+    const preflightBtn = root.querySelector('[data-sem-preflight-btn]');
+    const preflightPanel = root.querySelector('[data-sem-preflight-panel]');
     const groupPreview = root.querySelector('[data-sem-group-preview]');
 
     const logPanel = root.querySelector('[data-sem-log-panel]');
@@ -45,6 +49,8 @@
     const autoScrollBox = root.querySelector('[data-sem-autoscroll]');
     const notifyDoneBox = root.querySelector('[data-sem-notify-done]');
     const recapPanel = root.querySelector('[data-sem-recap-panel]');
+    const validationPanel = root.querySelector('[data-sem-validation-panel]');
+    const validateBtn = root.querySelector('[data-sem-validate-btn]');
     const basePageTitle = typeof document.title === 'string' ? document.title : '';
     let notifiedTaskId = null;
 
@@ -1187,6 +1193,12 @@
             if (endMaintBtn) {
                 endMaintBtn.hidden = !(canRun && endMaintUrlTpl && activeMaintScheduleId > 0 && lastTerminal);
             }
+            if (validateBtn) {
+                validateBtn.hidden = !(validateUrlTpl && lastTerminal && data.hasBeforeSnapshot);
+            }
+            if (data.validation && typeof data.validation === 'object') {
+                renderValidationReport(data.validation);
+            }
             renderRecap(lastLines);
             const q = logSearch ? logSearch.value.trim() : '';
             if (isIncremental && hadLinesBefore && q === '' && !logTruncated && consoleEl) {
@@ -1228,6 +1240,8 @@
         runStartedAt = Date.now();
         if (logPanel) logPanel.hidden = false;
         if (recapPanel) { recapPanel.hidden = true; recapPanel.textContent = ''; }
+        if (validationPanel) { validationPanel.hidden = true; validationPanel.textContent = ''; }
+        if (validateBtn) { validateBtn.hidden = true; validateBtn.disabled = false; validateBtn.textContent = 'Validate after-state'; }
         if (rediscoverBtn) { rediscoverBtn.hidden = true; rediscoverBtn.disabled = false; rediscoverBtn.textContent = 'Force LibreNMS discovery'; }
         if (endMaintBtn) { endMaintBtn.hidden = true; endMaintBtn.disabled = false; endMaintBtn.textContent = 'End maintenance now'; }
         if (logTitle) logTitle.textContent = label || ('Task #' + activeTaskId);
@@ -1318,6 +1332,193 @@
         });
     }
 
+    // 3.3 Pre-flight readiness report
+    function renderPreflightReport(report) {
+        if (!preflightPanel || !report) return;
+        preflightPanel.textContent = '';
+        preflightPanel.hidden = false;
+
+        const head = document.createElement('div');
+        head.style.display = 'flex';
+        head.style.justifyContent = 'space-between';
+        head.style.alignItems = 'center';
+        head.style.marginBottom = '6px';
+        const title = document.createElement('strong');
+        title.textContent = 'Pre-flight report' + (report.template ? ' · ' + report.template : '') + ' (' + (report.targetCount || 0) + ' target' + (report.targetCount === 1 ? '' : 's') + ')';
+        const badge = document.createElement('span');
+        badge.className = 'sem-badge ' + (report.ready ? 'sem-badge-ok' : 'sem-badge-err');
+        badge.textContent = report.ready
+            ? 'Ready'
+            : ((report.blockerCount || 0) + ' blocker' + (report.blockerCount === 1 ? '' : 's'));
+        head.appendChild(title);
+        head.appendChild(badge);
+        preflightPanel.appendChild(head);
+
+        const tbl = document.createElement('table');
+        tbl.className = 'sem-table';
+        tbl.style.marginTop = '0';
+        const tbody = document.createElement('tbody');
+        (Array.isArray(report.checks) ? report.checks : []).forEach(c => {
+            const tr = document.createElement('tr');
+            const tdLbl = document.createElement('td');
+            tdLbl.textContent = c.label || c.key;
+            if (Array.isArray(c.failedDevices) && c.failedDevices.length) {
+                const sub = document.createElement('div');
+                sub.className = 'sem-sub';
+                sub.textContent = 'Failed: ' + c.failedDevices.join(', ');
+                tdLbl.appendChild(sub);
+            }
+            const tdVal = document.createElement('td');
+            const st = document.createElement('span');
+            st.className = 'sem-badge ' + (c.status === 'pass' ? 'sem-badge-ok' : (c.status === 'fail' ? 'sem-badge-err' : (c.status === 'warn' ? 'sem-badge-warn' : 'sem-badge-muted')));
+            st.textContent = c.display || c.status;
+            tdVal.appendChild(st);
+            tr.appendChild(tdLbl);
+            tr.appendChild(tdVal);
+            tbody.appendChild(tr);
+        });
+        tbl.appendChild(tbody);
+        preflightPanel.appendChild(tbl);
+
+        if (!report.ready) {
+            const warn = document.createElement('div');
+            warn.className = 'text-danger';
+            warn.style.marginTop = '6px';
+            warn.style.fontWeight = '600';
+            warn.textContent = 'Deployment blocked — resolve failed checks first.';
+            preflightPanel.appendChild(warn);
+        }
+    }
+
+    if (preflightBtn && preflightUrl) {
+        preflightBtn.addEventListener('click', async () => {
+            if (!tplSelect) return;
+            preflightBtn.disabled = true;
+            if (formError) { formError.hidden = true; formError.textContent = ''; }
+            const maintEl = form ? form.querySelector('select[name="maintenance_minutes"]') : null;
+            const body = {
+                project_id: projectId,
+                template_id: Number(tplSelect.value || 0),
+                dry_run: !!(dryRunBox && dryRunBox.checked),
+                maintenance_minutes: maintEl ? Number(maintEl.value || 0) : 0
+            };
+            if (mode === 'device') {
+                body.device_id = Number(root.dataset.semDeviceId || 0);
+            } else if (targetMode === 'adhoc') {
+                body.selected_device_ids = Array.from(adhocSelected);
+            } else if (groupSelect) {
+                body.group_id = Number(groupSelect.value || 0);
+                if (groupPreview) {
+                    const picks = Array.from(groupPreview.querySelectorAll('input[data-sem-host-pick]:checked')).map(cb => Number(cb.value));
+                    if (picks.length) body.selected_device_ids = picks;
+                }
+            }
+            try {
+                const res = await fetch(withProject(preflightUrl), {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify(body)
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (formError) { formError.textContent = data.error || 'Pre-flight check failed.'; formError.hidden = false; }
+                    return;
+                }
+                renderPreflightReport(data);
+            } catch (err) {
+                if (formError) { formError.textContent = 'Pre-flight request error: ' + String(err); formError.hidden = false; }
+            } finally {
+                preflightBtn.disabled = false;
+            }
+        });
+    }
+
+    // 3.4 Post-flight before/after validation renderer
+    function renderValidationReport(validation) {
+        if (!validationPanel || !validation || !Array.isArray(validation.devices)) return;
+        validationPanel.textContent = '';
+        validationPanel.hidden = false;
+
+        const head = document.createElement('div');
+        head.style.display = 'flex';
+        head.style.justifyContent = 'space-between';
+        head.style.alignItems = 'center';
+        head.style.marginBottom = '6px';
+        const title = document.createElement('strong');
+        title.textContent = 'Post-flight LibreNMS validation (Before vs After)';
+        const badge = document.createElement('span');
+        badge.className = 'sem-badge ' + (validation.passed ? 'sem-badge-ok' : 'sem-badge-err');
+        badge.textContent = validation.passed ? 'All checks passed' : ((validation.failedChecks || 0) + ' failed');
+        head.appendChild(title);
+        head.appendChild(badge);
+        validationPanel.appendChild(head);
+
+        validation.devices.forEach(dev => {
+            const devTitle = document.createElement('div');
+            devTitle.className = 'sem-sub';
+            devTitle.style.marginTop = '6px';
+            devTitle.textContent = dev.hostname + (dev.passed ? ' — Pass' : ' — ' + dev.failedChecks + ' failed');
+            validationPanel.appendChild(devTitle);
+
+            const tbl = document.createElement('table');
+            tbl.className = 'sem-table';
+            tbl.style.marginTop = '2px';
+            const thead = document.createElement('thead');
+            const htr = document.createElement('tr');
+            ['Validation', 'Before', 'After', 'Result'].forEach(h => {
+                const th = document.createElement('th');
+                th.textContent = h;
+                htr.appendChild(th);
+            });
+            thead.appendChild(htr);
+            tbl.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+            (Array.isArray(dev.metrics) ? dev.metrics : []).forEach(m => {
+                const tr = document.createElement('tr');
+                const tdL = document.createElement('td'); tdL.textContent = m.label || m.key;
+                const tdB = document.createElement('td'); tdB.textContent = m.before || '—';
+                const tdA = document.createElement('td'); tdA.textContent = m.after || '—';
+                const tdR = document.createElement('td');
+                const b = document.createElement('span');
+                b.className = 'sem-badge ' + (m.status === 'pass' ? 'sem-badge-ok' : (m.status === 'fail' ? 'sem-badge-err' : 'sem-badge-muted'));
+                b.textContent = m.status === 'pass' ? 'Pass' : (m.status === 'fail' ? 'Fail' : 'Info');
+                tdR.appendChild(b);
+                tr.appendChild(tdL); tr.appendChild(tdB); tr.appendChild(tdA); tr.appendChild(tdR);
+                tbody.appendChild(tr);
+            });
+            tbl.appendChild(tbody);
+            validationPanel.appendChild(tbl);
+        });
+    }
+
+    if (validateBtn && validateUrlTpl) {
+        validateBtn.addEventListener('click', async () => {
+            if (activeTaskId === null) return;
+            validateBtn.disabled = true;
+            validateBtn.textContent = 'Validating…';
+            try {
+                const url = withProject(validateUrlTpl.replace('999999', String(activeTaskId)));
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+                });
+                const data = await res.json();
+                if (res.ok && data.ok && data.validation) {
+                    renderValidationReport(data.validation);
+                    validateBtn.textContent = 'Re-validate after-state';
+                } else {
+                    validateBtn.textContent = 'Validate after-state';
+                    if (formError) { formError.textContent = data.error || 'Post-flight validation failed.'; formError.hidden = false; }
+                }
+            } catch (err) {
+                validateBtn.textContent = 'Validate after-state';
+            } finally {
+                validateBtn.disabled = false;
+            }
+        });
+    }
+
     if (stopBtn) {
         stopBtn.addEventListener('click', async () => {
             if (activeTaskId === null) return;
@@ -1358,6 +1559,7 @@
             });
             const data = await res.json();
             if (!res.ok || !data.ok) {
+                if (data.preflight) renderPreflightReport(data.preflight);
                 if (formError) { formError.textContent = data.error || 'Failed to start Semaphore task.'; formError.hidden = false; }
                 return;
             }

@@ -39,11 +39,27 @@ class RunRecordStore
                     $table->json('device_ids');
                     $table->unsignedBigInteger('maintenance_schedule_id')->nullable();
                     $table->string('status', 32)->default('pending');
+                    $table->json('before_snapshot')->nullable();
+                    $table->json('after_snapshot')->nullable();
+                    $table->json('validation_result')->nullable();
                     $table->timestamps();
 
                     $table->index(['project_id', 'task_id'], 'semaphore_runs_proj_task_idx');
                     $table->index('maintenance_schedule_id', 'semaphore_runs_maint_idx');
                     $table->index('user_id', 'semaphore_runs_user_idx');
+                });
+            } else {
+                // Zero-friction schema upgrade for existing v0.12-v0.15 installations.
+                Schema::table(self::TABLE, static function (Blueprint $table): void {
+                    if (! Schema::hasColumn(self::TABLE, 'before_snapshot')) {
+                        $table->json('before_snapshot')->nullable();
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'after_snapshot')) {
+                        $table->json('after_snapshot')->nullable();
+                    }
+                    if (! Schema::hasColumn(self::TABLE, 'validation_result')) {
+                        $table->json('validation_result')->nullable();
+                    }
                 });
             }
             self::$tableChecked = true;
@@ -125,6 +141,40 @@ class RunRecordStore
         ]);
     }
 
+    /** @param array<int,array<string,mixed>> $beforeSnapshot */
+    public function saveBeforeSnapshot(?int $recordId, array $beforeSnapshot): void
+    {
+        if ($recordId === null || $recordId <= 0 || $beforeSnapshot === [] || ! $this->ensureTable()) {
+            return;
+        }
+        try {
+            DB::table(self::TABLE)->where('id', $recordId)->update([
+                'before_snapshot' => json_encode($beforeSnapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'updated_at' => now(),
+            ]);
+        } catch (\Throwable) {
+        }
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $afterSnapshot
+     * @param array<string,mixed> $validationResult
+     */
+    public function saveValidation(int $recordId, array $afterSnapshot, array $validationResult): void
+    {
+        if ($recordId <= 0 || ! $this->ensureTable()) {
+            return;
+        }
+        try {
+            DB::table(self::TABLE)->where('id', $recordId)->update([
+                'after_snapshot' => json_encode($afterSnapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'validation_result' => json_encode($validationResult, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'updated_at' => now(),
+            ]);
+        } catch (\Throwable) {
+        }
+    }
+
     /** @return ?array{id:int,project_id:int,task_id:?int,template_id:int,user_id:int,username:string,device_ids:list<int>,maintenance_schedule_id:?int,status:string} */
     public function findByTask(int $projectId, int $taskId): ?array
     {
@@ -183,13 +233,16 @@ class RunRecordStore
         return $row !== null ? $this->hydrateRow($row) : null;
     }
 
-    /** @return array{id:int,project_id:int,task_id:?int,template_id:int,user_id:int,username:string,device_ids:list<int>,maintenance_schedule_id:?int,status:string} */
+    /** @return array<string,mixed> */
     private function hydrateRow(object $row): array
     {
         $decoded = is_string($row->device_ids ?? null) ? json_decode($row->device_ids, true) : [];
         $deviceIds = is_array($decoded)
             ? array_values(array_unique(array_filter(array_map('intval', $decoded), static fn (int $id): bool => $id > 0)))
             : [];
+        $before = is_string($row->before_snapshot ?? null) ? json_decode($row->before_snapshot, true) : null;
+        $after = is_string($row->after_snapshot ?? null) ? json_decode($row->after_snapshot, true) : null;
+        $validation = is_string($row->validation_result ?? null) ? json_decode($row->validation_result, true) : null;
 
         return [
             'id' => (int) ($row->id ?? 0),
@@ -201,6 +254,9 @@ class RunRecordStore
             'device_ids' => $deviceIds,
             'maintenance_schedule_id' => isset($row->maintenance_schedule_id) ? (int) $row->maintenance_schedule_id : null,
             'status' => (string) ($row->status ?? ''),
+            'before_snapshot' => is_array($before) ? $before : null,
+            'after_snapshot' => is_array($after) ? $after : null,
+            'validation_result' => is_array($validation) ? $validation : null,
         ];
     }
 }

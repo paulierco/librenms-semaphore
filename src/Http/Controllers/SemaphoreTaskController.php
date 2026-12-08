@@ -15,8 +15,10 @@ use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
+use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
+use LibreNMS\Plugins\Semaphore\Services\PreflightService;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
@@ -483,7 +485,7 @@ final class SemaphoreTaskController
         }
     }
 
-    public function show(int $task, Request $request, TaskService $service, TaskAuthorizationService $taskAuth): JsonResponse
+    public function show(int $task, Request $request, TaskService $service, TaskAuthorizationService $taskAuth, RunRecordStore $runs): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
@@ -491,16 +493,164 @@ final class SemaphoreTaskController
         try {
             $rawAfter = $request->query('after');
             $afterLine = (is_scalar($rawAfter) && ctype_digit((string) $rawAfter)) ? (int) $rawAfter : 0;
-            $data = $service->taskWithOutput($task, $this->requestedProject($request), $afterLine);
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $data = $service->taskWithOutput($task, $proj, $afterLine);
             if (! $taskAuth->canViewTask($request->user(), $data['task'])) {
                 return response()->json(['ok' => false, 'error' => 'You are not authorized to view logs for this task.'], 403);
             }
+            $runRec = $runs->findByTask($proj, $task);
 
-            return response()->json(['ok' => true] + $data);
+            return response()->json(['ok' => true] + $data + [
+                'hasBeforeSnapshot' => $runRec !== null && is_array($runRec['before_snapshot'] ?? null) && $runRec['before_snapshot'] !== [],
+                'validation' => $runRec['validation_result'] ?? null,
+            ]);
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
             return ErrorSanitizer::json($e, 'Semaphore API request failed.', 502, ['controller' => 'SemaphoreTaskController']);
+        }
+    }
+
+    /**
+     * 3.3 Pre-flight readiness check across a single device, LibreNMS group, or ad-hoc device list.
+     */
+    public function preflight(
+        Request $request,
+        TaskService $service,
+        MaintenanceService $maintenance,
+        DeviceStateSnapshotService $snapshots,
+    ): JsonResponse {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        $user = $request->user();
+        $templateId = (int) $request->input('template_id', 0);
+        $dryRun = (bool) $request->boolean('dry_run', false);
+        $dryRunBypass = $dryRun && SemaphorePolicy::isDryRunBypassAllowed($templateId);
+        $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+        $includeSsh = (bool) $request->boolean('check_ssh', (bool) config('semaphore.preflight_ssh', false));
+
+        $deviceModels = [];
+        $deviceId = (int) $request->input('device_id', 0);
+        $groupId = (int) $request->input('group_id', 0);
+
+        if ($deviceId > 0) {
+            $dev = Device::findOrFail($deviceId);
+            Gate::authorize('update', $dev);
+            $deviceModels[] = $dev;
+        } elseif ($groupId > 0) {
+            $group = DeviceGroup::findOrFail($groupId);
+            abort_unless(DeviceGroup::query()->hasAccess($user)->where('id', $group->id)->exists(), 403);
+            try {
+                $parsedIds = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids'), false);
+            } catch (InvalidArgumentException $e) {
+                return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+            }
+            $selectedFilter = $parsedIds !== null ? array_fill_keys($parsedIds, true) : null;
+            foreach ($group->devices()->get(['devices.device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']) as $dev) {
+                if (! Gate::forUser($user)->allows('update', $dev)) {
+                    continue;
+                }
+                if ($selectedFilter !== null && ! isset($selectedFilter[(int) $dev->device_id])) {
+                    continue;
+                }
+                $deviceModels[] = $dev;
+            }
+        } else {
+            try {
+                $ids = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids'), true) ?? [];
+            } catch (InvalidArgumentException $e) {
+                return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+            }
+            foreach (Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']) as $dev) {
+                if (Gate::forUser($user)->allows('update', $dev)) {
+                    $deviceModels[] = $dev;
+                }
+            }
+        }
+
+        if ($deviceModels === []) {
+            return response()->json(['ok' => false, 'error' => 'No authorized target devices found for pre-flight check.'], 422);
+        }
+
+        try {
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $template = $this->findTemplate($service, $templateId, $proj);
+            $targets = [];
+            foreach ($deviceModels as $dev) {
+                $target = SemaphorePolicy::deviceTarget($dev);
+                if ($target === null) {
+                    continue;
+                }
+                $targets[] = [
+                    'device_id' => (int) $dev->device_id,
+                    'hostname' => (string) $dev->hostname,
+                    'target' => $target,
+                    'ip' => SemaphorePolicy::deviceIp($dev),
+                    'maintenance_state' => $maintenance->deviceMaintenanceState($dev),
+                ];
+            }
+            if ($targets === []) {
+                return response()->json(['ok' => false, 'error' => 'No devices have a valid Ansible target hostname or IP.'], 422);
+            }
+
+            $captured = $snapshots->captureForDevices($deviceModels);
+            $recent = $service->recentTasks([$template], 40, $proj);
+            $required = PreflightService::requiredChecksForTemplate($templateId, (bool) $template['requiresConfirm']);
+            $report = PreflightService::evaluate($targets, $captured, $recent, $required, $maintMinutes, 10.0, $includeSsh);
+
+            return response()->json(['ok' => true, 'template' => $template['name']] + $report);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Pre-flight check failed.', 502, ['action' => 'preflight']);
+        }
+    }
+
+    /**
+     * 3.4 Automatic post-flight validation: capture after-state snapshot from LibreNMS,
+     * diff against the pre-run snapshot stored in `semaphore_runs`, and persist the result.
+     */
+    public function validateTask(
+        int $task,
+        Request $request,
+        TaskService $service,
+        TaskAuthorizationService $taskAuth,
+        RunRecordStore $runs,
+        DeviceStateSnapshotService $snapshots,
+    ): JsonResponse {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('viewAny', Device::class);
+
+        try {
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $meta = $service->taskMetadata($task, $proj);
+            if (! $taskAuth->canViewTask($request->user(), $meta)) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to validate this task.'], 403);
+            }
+
+            $runRec = $runs->findByTask($proj, $task);
+            if ($runRec === null || empty($runRec['before_snapshot']) || ! is_array($runRec['before_snapshot'])) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'No pre-execution LibreNMS snapshot was recorded for this task (only tasks triggered from LibreNMS v0.16.0+ have before/after snapshots).',
+                ], 422);
+            }
+
+            $deviceIds = $runRec['device_ids'];
+            $devices = Device::query()
+                ->whereIn('device_id', $deviceIds)
+                ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']);
+
+            $after = $snapshots->captureForDevices($devices);
+            $diff = DeviceStateSnapshotService::compareSnapshots($runRec['before_snapshot'], $after);
+            $runs->saveValidation((int) $runRec['id'], $after, $diff);
+
+            return response()->json(['ok' => true, 'validation' => $diff]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Post-flight validation failed.', 502, ['action' => 'validateTask', 'task_id' => $task]);
         }
     }
 
@@ -725,6 +875,48 @@ final class SemaphoreTaskController
         array $survey,
         ?Device $auditDevice,
     ): array {
+        // Capture pre-execution LibreNMS health snapshot (3.4) and optionally enforce Pre-flight blockers (3.3).
+        $beforeSnapshot = [];
+        try {
+            $snapDevices = Device::query()
+                ->whereIn('device_id', $allDeviceIds)
+                ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']);
+            $beforeSnapshot = app(DeviceStateSnapshotService::class)->captureForDevices($snapDevices);
+
+            if ((bool) config('semaphore.preflight_enforce', false) && ! ($dryRun && SemaphorePolicy::isDryRunBypassAllowed((int) $template['id']))) {
+                $pfTargets = [];
+                foreach ($snapDevices as $sd) {
+                    $tHost = SemaphorePolicy::deviceTarget($sd);
+                    if ($tHost === null) {
+                        continue;
+                    }
+                    $pfTargets[] = [
+                        'device_id' => (int) $sd->device_id,
+                        'hostname' => (string) $sd->hostname,
+                        'target' => $tHost,
+                        'ip' => SemaphorePolicy::deviceIp($sd),
+                        'maintenance_state' => $maintenance->deviceMaintenanceState($sd),
+                    ];
+                }
+                $recent = $service->recentTasks([$template], 40, $projectId);
+                $required = PreflightService::requiredChecksForTemplate((int) $template['id'], (bool) $template['requiresConfirm']);
+                $pf = PreflightService::evaluate($pfTargets, $beforeSnapshot, $recent, $required, $maintMinutes, 10.0, (bool) config('semaphore.preflight_ssh', false));
+                if (! $pf['ready']) {
+                    return [
+                        'task' => null,
+                        'maintId' => null,
+                        'errorResponse' => response()->json([
+                            'ok' => false,
+                            'error' => 'Deployment blocked by Pre-flight checks ('.$pf['blockerCount'].' blocker'.($pf['blockerCount'] === 1 ? '' : 's').') — resolve failed checks first.',
+                            'preflight' => $pf,
+                        ], 422),
+                    ];
+                }
+            }
+        } catch (\Throwable) {
+            // Snapshot capture is best-effort unless preflight_enforce blocked above.
+        }
+
         $maintId = null;
         if ($maintMinutes > 0 && $uncoveredIds !== []) {
             try {
@@ -746,6 +938,9 @@ final class SemaphoreTaskController
         }
 
         $recordId = $runs->createPending($projectId, (int) $template['id'], $userId, $username, $allDeviceIds, $maintId);
+        if ($beforeSnapshot !== []) {
+            $runs->saveBeforeSnapshot($recordId, $beforeSnapshot);
+        }
 
         try {
             $task = $service->trigger(
