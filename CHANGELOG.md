@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.20.1
+
+### Testing & CI Hardening (Section 10)
+- **Inventory Collision Detection:** Added `InventoryBuilder::detectCollisions()` to surface duplicate case-insensitive Ansible host identifiers across LibreNMS devices.
+- **Comprehensive P0/P1/P2 Test Matrix:** Added `tests/comprehensive-matrix.php` covering cross-user and cross-project authorization, end-to-end log secret redaction, schedule admin-only enforcement, expired maintenance blocking, mixed-vendor compatibility blocking, inventory collisions, cron edge cases, 15,000-line console output capping, and a 10,000-device inventory scale benchmark.
+- **CI & Static Analysis:** Updated `.github/workflows/tests.yml` to lint `database/` migrations alongside `src/`, `config/`, `routes/`, and `tests/`, and added `.github/workflows/codeql.yml` for GitHub CodeQL JavaScript analysis.
+
 ## v0.20.0
 
 ### Canonical Run Model, Execution Orchestrator & Device Locking (Section 9)

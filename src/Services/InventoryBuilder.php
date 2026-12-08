@@ -154,4 +154,34 @@ final class InventoryBuilder
 
         return ['ini' => implode("\n", $lines)."\n", 'hostCount' => count($hosts)];
     }
+
+    /**
+     * Detect duplicate Ansible target identifiers across LibreNMS devices (Section 8 & 10 P1).
+     *
+     * @param iterable<object> $devices
+     * @return list<array{target:string,device_ids:list<int>,hostnames:list<string>}>
+     */
+    public static function detectCollisions(iterable $devices): array
+    {
+        $seen = [];
+        foreach ($devices as $dev) {
+            $target = SemaphorePolicy::deviceTarget($dev);
+            if ($target === null) {
+                continue;
+            }
+            $key = strtolower($target);
+            $seen[$key]['target'] = $target;
+            $seen[$key]['device_ids'][] = (int) ($dev->device_id ?? 0);
+            $seen[$key]['hostnames'][] = (string) ($dev->hostname ?? '');
+        }
+
+        $collisions = [];
+        foreach ($seen as $entry) {
+            if (count($entry['device_ids']) > 1) {
+                $collisions[] = $entry;
+            }
+        }
+
+        return $collisions;
+    }
 }
