@@ -31,6 +31,7 @@ final class SettingsService
         'require_maintenance',
         'exclude_in_maintenance',
         'allow_team_task_control',
+        'allow_disruptive_schedules',
     ];
 
     public const INT_KEYS = [
@@ -82,6 +83,7 @@ final class SettingsService
             'require_maintenance' => (bool) config('semaphore.require_maintenance', false),
             'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
             'allow_team_task_control' => (bool) config('semaphore.allow_team_task_control', false),
+            'allow_disruptive_schedules' => (bool) config('semaphore.allow_disruptive_schedules', false),
         ]);
 
         foreach ($merged as $k => $v) {
@@ -225,6 +227,7 @@ final class SettingsService
             'require_maintenance' => ! empty($input['require_maintenance']),
             'exclude_in_maintenance' => ! empty($input['exclude_in_maintenance']),
             'allow_team_task_control' => ! empty($input['allow_team_task_control']),
+            'allow_disruptive_schedules' => ! empty($input['allow_disruptive_schedules']),
         ];
 
         $clearToken = ! empty($input['clear_token']);
@@ -306,6 +309,7 @@ final class SettingsService
                 'require_maintenance' => (bool) config('semaphore.require_maintenance', false),
                 'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
                 'allow_team_task_control' => (bool) config('semaphore.allow_team_task_control', false),
+                'allow_disruptive_schedules' => (bool) config('semaphore.allow_disruptive_schedules', false),
             ],
             'hasDbSettings' => $dbSettings !== [],
             'hasDbToken' => $hasDbToken,

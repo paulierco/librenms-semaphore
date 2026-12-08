@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../src/Exceptions/SemaphoreHttpException.php';
 require_once __DIR__.'/../src/Exceptions/SemaphoreTransportException.php';
+require_once __DIR__.'/../src/Services/SemaphoreClient.php';
 require_once __DIR__.'/../src/Services/SemaphorePolicy.php';
 require_once __DIR__.'/../src/Services/ErrorSanitizer.php';
 require_once __DIR__.'/../src/Services/MaintenanceService.php';
 require_once __DIR__.'/../src/Services/RunRecordStore.php';
 require_once __DIR__.'/../src/Services/TaskAuthorizationService.php';
+require_once __DIR__.'/../src/Services/TaskService.php';
 
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
+use LibreNMS\Plugins\Semaphore\Services\TaskService;
 
 function assertSec(bool $cond, string $label): void
 {
@@ -135,4 +138,49 @@ assertSec(! str_contains($ctrlSrc, "'error' => \$e->getMessage()], 502")
     && ! str_contains($setSrc, "'error' => \$e->getMessage()], 502"),
     '2.10 controllers do not expose raw internal exception messages on 502 responses');
 
-echo "All v0.13.0 security hardening tests passed.\n";
+// 2.11 Invalid template allowlist MUST fail closed (never allow all templates).
+assertSec(SemaphorePolicy::parseTemplateAllowlist('')['mode'] === 'unrestricted'
+    && SemaphorePolicy::isTemplateAllowed(7, '') === true,
+    '2.11 empty allowlist is explicitly unrestricted');
+foreach (['abc', '1,abc', '1,,2', '0', '-5', ',,,'] as $badAllow) {
+    assertSec(SemaphorePolicy::parseTemplateAllowlist($badAllow)['mode'] === 'invalid'
+        && SemaphorePolicy::isTemplateAllowed(1, $badAllow) === false,
+        "2.11 invalid allowlist '{$badAllow}' fails closed and denies execution");
+}
+
+// 2.12 Strict Ansible target validation: reject reserved identifiers, colon patterns, and loopback; canonicalize valid IPv6.
+foreach (['all', 'ALL', 'ungrouped', 'localhost', '127.0.0.1', '127.0.1.1', '::1', '::', '0.0.0.0', 'web:db', 'sw1:sw2', 'all[0:5]'] as $badTarget) {
+    try {
+        SemaphorePolicy::validateTargetHost($badTarget);
+        assertSec(false, "2.12 target '{$badTarget}' must be rejected");
+    } catch (InvalidArgumentException) {
+        assertSec(true, "2.12 rejected unsafe/reserved Ansible target: {$badTarget}");
+    }
+}
+assertSec(SemaphorePolicy::validateTargetHost('2001:0db8::0001') === '2001:db8::1',
+    '2.12 valid non-loopback IPv6 address is accepted and canonicalized');
+
+// 2.13 tasksForDevice() uses exact device_id from run records and NEVER substring-matches messages.
+$dev01 = (object) ['device_id' => 10, 'hostname' => 'switch-01', 'ip' => '10.0.0.1'];
+$tasks = [
+    ['id' => 1, 'limit' => 'switch-010', 'message' => '[LibreNMS:alice] device switch-010'],
+    ['id' => 2, 'limit' => 'switch-011', 'message' => '[LibreNMS:alice] device switch-011'],
+    ['id' => 3, 'limit' => '', 'message' => '[LibreNMS:alice] upgraded switch-010 and 10.0.0.10'],
+    ['id' => 4, 'limit' => 'switch-01', 'message' => 'external run'],
+    ['id' => 5, 'limit' => 'other-host', 'message' => 'recorded by device_id'],
+];
+$runMap = [
+    5 => ['device_ids' => [10]],
+];
+$matched01 = TaskService::tasksForDevice($dev01, $tasks, $runMap);
+$matchedIds = array_map(static fn (array $t): int => $t['id'], $matched01);
+assertSec($matchedIds === [4, 5],
+    '2.13 tasksForDevice matches exact device_id / exact limit token and never matches switch-010/011 substrings');
+
+// 2.14 Schedule endpoints restricted to plugin.admin and disruptive schedule guard present in TaskService.
+$taskSvcSrc = (string) file_get_contents(__DIR__.'/../src/Services/TaskService.php');
+assertSec(str_contains($taskSvcSrc, "config('semaphore.allow_disruptive_schedules', false)")
+    && str_contains($taskSvcSrc, "Disruptive templates cannot be scheduled"),
+    '2.14 TaskService::createSchedule blocks disruptive unattended schedules by default');
+
+echo "All v0.14.0 security hardening tests passed.\n";

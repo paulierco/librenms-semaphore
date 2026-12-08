@@ -201,6 +201,13 @@ $createdSched = $service->createSchedule(1, 'Weekly audit', '0 3 * * 0', true, 3
 assertOk($createdSched['id'] === 15 && $createdSched['cron'] === '0 3 * * 0' && $createdSched['template_name'] === 'Backup Config',
     'createSchedule() creates validated Semaphore schedule');
 
+try {
+    $service->createSchedule(2, 'Auto upgrade', '0 4 * * 0', true, 3);
+    assertOk(false, 'disruptive template schedule must be blocked by default');
+} catch (InvalidArgumentException) {
+    assertOk(true, 'createSchedule() blocks disruptive/upgrade template by default');
+}
+
 $service->deleteSchedule(15, 3);
 assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'project/3/schedules/15',
     'deleteSchedule() deletes schedule via Semaphore API');

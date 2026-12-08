@@ -442,7 +442,7 @@ final class SemaphoreTaskController
         ], $res['status']);
     }
 
-    public function history(Request $request, TaskService $service, TaskAuthorizationService $taskAuth): JsonResponse
+    public function history(Request $request, TaskService $service, TaskAuthorizationService $taskAuth, RunRecordStore $runs): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
@@ -460,7 +460,9 @@ final class SemaphoreTaskController
             $templates = $service->templates($projectId);
             $rawAll = $service->recentTasks($templates, 40, $projectId);
             $allTasks = $taskAuth->filterVisibleTasks($user, $projectId, $rawAll);
-            $deviceTasks = $device !== null ? TaskService::tasksForDevice($device, $allTasks) : $allTasks;
+            $taskIds = array_values(array_filter(array_map(static fn (array $t): int => (int) ($t['id'] ?? 0), $allTasks)));
+            $runMap = $runs->findManyByTasks($projectId, $taskIds);
+            $deviceTasks = $device !== null ? TaskService::tasksForDevice($device, $allTasks, $runMap) : $allTasks;
             $runningCount = 0;
             foreach ($deviceTasks as $t) {
                 if (in_array($t['status'] ?? '', ['running', 'waiting'], true)) {
@@ -594,7 +596,8 @@ final class SemaphoreTaskController
     public function storeSchedule(Request $request, TaskService $service): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
-        Gate::authorize('update', Device::class);
+        // Semaphore cron schedules run unattended across the project inventory; restrict to LibreNMS admins.
+        Gate::authorize('plugin.admin');
 
         $templateId = (int) $request->input('template_id', 0);
         $name = is_string($request->input('name')) ? $request->input('name') : '';
@@ -617,7 +620,7 @@ final class SemaphoreTaskController
     public function toggleSchedule(int $schedule, Request $request, TaskService $service): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
-        Gate::authorize('update', Device::class);
+        Gate::authorize('plugin.admin');
 
         $active = (bool) $request->boolean('active', false);
         try {
@@ -636,7 +639,7 @@ final class SemaphoreTaskController
     public function destroySchedule(int $schedule, Request $request, TaskService $service): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
-        Gate::authorize('update', Device::class);
+        Gate::authorize('plugin.admin');
 
         try {
             $service->deleteSchedule($schedule, $this->requestedProject($request));

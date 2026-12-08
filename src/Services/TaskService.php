@@ -208,11 +208,18 @@ final class TaskService
 
     /**
      * Filter project tasks down to those targeting a specific LibreNMS device.
+     *
+     * Uses exact `device_id` membership from persistent `semaphore_runs` records whenever
+     * available, falling back ONLY to exact token equality on `--limit` for external tasks
+     * started outside LibreNMS (never substring matching on task messages).
+     *
      * @param list<array<string,mixed>> $tasks
+     * @param array<int,array{device_ids:list<int>}> $runRecordsByTaskId
      * @return list<array<string,mixed>>
      */
-    public static function tasksForDevice(object $device, array $tasks): array
+    public static function tasksForDevice(object $device, array $tasks, array $runRecordsByTaskId = []): array
     {
+        $deviceId = (int) ($device->device_id ?? 0);
         $needles = [];
         $hostname = strtolower(trim((string) ($device->hostname ?? '')));
         if ($hostname !== '') {
@@ -222,26 +229,25 @@ final class TaskService
         if ($ip !== null) {
             $needles[strtolower($ip)] = true;
         }
-        if ($needles === []) {
-            return [];
-        }
 
         $matched = [];
         foreach ($tasks as $task) {
+            $tid = (int) ($task['id'] ?? 0);
+            if ($tid > 0 && isset($runRecordsByTaskId[$tid])) {
+                if ($deviceId > 0 && in_array($deviceId, $runRecordsByTaskId[$tid]['device_ids'], true)) {
+                    $matched[] = $task;
+                }
+                continue;
+            }
+
+            if ($needles === []) {
+                continue;
+            }
             $limitStr = (string) ($task['limit'] ?? '');
             if ($limitStr !== '') {
                 foreach (explode(',', $limitStr) as $tok) {
                     $tok = strtolower(trim($tok));
                     if ($tok !== '' && isset($needles[$tok])) {
-                        $matched[] = $task;
-                        continue 2;
-                    }
-                }
-            }
-            $msg = strtolower((string) ($task['message'] ?? ''));
-            if ($msg !== '') {
-                foreach (array_keys($needles) as $needle) {
-                    if (str_contains($msg, $needle)) {
                         $matched[] = $task;
                         continue 2;
                     }
@@ -492,6 +498,15 @@ final class TaskService
         }
         if ($templateName === null) {
             throw new InvalidArgumentException('Selected template does not exist in this Semaphore project.');
+        }
+
+        if (SemaphorePolicy::requiresTypedConfirmation($templateName)) {
+            if ((bool) config('semaphore.require_maintenance', false)) {
+                throw new InvalidArgumentException('Disruptive templates cannot be scheduled via Semaphore cron while SEMAPHORE_REQUIRE_MAINTENANCE is enabled.');
+            }
+            if (! (bool) config('semaphore.allow_disruptive_schedules', false)) {
+                throw new InvalidArgumentException('Scheduling disruptive/upgrade templates is blocked by default. Enable SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES in Semaphore Settings to allow unattended schedules.');
+            }
         }
 
         $created = $this->client->post("project/{$proj}/schedules", [

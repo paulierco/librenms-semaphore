@@ -45,4 +45,6 @@ return [
     'allow_team_task_control' => (bool) env('SEMAPHORE_ALLOW_TEAM_TASK_CONTROL', false),
     // Comma-separated template IDs explicitly reviewed as safe for read-only dry-run (--check) bypass of confirmation & maintenance guards.
     'safe_dry_run_templates' => (string) env('SEMAPHORE_SAFE_DRY_RUN_TEMPLATES', ''),
+    // Allow creating unattended Semaphore cron schedules for disruptive/upgrade templates (blocked by default).
+    'allow_disruptive_schedules' => (bool) env('SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES', false),
 ];

@@ -138,6 +138,10 @@
                             <input type="checkbox" name="allow_team_task_control" value="1" @checked((bool) old('allow_team_task_control', !empty($v['allow_team_task_control'])))>
                             Allow team members with <code>update</code> access on all targets to stop/delete each other's tasks &amp; end maintenance (<code>SEMAPHORE_ALLOW_TEAM_TASK_CONTROL</code>)
                         </label>
+                        <label class="sem-set-check">
+                            <input type="checkbox" name="allow_disruptive_schedules" value="1" @checked((bool) old('allow_disruptive_schedules', !empty($v['allow_disruptive_schedules'])))>
+                            Allow unattended Semaphore cron schedules for disruptive/upgrade templates (<code>SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES</code>)
+                        </label>
                     </div>
                 </div>
             </div>

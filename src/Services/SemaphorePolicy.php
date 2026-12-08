@@ -11,22 +11,39 @@ use InvalidArgumentException;
  */
 final class SemaphorePolicy
 {
-    /** @return list<int> */
-    public static function allowedTemplateIds(?string $raw = null): array
+    /**
+     * Parse the template allowlist into three distinct states:
+     * - `unrestricted`: config string is empty (explicitly unrestricted)
+     * - `allowlist`: every token is a valid positive integer ID
+     * - `invalid`: any malformed token or empty-after-splitting -> MUST FAIL CLOSED
+     *
+     * @return array{mode:'unrestricted'|'allowlist'|'invalid',ids:list<int>}
+     */
+    public static function parseTemplateAllowlist(?string $raw = null): array
     {
         $source = $raw ?? (string) config('semaphore.allowed_templates', '');
         if (trim($source) === '') {
-            return [];
+            return ['mode' => 'unrestricted', 'ids' => []];
         }
         $ids = [];
         foreach (explode(',', $source) as $part) {
             $part = trim($part);
-            if ($part !== '' && ctype_digit($part) && (int) $part > 0) {
-                $ids[(int) $part] = true;
+            if ($part === '' || ! ctype_digit($part) || (int) $part <= 0) {
+                return ['mode' => 'invalid', 'ids' => []];
             }
+            $ids[(int) $part] = true;
+        }
+        if ($ids === []) {
+            return ['mode' => 'invalid', 'ids' => []];
         }
 
-        return array_keys($ids);
+        return ['mode' => 'allowlist', 'ids' => array_keys($ids)];
+    }
+
+    /** @return list<int> */
+    public static function allowedTemplateIds(?string $raw = null): array
+    {
+        return self::parseTemplateAllowlist($raw)['ids'];
     }
 
     public static function isTemplateAllowed(int $templateId, ?string $raw = null): bool
@@ -34,16 +51,19 @@ final class SemaphorePolicy
         if ($templateId <= 0) {
             return false;
         }
-        $allowed = self::allowedTemplateIds($raw);
+        $parsed = self::parseTemplateAllowlist($raw);
+        if ($parsed['mode'] === 'invalid') {
+            return false;
+        }
 
-        return $allowed === [] || in_array($templateId, $allowed, true);
+        return $parsed['mode'] === 'unrestricted' || in_array($templateId, $parsed['ids'], true);
     }
 
     /**
      * Dry-run (`--check`) is NOT guaranteed read-only in Ansible because tasks can set
      * `check_mode: no`. Only templates explicitly reviewed and listed in
      * `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES` may bypass disruptive confirmation and
-     * maintenance requirements during a dry run.
+     * maintenance requirements during a dry run. Malformed entries fail closed.
      */
     public static function isDryRunBypassAllowed(int $templateId, ?string $raw = null): bool
     {
@@ -51,9 +71,12 @@ final class SemaphorePolicy
             return false;
         }
         $list = $raw ?? (string) config('semaphore.safe_dry_run_templates', '');
-        $safe = self::allowedTemplateIds($list);
+        $parsed = self::parseTemplateAllowlist($list);
+        if ($parsed['mode'] !== 'allowlist') {
+            return false;
+        }
 
-        return in_array($templateId, $safe, true);
+        return in_array($templateId, $parsed['ids'], true);
     }
 
     /**
@@ -103,9 +126,21 @@ final class SemaphorePolicy
         return false;
     }
 
+    private const RESERVED_ANSIBLE_HOSTS = [
+        'all' => true,
+        'ungrouped' => true,
+        'localhost' => true,
+        '127.0.0.1' => true,
+        '::1' => true,
+        '0.0.0.0' => true,
+        '::' => true,
+    ];
+
     /**
-     * Validate a single Ansible inventory host/IP for --limit.
-     * Rejects whitespace, commas, quotes, wildcards, and leading dashes.
+     * Strictly validate a single Ansible inventory host/IP for --limit.
+     * Rejects reserved Ansible inventory identifiers (`all`, `ungrouped`, `localhost`),
+     * host-pattern metacharacters (`:`, `*`, `?`, `[`, `]`, `~`, `!`, `&`, `,`), and loopback IPs.
+     * IPv6 literals are validated and canonicalized separately so colons cannot be abused for patterns.
      */
     public static function validateTargetHost(mixed $value): string
     {
@@ -116,15 +151,36 @@ final class SemaphorePolicy
         if ($trimmed === '' || strlen($trimmed) > 253 || str_starts_with($trimmed, '-')) {
             throw new InvalidArgumentException('Invalid target host name.');
         }
-        if (! preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,252}\z/', $trimmed)) {
+        if (isset(self::RESERVED_ANSIBLE_HOSTS[strtolower($trimmed)])) {
+            throw new InvalidArgumentException("Reserved Ansible inventory identifier is not allowed as a target: {$trimmed}");
+        }
+
+        if (str_contains($trimmed, ':')) {
+            if (filter_var($trimmed, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+                throw new InvalidArgumentException('Target host contains disallowed colon pattern characters.');
+            }
+            $packed = @inet_pton($trimmed);
+            $canonical = $packed !== false ? (string) @inet_ntop($packed) : $trimmed;
+            if (isset(self::RESERVED_ANSIBLE_HOSTS[strtolower($canonical)])) {
+                throw new InvalidArgumentException("Reserved IPv6 address is not allowed as a target: {$trimmed}");
+            }
+
+            return $canonical;
+        }
+
+        if (! preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,252}\z/', $trimmed)) {
             throw new InvalidArgumentException('Target host contains disallowed characters.');
+        }
+        if (filter_var($trimmed, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && str_starts_with($trimmed, '127.')) {
+            throw new InvalidArgumentException("Loopback IPv4 address is not allowed as a target: {$trimmed}");
         }
 
         return $trimmed;
     }
 
     /**
-     * Build a deduplicated, bounded, comma-separated Ansible --limit string.
+     * Build a deduplicated, bounded, comma-separated Ansible --limit string
+     * and verify exact 1-to-1 host matching with no pattern expansion.
      * @param list<string> $hosts
      */
     public static function buildLimit(array $hosts, ?int $maxHosts = null): string
@@ -142,7 +198,13 @@ final class SemaphorePolicy
             throw new InvalidArgumentException('At least one valid target host is required.');
         }
 
-        return implode(',', array_keys($valid));
+        $hostList = array_keys($valid);
+        $joined = implode(',', $hostList);
+        if (explode(',', $joined) !== $hostList) {
+            throw new InvalidArgumentException('Constructed Ansible limit did not match authorized target list.');
+        }
+
+        return $joined;
     }
 
     /** Resolve the Ansible target string for a LibreNMS Device model/object. */

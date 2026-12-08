@@ -12,6 +12,7 @@ use LibreNMS\Interfaces\UI\DeviceTab;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
+use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
@@ -65,7 +66,9 @@ final class SemaphoreTab implements DeviceTab
                 $activeProjectId,
                 $service->recentTasks($templates, 40, $activeProjectId)
             );
-            $deviceTasks = TaskService::tasksForDevice($device, $allTasks);
+            $taskIds = array_values(array_filter(array_map(static fn (array $t): int => (int) ($t['id'] ?? 0), $allTasks)));
+            $runMap = app(RunRecordStore::class)->findManyByTasks($activeProjectId, $taskIds);
+            $deviceTasks = TaskService::tasksForDevice($device, $allTasks, $runMap);
             $schedules = $service->schedules($templates, $activeProjectId);
             $views = $service->views($activeProjectId);
             $events = $service->events(40, $activeProjectId);

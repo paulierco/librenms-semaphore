@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.14.0
+
+### Security & Execution Safety Hardening (2.11 – 2.14)
+- **Fail-Closed Template Allowlist (2.11 — P0):** `SemaphorePolicy::parseTemplateAllowlist()` now distinguishes between `unrestricted` (empty), `allowlist` (all valid positive IDs), and `invalid` (any malformed token). Misconfigured allowlists now fail closed and deny every template instead of silently permitting all templates.
+- **Hardened Ansible Target Validation (2.12 — P0):** `SemaphorePolicy::validateTargetHost()` now rejects reserved Ansible inventory identifiers (`all`, `ungrouped`, `localhost`, loopback/unspecified IPs) and forbids colons `:` in hostnames so Ansible host-pattern syntax (`web:db`, `all[0:5]`) cannot expand targets, while validating and canonicalizing legitimate IPv6 addresses separately.
+- **Exact Device-ID Job History Matching (2.13 — P1):** Removed substring matching against task messages in `TaskService::tasksForDevice()` (which previously caused `switch-01` to match `switch-010` / `switch-011`). Now matches by exact `device_id` in persistent `semaphore_runs` records, falling back only to exact `--limit` token equality for external Semaphore runs.
+- **Schedule Safety Guards (2.14 — P1):** Restricted Semaphore schedule creation/toggling/deletion to LibreNMS global admins (`plugin.admin`), and blocked unattended cron schedules for disruptive/upgrade templates by default (`SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES=false`, and always blocked when `SEMAPHORE_REQUIRE_MAINTENANCE=true`).
+
 ## v0.13.0
 
 ### Security & Reliability Hardening (2.7 – 2.10)
