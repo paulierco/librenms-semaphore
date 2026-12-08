@@ -32,6 +32,22 @@ final class TaskService
         $this->warnings = [];
     }
 
+    /** Invalidate cached project & template metadata after resource modifications (Section 9 #8). */
+    public static function invalidateProjectCaches(?int $projectId = null): void
+    {
+        if (! class_exists(Cache::class)) {
+            return;
+        }
+        $urlHash = hash('sha256', (string) config('semaphore.url', ''));
+        try {
+            Cache::forget('librenms-semaphore-projects:'.$urlHash);
+            if ($projectId !== null && $projectId > 0) {
+                Cache::forget('librenms-semaphore-v020-templates:'.$projectId.':'.$urlHash);
+            }
+        } catch (\Throwable) {
+        }
+    }
+
     private function recordDegraded(string $section, \Throwable $e): void
     {
         if ($e instanceof SemaphoreHttpException) {

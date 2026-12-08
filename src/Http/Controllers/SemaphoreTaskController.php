@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
+use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
@@ -19,6 +20,7 @@ use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
 use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
+use LibreNMS\Plugins\Semaphore\Services\ExecutionOrchestrator;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\PreflightService;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
@@ -962,132 +964,40 @@ final class SemaphoreTaskController
         array $survey,
         ?Device $auditDevice,
     ): array {
-        // Capture pre-execution LibreNMS health snapshot (3.4) and optionally enforce Pre-flight blockers (3.3).
-        $beforeSnapshot = [];
-        try {
-            $snapDevices = Device::query()
-                ->whereIn('device_id', $allDeviceIds)
-                ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']);
-            $beforeSnapshot = app(DeviceStateSnapshotService::class)->captureForDevices($snapDevices);
-
-            if ((bool) config('semaphore.preflight_enforce', false) && ! ($dryRun && SemaphorePolicy::isDryRunBypassAllowed((int) $template['id']))) {
-                $pfTargets = [];
-                foreach ($snapDevices as $sd) {
-                    $tHost = SemaphorePolicy::deviceTarget($sd);
-                    if ($tHost === null) {
-                        continue;
-                    }
-                    $pfTargets[] = [
-                        'device_id' => (int) $sd->device_id,
-                        'hostname' => (string) $sd->hostname,
-                        'target' => $tHost,
-                        'ip' => SemaphorePolicy::deviceIp($sd),
-                        'maintenance_state' => $maintenance->deviceMaintenanceState($sd),
-                    ];
-                }
-                $recent = $service->recentTasks([$template], 40, $projectId);
-                $required = PreflightService::requiredChecksForTemplate((int) $template['id'], (bool) $template['requiresConfirm']);
-                $pf = PreflightService::evaluate($pfTargets, $beforeSnapshot, $recent, $required, $maintMinutes, 10.0, (bool) config('semaphore.preflight_ssh', false));
-                if (! $pf['ready']) {
-                    return [
-                        'task' => null,
-                        'maintId' => null,
-                        'errorResponse' => response()->json([
-                            'ok' => false,
-                            'error' => 'Deployment blocked by Pre-flight checks ('.$pf['blockerCount'].' blocker'.($pf['blockerCount'] === 1 ? '' : 's').') — resolve failed checks first.',
-                            'preflight' => $pf,
-                        ], 422),
-                    ];
-                }
-            }
-        } catch (\Throwable) {
-            // Snapshot capture is best-effort unless preflight_enforce blocked above.
+        $req = request();
+        $idempKey = is_string($req?->header('X-Idempotency-Key'))
+            ? $req->header('X-Idempotency-Key')
+            : (is_string($req?->input('idempotency_key')) ? $req->input('idempotency_key') : null);
+        $changeTicket = is_string($req?->input('change_ticket')) ? trim($req->input('change_ticket')) : null;
+        if ($changeTicket === '') {
+            $changeTicket = null;
         }
+        $approvalId = is_numeric($req?->input('approval_id')) ? (int) $req->input('approval_id') : null;
 
-        $maintId = null;
-        if ($maintMinutes > 0 && $uncoveredIds !== []) {
-            try {
-                $maintId = $maintenance->scheduleForDevices($uncoveredIds, $maintMinutes, (string) $template['name'], $username);
-            } catch (RuntimeException $e) {
-                AuditLogger::recordMaintenanceFailure($username, (string) $template['name'], $e->getMessage(), $auditDevice);
-
-                return [
-                    'task' => null,
-                    'maintId' => null,
-                    'errorResponse' => ErrorSanitizer::json(
-                        $e,
-                        'Failed to create LibreNMS maintenance window — Semaphore execution aborted.',
-                        503,
-                        ['action' => 'scheduleForDevices', 'template_id' => $template['id']]
-                    ),
-                ];
-            }
-        }
-
-        $recordId = $runs->createPending($projectId, (int) $template['id'], $userId, $username, $allDeviceIds, $maintId);
-        if ($beforeSnapshot !== []) {
-            $runs->saveBeforeSnapshot($recordId, $beforeSnapshot);
-        }
-
-        try {
-            $task = $service->trigger(
-                (int) $template['id'],
-                $targets,
-                $username,
-                $dryRun,
-                $debug,
-                $note,
-                $scopeLabel,
-                $projectId,
-                $diff,
-                $tags,
-                $skipTags,
-                $gitBranch,
-                $survey
-            );
-            $runs->markSubmitted($recordId, (int) ($task['id'] ?? 0));
-
-            return ['task' => $task, 'maintId' => $maintId, 'errorResponse' => null];
-        } catch (SemaphoreTransportException $e) {
-            $runs->markAmbiguousTimeout($recordId);
-
-            return [
-                'task' => null,
-                'maintId' => $maintId,
-                'errorResponse' => ErrorSanitizer::json(
-                    $e,
-                    'Semaphore request timed out — submission outcome is ambiguous.'
-                        .($maintId !== null ? " Maintenance window #{$maintId} was kept active because Semaphore may have accepted the job." : ''),
-                    504,
-                    ['action' => 'trigger', 'template_id' => $template['id'], 'maintenance_schedule_id' => $maintId],
-                    ['ambiguous' => true, 'maintenance_schedule_id' => $maintId]
-                ),
-            ];
-        } catch (InvalidArgumentException|SemaphoreHttpException $e) {
-            $cleaned = $maintenance->cancelCreatedSchedule($maintId);
-            $runs->markFailedTrigger($recordId, $cleaned);
-            if ($cleaned && $maintId !== null) {
-                AuditLogger::recordMaintenanceCleanup($username, $maintId, 'Semaphore rejected task submission');
-            }
-            if ($e instanceof InvalidArgumentException) {
-                return [
-                    'task' => null,
-                    'maintId' => null,
-                    'errorResponse' => response()->json(['ok' => false, 'error' => $e->getMessage()], 422),
-                ];
-            }
-
-            return [
-                'task' => null,
-                'maintId' => null,
-                'errorResponse' => ErrorSanitizer::json(
-                    $e,
-                    'Semaphore rejected the task submission.',
-                    502,
-                    ['action' => 'trigger', 'template_id' => $template['id'], 'status_code' => $e->statusCode]
-                ),
-            ];
-        }
+        return app(ExecutionOrchestrator::class)->execute(new ExecutionRequest(
+            projectId: $projectId,
+            template: $template,
+            targets: $targets,
+            allDeviceIds: $allDeviceIds,
+            uncoveredIds: $uncoveredIds,
+            maintenanceMinutes: $maintMinutes,
+            userId: $userId,
+            username: $username,
+            dryRun: $dryRun,
+            debug: $debug,
+            note: $note,
+            scopeLabel: $scopeLabel,
+            diff: $diff,
+            tags: $tags,
+            skipTags: $skipTags,
+            gitBranch: $gitBranch,
+            survey: $survey,
+            auditDevice: $auditDevice,
+            changeTicket: $changeTicket,
+            approvalId: $approvalId,
+            approvalState: $approvalId !== null ? 'approved' : 'not_required',
+            idempotencyKey: $idempKey,
+        ));
     }
 
     private function requestedProject(Request $request): ?int

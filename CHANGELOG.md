@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.20.0
+
+### Canonical Run Model, Execution Orchestrator & Device Locking (Section 9)
+- **Canonical Persistent Automation Run Model:** Expanded `semaphore_runs` (`2026_12_08_000006_expand_semaphore_runs_model_table.php` + auto-upgrade in `RunRecordStore`) with `run_uuid` (UUID v4), `instance_id`, `git_ref`, `change_ticket`, `approval_id`, `approval_state`, `validation_state`, `idempotency_key`, and `duration_seconds`.
+- **Typed `ExecutionRequest` DTO & `ExecutionOrchestrator`:** Extracted duplicated execution lifecycle logic out of `SemaphoreTaskController` into `ExecutionOrchestrator` accepting an immutable `ExecutionRequest` DTO, supporting execution idempotency (`X-Idempotency-Key` / `idempotency_key`), pre-execution snapshots, optional pre-flight enforcement, fail-closed maintenance scheduling, and compensating rollback.
+- **Per-Device Execution Locking (`DeviceLockService`):** Prevents concurrent conflicting automation submissions against the same switch (returning HTTP `409 Conflict` with busy device IDs) and guarantees atomic rollback of partial locks on conflict.
+- **Cache Invalidation Helper:** Added `TaskService::invalidateProjectCaches()` to clear project and template caches after mutations.
+
 ## v0.19.0
 
 ### Granular Automation RBAC (3.7), Change Approval Workflow (3.8) & Security Guardrails

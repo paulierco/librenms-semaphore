@@ -38,11 +38,13 @@ try {
 
 // 2.2 Structural verification: controller differentiates definitive HTTP rejection (cleanup) vs ambiguous timeout (preserve).
 $ctrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreTaskController.php');
-assertSec(str_contains($ctrlSrc, 'catch (SemaphoreTransportException')
-    && str_contains($ctrlSrc, 'markAmbiguousTimeout')
-    && str_contains($ctrlSrc, 'catch (InvalidArgumentException|SemaphoreHttpException')
-    && str_contains($ctrlSrc, 'cancelCreatedSchedule($maintId)'),
-    '2.2 SemaphoreTaskController rolls back maintenance on definitive rejection and preserves on ambiguous timeout');
+$orchSrc = (string) file_get_contents(__DIR__.'/../src/Services/ExecutionOrchestrator.php');
+assertSec(str_contains($ctrlSrc, 'ExecutionOrchestrator::class')
+    && str_contains($orchSrc, 'catch (SemaphoreTransportException')
+    && str_contains($orchSrc, 'markAmbiguousTimeout')
+    && str_contains($orchSrc, 'catch (InvalidArgumentException|SemaphoreHttpException')
+    && str_contains($orchSrc, 'cancelCreatedSchedule($maintId)'),
+    '2.2 ExecutionOrchestrator rolls back maintenance on definitive rejection and preserves on ambiguous timeout');
 
 // 2.3 Structural verification: history/show/download/templateTasks enforce per-task authorization.
 assertSec(str_contains($ctrlSrc, '$taskAuth->filterVisibleTasks($user, $projectId')
