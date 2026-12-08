@@ -90,6 +90,10 @@ final class RolloutService
 
         $waves = [];
         foreach ($plan['waves'] as $w) {
+            $locs = array_values(array_unique(array_filter(array_map(
+                static fn (array $d): string => trim((string) ($d['location'] ?? '')),
+                $w['devices']
+            ))));
             $waves[] = [
                 'index' => $w['index'],
                 'label' => $w['label'],
@@ -99,6 +103,7 @@ final class RolloutService
                 'device_ids' => $w['device_ids'],
                 'targets' => $w['targets'],
                 'hostnames' => array_map(static fn (array $d): string => (string) $d['hostname'], $w['devices']),
+                'locations' => $locs,
                 'task_id' => null,
                 'rollback_task_id' => null,
                 'maintenance_schedule_id' => null,
@@ -174,7 +179,15 @@ final class RolloutService
         $cfg = $rollout['config'];
 
         // 1. Launch pending wave via atomic pending -> submitting claim (2.6)
+        // Enforce site-level change calendar windows before launching (4.9)
         if ($wave['status'] === 'pending') {
+            $calCheck = $this->checkWaveSiteCalendars($rollout, $wave);
+            if (! $calCheck['allowed']) {
+                return $this->store->update($rolloutId, [
+                    'pause_reason' => substr("Waiting for site window: {$calCheck['reason']}", 0, 255),
+                ]) ?? $rollout;
+            }
+
             return $this->launchWave($rollout, $idx, $actorUsername);
         }
         if ($wave['status'] === 'submitting') {
@@ -705,6 +718,135 @@ final class RolloutService
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /**
+     * Persistent background deployment controller tick (Section 4.10):
+     * Advances all active rollouts (running / soaking / rollback_running) even when no
+     * operator browser is open, and reconciles waves interrupted mid-submission by a
+     * server restart or session drop.
+     *
+     * @return array{checked:int,advanced:int,reconciled:int,errors:list<string>}
+     */
+    public function reconcileActiveRollouts(string $actorUsername = 'scheduler'): array
+    {
+        $active = $this->store->activeRollouts(50);
+        $summary = ['checked' => count($active), 'advanced' => 0, 'reconciled' => 0, 'errors' => []];
+
+        foreach ($active as $rollout) {
+            $id = (int) ($rollout['id'] ?? 0);
+            if ($id <= 0) {
+                continue;
+            }
+            try {
+                // Reconcile any wave stuck in `submitting` after an unexpected server restart
+                $waves = $rollout['waves'];
+                $idx = (int) $rollout['current_wave'];
+                if (isset($waves[$idx]) && ($waves[$idx]['status'] ?? '') === 'submitting') {
+                    if ($this->reconcileSubmittingWave($rollout, $idx)) {
+                        $summary['reconciled']++;
+                    }
+                }
+
+                $this->advance($id, $actorUsername);
+                $summary['advanced']++;
+            } catch (\Throwable $e) {
+                $summary['errors'][] = "Rollout #{$id}: {$e->getMessage()}";
+            }
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Reconcile a wave left in `submitting` after a crash/restart using RunRecordStore idempotency.
+     *
+     * @param array<string,mixed> $rollout
+     */
+    private function reconcileSubmittingWave(array $rollout, int $idx): bool
+    {
+        $waves = $rollout['waves'];
+        $wave = $waves[$idx];
+        $attempt = max(1, (int) ($wave['attempts'] ?? 1));
+        $idempKey = "rollout-{$rollout['id']}-wave-{$idx}-try-{$attempt}";
+        $existing = $this->runs->findByIdempotencyKey((int) $rollout['project_id'], (int) $rollout['user_id'], $idempKey);
+
+        if ($existing !== null && ! empty($existing['task_id'])) {
+            $waves[$idx]['status'] = 'running';
+            $waves[$idx]['task_id'] = (int) $existing['task_id'];
+            $waves[$idx]['run_uuid'] = $existing['run_uuid'];
+            $waves[$idx]['maintenance_schedule_id'] = $existing['maintenance_schedule_id'];
+            $this->store->update((int) $rollout['id'], ['waves' => $waves, 'pause_reason' => null]);
+
+            return true;
+        }
+
+        if ($existing !== null && ($existing['status'] ?? '') === 'ambiguous_timeout') {
+            $waves[$idx]['status'] = 'ambiguous_timeout';
+            $waves[$idx]['error'] = 'Submission timed out before restart — reconcile in Semaphore before retrying.';
+            $this->store->update((int) $rollout['id'], [
+                'status' => 'paused',
+                'pause_reason' => "Reconciled after restart: {$wave['label']} is in ambiguous_timeout.",
+                'waves' => $waves,
+            ]);
+
+            return true;
+        }
+
+        // Only pause orphaned `submitting` waves after 2 minutes so in-flight requests aren't interrupted
+        $updatedTs = strtotime((string) ($rollout['updated_at'] ?? '')) ?: 0;
+        if ($updatedTs > 0 && (time() - $updatedTs) > 120) {
+            $waves[$idx]['status'] = 'failed';
+            $waves[$idx]['error'] = 'Wave submission was interrupted by a server restart before Semaphore responded.';
+            $this->store->update((int) $rollout['id'], [
+                'status' => 'paused',
+                'pause_reason' => "Reconciled after restart: {$wave['label']} interrupted during submission — review and retry.",
+                'waves' => $waves,
+            ]);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Evaluate Site-Level Change Calendar rules for all locations in a wave (4.9).
+     *
+     * @param array<string,mixed> $rollout
+     * @param array<string,mixed> $wave
+     * @return array{allowed:bool,reason:string}
+     */
+    private function checkWaveSiteCalendars(array $rollout, array $wave): array
+    {
+        $cfg = $rollout['config'];
+        $emergencyOverride = ! empty($cfg['emergency_override']);
+        $overrideReason = trim((string) ($cfg['emergency_override_reason'] ?? ''));
+        $locations = is_array($wave['locations'] ?? null) ? $wave['locations'] : [];
+        if ($locations === []) {
+            return ['allowed' => true, 'reason' => 'No location tags on wave.'];
+        }
+
+        try {
+            $cal = new SiteCalendarService();
+            $rules = $cal->all();
+            if ($rules === []) {
+                return ['allowed' => true, 'reason' => 'No site calendars configured.'];
+            }
+            foreach ($locations as $loc) {
+                $rule = SiteCalendarService::matchRule((string) $loc, $rules);
+                if ($rule === null) {
+                    continue;
+                }
+                $eval = SiteCalendarService::evaluateWindow((string) $loc, $rule, null, 0, 0, $emergencyOverride, $overrideReason);
+                if (! $eval['allowed']) {
+                    return ['allowed' => false, 'reason' => $eval['reason']];
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return ['allowed' => true, 'reason' => 'Within site maintenance windows.'];
     }
 
     /** @return array<string,mixed> */

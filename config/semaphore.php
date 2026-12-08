@@ -83,4 +83,6 @@ return [
     'oxidized_max_age_hours' => (int) env('SEMAPHORE_OXIDIZED_MAX_AGE_HOURS', 24),
     // Maximum allowed LibreNMS SNMP poll age in minutes for Pre-flight SNMP freshness check.
     'preflight_max_poll_age_minutes' => (int) env('SEMAPHORE_PREFLIGHT_MAX_POLL_AGE_MINUTES', 15),
+    // Enable persistent background rolling deployment progression via Laravel scheduler (`semaphore:rollout-tick`).
+    'background_rollouts' => (bool) env('SEMAPHORE_BACKGROUND_ROLLOUTS', true),
 ];

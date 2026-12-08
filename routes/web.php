@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Route;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreApprovalController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreCalendarController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreFirmwareController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
@@ -132,6 +133,18 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::delete('/plugin/semaphore/firmware/policies/{policy}', [SemaphoreFirmwareController::class, 'destroy'])
         ->whereNumber('policy')
         ->name('semaphore.firmware.destroy');
+    Route::get('/plugin/semaphore/firmware/plan/{device}', [SemaphoreCalendarController::class, 'upgradePlan'])
+        ->whereNumber('device')
+        ->name('semaphore.firmware.plan');
+
+    // Site-Level Change Calendars (4.9)
+    Route::get('/plugin/semaphore/calendars', [SemaphoreCalendarController::class, 'index'])
+        ->name('semaphore.calendars.index');
+    Route::post('/plugin/semaphore/calendars', [SemaphoreCalendarController::class, 'store'])
+        ->name('semaphore.calendars.store');
+    Route::delete('/plugin/semaphore/calendars/{calendar}', [SemaphoreCalendarController::class, 'destroy'])
+        ->whereNumber('calendar')
+        ->name('semaphore.calendars.destroy');
 
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')

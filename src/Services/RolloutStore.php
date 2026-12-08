@@ -119,6 +119,30 @@ class RolloutStore
         return $out;
     }
 
+    /**
+     * Return all active non-terminal rollouts for the persistent background deployment controller (4.10).
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function activeRollouts(int $limit = 50): array
+    {
+        if (! $this->ensureTable()) {
+            return [];
+        }
+        $rows = DB::table(self::TABLE)
+            ->whereIn('status', ['running', 'soaking', 'rollback_running'])
+            ->orderBy('id')
+            ->limit(max(1, min(200, $limit)))
+            ->get();
+
+        $out = [];
+        foreach ($rows as $row) {
+            $out[] = $this->hydrate($row);
+        }
+
+        return $out;
+    }
+
     /** @param array<string,mixed> $updates @return ?array<string,mixed> */
     public function update(int $id, array $updates): ?array
     {

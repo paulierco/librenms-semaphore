@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.25.0
+
+### Multi-Stage Upgrades, Site-Level Change Calendars & Persistent Background Controller (4.8 – 4.10)
+- **Multi-Stage Firmware Upgrade Paths (4.8):** Added `FirmwareComplianceService::buildMultiStagePlan()` (`GET /plugin/semaphore/firmware/plan/{device}`) generating explicit 3- or 4-stage firmware upgrade plans (Hardware & Bootloader check → Intermediate approved release when required → Target approved release → Final compliance verification) with independent success criteria and recovery actions per stage.
+- **Site-Level Change Calendars (4.9):** Added `semaphore_site_calendars` migration, `SiteCalendarService`, and `SemaphoreCalendarController` (`/plugin/semaphore/calendars`) supporting site-local IANA timezones, allowed maintenance days & overnight hours, blackout periods / regional holidays, per-site & global concurrency caps, critical infrastructure restrictions, and audited emergency change overrides. Enforced automatically before launching rollout waves.
+- **Persistent Background Deployment Controller (4.10):** Added `SemaphoreRolloutTickCommand` (`php artisan semaphore:rollout-tick`) auto-scheduled every minute via `SemaphoreServiceProvider` (`SEMAPHORE_BACKGROUND_ROLLOUTS=true`, `withoutOverlapping(5)`). Rolling deployments now advance, soak, validate, and reconcile interrupted `submitting` waves automatically even when no browser is open or after a web server restart.
+
 ## v0.24.0
 
 ### Network Intelligence, Oxidized Integration, Structured Results & Firmware Lifecycle (4.3 – 4.7)

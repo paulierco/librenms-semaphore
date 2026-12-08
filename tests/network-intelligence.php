@@ -8,12 +8,14 @@ require_once __DIR__.'/../src/Services/DeviceStateSnapshotService.php';
 require_once __DIR__.'/../src/Services/PreflightService.php';
 require_once __DIR__.'/../src/Services/StructuredResultService.php';
 require_once __DIR__.'/../src/Services/FirmwareComplianceService.php';
+require_once __DIR__.'/../src/Services/SiteCalendarService.php';
 
 use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
 use LibreNMS\Plugins\Semaphore\Services\FirmwareComplianceService;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\OxidizedService;
 use LibreNMS\Plugins\Semaphore\Services\PreflightService;
+use LibreNMS\Plugins\Semaphore\Services\SiteCalendarService;
 use LibreNMS\Plugins\Semaphore\Services\StructuredResultService;
 
 function assertNet(bool $cond, string $label): void
@@ -218,4 +220,87 @@ assertNet($path === ['8.7.100.R01', '8.9.200.R01', '8.10.95.R01']
     && $lcPol['checksum_verified'] === true,
     '4.7 Firmware lifecycle tracks multi-hop upgrade path, EoS/EoSec warnings, CVE severity, and local image metadata');
 
-echo "All v0.24.0 network intelligence, Oxidized, structured results & lifecycle tests passed.\n";
+// 4.8 Multi-stage firmware upgrade plan (4 stages with intermediate hop vs 3 stages direct)
+$multiPlan = FirmwareComplianceService::buildMultiStagePlan(
+    ['device_id' => 101, 'hostname' => 'sw-old-aos8', 'os' => 'aos8', 'version' => '8.7.100.R01'],
+    $lcPol
+);
+$directPlan = FirmwareComplianceService::buildMultiStagePlan(
+    ['device_id' => 102, 'hostname' => 'sw-mid-aos8', 'os' => 'aos8', 'version' => '8.9.250.R01'],
+    $lcPol
+);
+assertNet($multiPlan['multi_hop'] === true && count($multiPlan['stages']) === 4
+    && $multiPlan['stages'][1]['key'] === 'intermediate_upgrade'
+    && $multiPlan['stages'][1]['target_version'] === '8.9.200.R01'
+    && $directPlan['multi_hop'] === false && count($directPlan['stages']) === 3,
+    '4.8 buildMultiStagePlan generates 4-stage intermediate hop plan when below intermediate version and 3-stage direct plan otherwise');
+
+// 4.9 Site-level change calendar (timezone, overnight hours, blackout/holiday, concurrency, emergency override)
+$calRules = [
+    SiteCalendarService::validateRule([
+        'location_pattern' => '*',
+        'timezone' => 'UTC',
+        'allowed_days' => 'Sat,Sun',
+        'allowed_start_hour' => 0,
+        'allowed_end_hour' => 6,
+    ]),
+    SiteCalendarService::validateRule([
+        'location_pattern' => 'Plant-DE-*',
+        'timezone' => 'Europe/Berlin',
+        'allowed_days' => 'Sat,Sun',
+        'allowed_start_hour' => 22,
+        'allowed_end_hour' => 5, // overnight window: 22:00 - 05:00 CET
+        'blackout_periods' => [
+            ['start' => '2026-12-24', 'end' => '2026-12-26', 'reason' => 'Christmas Plant Freeze'],
+        ],
+        'max_concurrent_devices' => 4,
+        'max_concurrent_locations' => 10,
+        'critical_infrastructure' => true,
+    ]),
+];
+$matchedCal = SiteCalendarService::matchRule('Plant-DE-Munich', $calRules);
+assertNet($matchedCal !== null && $matchedCal['location_pattern'] === 'Plant-DE-*',
+    '4.9 SiteCalendarService::matchRule picks most specific site glob over wildcard *');
+
+// Saturday 23:30 Europe/Berlin (2026-12-12 22:30 UTC) -> inside overnight window
+$satNight = strtotime('2026-12-12T22:30:00Z');
+$winOk = SiteCalendarService::evaluateWindow('Plant-DE-Munich', $matchedCal, $satNight, 2, 3);
+assertNet($winOk['allowed'] === true,
+    '4.9 SiteCalendarService allows deployment inside site-local overnight maintenance window');
+
+// Saturday 14:00 Europe/Berlin (2026-12-12 13:00 UTC) -> outside hours
+$satDay = strtotime('2026-12-12T13:00:00Z');
+$winDay = SiteCalendarService::evaluateWindow('Plant-DE-Munich', $matchedCal, $satDay);
+assertNet($winDay['allowed'] === false && str_contains($winDay['reason'], 'Outside allowed maintenance hours'),
+    '4.9 SiteCalendarService blocks deployment outside site-local maintenance hours');
+
+// Christmas blackout (2026-12-26 02:00 Berlin = Saturday inside hours, but in blackout!)
+$xmasTs = strtotime('2026-12-26T01:00:00Z');
+$winBo = SiteCalendarService::evaluateWindow('Plant-DE-Munich', $matchedCal, $xmasTs);
+assertNet($winBo['allowed'] === false && str_contains($winBo['reason'], 'Christmas Plant Freeze'),
+    '4.9 SiteCalendarService blocks deployment during regional holiday/blackout period');
+
+// Concurrency limit reached
+$winConc = SiteCalendarService::evaluateWindow('Plant-DE-Munich', $matchedCal, $satNight, 4, 3);
+assertNet($winConc['allowed'] === false && str_contains($winConc['reason'], 'Site concurrency limit'),
+    '4.9 SiteCalendarService enforces per-site max_concurrent_devices limit');
+
+// Emergency override requires non-empty justification
+$winOvNoReason = SiteCalendarService::evaluateWindow('Plant-DE-Munich', $matchedCal, $xmasTs, 0, 0, true, '');
+$winOvValid = SiteCalendarService::evaluateWindow('Plant-DE-Munich', $matchedCal, $xmasTs, 0, 0, true, 'INC991234 critical security patch');
+assertNet($winOvNoReason['allowed'] === false && $winOvValid['allowed'] === true && $winOvValid['override_used'] === true,
+    '4.9 SiteCalendarService emergency override requires audit justification and marks override_used=true');
+
+// 4.10 Persistent background deployment controller & scheduler registration
+$spSrc = (string) file_get_contents(__DIR__.'/../src/SemaphoreServiceProvider.php');
+$roSrc = (string) file_get_contents(__DIR__.'/../src/Services/RolloutService.php');
+$cmdSrc = (string) file_get_contents(__DIR__.'/../src/Console/Commands/SemaphoreRolloutTickCommand.php');
+assertNet(str_contains($spSrc, "semaphore:rollout-tick")
+    && str_contains($spSrc, '->everyMinute()')
+    && str_contains($spSrc, '->withoutOverlapping(')
+    && str_contains($roSrc, 'public function reconcileActiveRollouts(')
+    && str_contains($roSrc, 'reconcileSubmittingWave(')
+    && str_contains($cmdSrc, 'reconcileActiveRollouts('),
+    '4.10 Persistent background deployment controller scheduled every minute with restart reconciliation');
+
+echo "All v0.25.0 network intelligence, Oxidized, structured results, multi-stage, site calendars & scheduler tests passed.\n";

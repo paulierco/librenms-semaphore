@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Semaphore;
 
 use App\View\Components\Device\PageTabs;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
 use LibreNMS\Interfaces\Plugins\Hooks\DeviceOverviewHook;
 use LibreNMS\Interfaces\Plugins\Hooks\MenuEntryHook;
 use LibreNMS\Interfaces\Plugins\Hooks\SettingsHook;
 use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
+use LibreNMS\Plugins\Semaphore\Console\Commands\SemaphoreRolloutTickCommand;
 use LibreNMS\Plugins\Semaphore\Hooks\DeviceOverview;
 use LibreNMS\Plugins\Semaphore\Hooks\SemaphoreMenu;
 use LibreNMS\Plugins\Semaphore\Hooks\SemaphoreSettings;
@@ -50,6 +52,22 @@ final class SemaphoreServiceProvider extends ServiceProvider
 
         if (class_exists(\App\Plugins\Hooks\SettingsHook::class) && interface_exists(SettingsHook::class)) {
             $plugins->publishHook(self::NAME, SettingsHook::class, SemaphoreSettings::class);
+        }
+
+        // 4.10 Persistent background deployment controller via Laravel Scheduler (`schedule:run`)
+        if ($this->app->runningInConsole() && class_exists(SemaphoreRolloutTickCommand::class)) {
+            $this->commands([SemaphoreRolloutTickCommand::class]);
+        }
+        if ((bool) config('semaphore.background_rollouts', true) && class_exists(Schedule::class)) {
+            $this->app->booted(function (): void {
+                try {
+                    $schedule = $this->app->make(Schedule::class);
+                    $schedule->command('semaphore:rollout-tick')
+                        ->everyMinute()
+                        ->withoutOverlapping(5);
+                } catch (\Throwable) {
+                }
+            });
         }
     }
 

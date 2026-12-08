@@ -513,6 +513,104 @@ final class FirmwareComplianceService
         return $warnings;
     }
 
+    /**
+     * Build a structured multi-stage firmware upgrade plan with independent success criteria
+     * and recovery handling per stage (Section 4.8).
+     *
+     * @param array{device_id?:int,hostname?:string,os?:string,hardware?:string,version?:string} $device
+     * @param ?array<string,mixed> $policy
+     * @return array{
+     *   device_id:int,
+     *   hostname:string,
+     *   current_version:string,
+     *   target_version:string,
+     *   multi_hop:bool,
+     *   stages:list<array{stage:int,key:string,title:string,target_version:?string,success_criteria:list<string>,recovery:string}>
+     * }
+     */
+    public static function buildMultiStagePlan(array $device, ?array $policy): array
+    {
+        $cur = trim((string) ($device['version'] ?? ''));
+        $os = strtolower(trim((string) ($device['os'] ?? ($policy['os'] ?? ''))));
+        $target = $policy !== null ? trim(explode(',', (string) ($policy['approved_version'] ?? ''))[0] ?? '') : '';
+        $inter = $policy !== null ? trim((string) ($policy['required_intermediate_version'] ?? '')) : '';
+        $minBoot = $policy !== null ? trim((string) ($policy['min_bootloader_version'] ?? '')) : '';
+        $needsHop = $inter !== '' && $cur !== '' && self::compareVendorVersions($os, $cur, $inter) < 0;
+
+        $stages = [];
+        $num = 1;
+
+        $stage1Criteria = ['Hardware model matches approved firmware policy', 'SNMP poll fresh & PSU redundancy healthy', 'Flash storage >= 10% free'];
+        if ($minBoot !== '') {
+            $stage1Criteria[] = "Bootloader version >= {$minBoot}";
+        }
+        if ($policy !== null && ! empty($policy['image_sha256'])) {
+            $stage1Criteria[] = 'Firmware image SHA-256 verified';
+        }
+        $stages[] = [
+            'stage' => $num++,
+            'key' => 'preflight_and_bootloader',
+            'title' => 'Hardware & bootloader compatibility check',
+            'target_version' => $cur !== '' ? $cur : null,
+            'success_criteria' => $stage1Criteria,
+            'recovery' => 'Abort upgrade before touching device flash; resolve hardware/bootloader/storage blockers first.',
+        ];
+
+        if ($needsHop) {
+            $stages[] = [
+                'stage' => $num++,
+                'key' => 'intermediate_upgrade',
+                'title' => "Intermediate approved release ({$inter})",
+                'target_version' => $inter,
+                'success_criteria' => [
+                    'Semaphore task completes with status=success',
+                    'Device recovers and completes a fresh LibreNMS SNMP poll',
+                    "Reported firmware version equals {$inter}",
+                    'Uplinks, LLDP neighbors, LACP members, and stack/VC members match baseline',
+                ],
+                'recovery' => 'Pause rollout before target stage; keep maintenance active and trigger rollback template if device is degraded.',
+            ];
+        }
+
+        if ($target !== '') {
+            $stages[] = [
+                'stage' => $num++,
+                'key' => 'target_upgrade',
+                'title' => "Target approved release ({$target})",
+                'target_version' => $target,
+                'success_criteria' => [
+                    'Semaphore task completes with status=success',
+                    'Device recovers and completes a fresh LibreNMS SNMP poll',
+                    "Reported firmware version equals {$target}",
+                    'Zero new critical LibreNMS alerts after soak period',
+                ],
+                'recovery' => 'Auto-pause rollout and trigger validated rollback template to restore previous working release.',
+            ];
+        }
+
+        $stages[] = [
+            'stage' => $num++,
+            'key' => 'final_compliance',
+            'title' => 'Final compliance verification & LibreNMS rediscovery',
+            'target_version' => $target !== '' ? $target : null,
+            'success_criteria' => [
+                'LibreNMS device discovery refreshed',
+                'Firmware compliance engine classifies device as approved',
+                'Oxidized post-change configuration backup recorded',
+            ],
+            'recovery' => 'Flag device for manual review if LibreNMS inventory does not reflect target version.',
+        ];
+
+        return [
+            'device_id' => (int) ($device['device_id'] ?? 0),
+            'hostname' => (string) ($device['hostname'] ?? ''),
+            'current_version' => $cur,
+            'target_version' => $target,
+            'multi_hop' => $needsHop,
+            'stages' => $stages,
+        ];
+    }
+
     /** Legacy normalized string helper (kept for backward compatibility). */
     public static function normalizeVersion(string $raw, string $os = ''): string
     {
