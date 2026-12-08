@@ -80,4 +80,30 @@ assertFw($report['total'] === 5
     && $report['nonCompliantDeviceIds'] === [2, 3],
     '7.x evaluateFleet classifies approved, upgrade_recommended, unsupported, and unknown accurately with platform stats');
 
-echo "All v0.22.0 firmware compliance & vendor comparator tests passed.\n";
+// 2.13 Medium: Deterministic firmware policy matching regardless of input ordering
+// Broad wildcard listed FIRST must NOT shadow a more specific wildcard or exact hardware model.
+$orderedWildcardFirst = [
+    ['os' => 'aos8', 'model_pattern' => '*', 'approved_version' => '8.10.90.R01'],
+    ['os' => 'aos8', 'model_pattern' => 'OS6860*', 'approved_version' => '8.10.93.R01'],
+    ['os' => 'aos8', 'model_pattern' => 'OS6860N*', 'approved_version' => '8.10.94.R01'],
+    ['os' => 'aos8', 'model_pattern' => 'OS6860N-P24M', 'approved_version' => '8.10.95.R02'],
+];
+$orderedExactFirst = array_reverse($orderedWildcardFirst);
+
+$mExact1 = FirmwareComplianceService::matchPolicy('aos8', 'OS6860N-P24M', $orderedWildcardFirst);
+$mExact2 = FirmwareComplianceService::matchPolicy('aos8', 'OS6860N-P24M', $orderedExactFirst);
+assertFw($mExact1 !== null && $mExact1['approved_version'] === '8.10.95.R02'
+    && $mExact2 !== null && $mExact2['approved_version'] === '8.10.95.R02',
+    '2.13 Exact hardware model match beats wildcard patterns regardless of policy order');
+
+$mSpecificWild1 = FirmwareComplianceService::matchPolicy('aos8', 'OS6860N-P48Z', $orderedWildcardFirst);
+$mSpecificWild2 = FirmwareComplianceService::matchPolicy('aos8', 'OS6860N-P48Z', $orderedExactFirst);
+assertFw($mSpecificWild1 !== null && $mSpecificWild1['approved_version'] === '8.10.94.R01'
+    && $mSpecificWild2 !== null && $mSpecificWild2['approved_version'] === '8.10.94.R01',
+    '2.13 More specific wildcard (OS6860N*) beats broader wildcard (OS6860*) regardless of order');
+
+$mFallback = FirmwareComplianceService::matchPolicy('aos8', 'OS6560-P24Z24', $orderedExactFirst);
+assertFw($mFallback !== null && $mFallback['approved_version'] === '8.10.90.R01',
+    '2.13 OS wildcard * acts as fallback when no specific model pattern matches');
+
+echo "All v0.23.0 firmware compliance, vendor comparator & specificity tests passed.\n";

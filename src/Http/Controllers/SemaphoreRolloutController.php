@@ -143,6 +143,16 @@ final class SemaphoreRolloutController
         return $this->runAction($request, fn (string $u): array => $rollouts->retryFailedWave($rollout, $u), 'rollout.retry');
     }
 
+    public function skip(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
+    {
+        return $this->runAction($request, fn (string $u): array => $rollouts->skipFailedWave($rollout, $u), 'rollout.skip');
+    }
+
+    public function abort(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
+    {
+        return $this->runAction($request, fn (string $u): array => $rollouts->abort($rollout, $u), 'rollout.abort');
+    }
+
     public function rollback(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
         return $this->runAction($request, fn (string $u): array => $rollouts->triggerRollback($rollout, $u), 'rollout.rollback');

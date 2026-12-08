@@ -160,7 +160,14 @@ final class RolloutService
         $waves = $rollout['waves'];
         $idx = (int) $rollout['current_wave'];
         if (! isset($waves[$idx])) {
-            return $this->store->update($rolloutId, ['status' => 'completed', 'pause_reason' => null]) ?? $rollout;
+            $counters = self::computeDeviceCounters($waves);
+
+            return $this->store->update($rolloutId, [
+                'status' => 'completed',
+                'completed_devices' => $counters['completed'],
+                'failed_devices' => $counters['failed'],
+                'pause_reason' => null,
+            ]) ?? $rollout;
         }
 
         $wave = $waves[$idx];
@@ -173,6 +180,63 @@ final class RolloutService
         if ($wave['status'] === 'submitting') {
             // Another concurrent request already claimed this wave submission.
             return $rollout;
+        }
+
+        // 1b. Poll in-flight rollback task & run rollback post-flight validation (2.10)
+        if ($wave['status'] === 'rollback_running' && ! empty($wave['rollback_task_id'])) {
+            $meta = $this->tasks->taskMetadata((int) $wave['rollback_task_id'], (int) $rollout['project_id']);
+            $st = strtolower((string) ($meta['status'] ?? 'running'));
+            if (! SemaphorePolicy::isTerminalStatus($st)) {
+                return $rollout;
+            }
+
+            $wave['rollback_finished_at'] = gmdate('c');
+            if ($st !== 'success') {
+                $wave['status'] = 'rollback_failed';
+                $wave['error'] = "Rollback task #{$wave['rollback_task_id']} ended with status '{$st}'.";
+                $waves[$idx] = $wave;
+                $counters = self::computeDeviceCounters($waves);
+
+                return $this->store->update($rolloutId, [
+                    'status' => 'paused',
+                    'completed_devices' => $counters['completed'],
+                    'failed_devices' => $counters['failed'],
+                    'pause_reason' => "Rollback failed for {$wave['label']} (task #{$wave['rollback_task_id']} {$st}).",
+                    'waves' => $waves,
+                ]) ?? $rollout;
+            }
+
+            $rbValidation = $this->runWavePostflight((int) $rollout['project_id'], (int) $wave['rollback_task_id'], $wave['device_ids']);
+            $wave['rollback_validation'] = $rbValidation;
+            if ($rbValidation === null || ! $rbValidation['passed']) {
+                $wave['status'] = 'rollback_failed';
+                $wave['error'] = $rbValidation === null
+                    ? 'Rollback post-flight LibreNMS health validation unavailable.'
+                    : "Rollback post-flight validation failed ({$rbValidation['failedChecks']} failed check(s)).";
+                $waves[$idx] = $wave;
+                $counters = self::computeDeviceCounters($waves);
+
+                return $this->store->update($rolloutId, [
+                    'status' => 'paused',
+                    'completed_devices' => $counters['completed'],
+                    'failed_devices' => $counters['failed'],
+                    'pause_reason' => "Rollback validation failed/unavailable for {$wave['label']}.",
+                    'waves' => $waves,
+                ]) ?? $rollout;
+            }
+
+            $wave['status'] = 'rolled_back';
+            $wave['error'] = null;
+            $waves[$idx] = $wave;
+            $counters = self::computeDeviceCounters($waves);
+
+            return $this->store->update($rolloutId, [
+                'status' => 'paused',
+                'completed_devices' => $counters['completed'],
+                'failed_devices' => $counters['failed'],
+                'pause_reason' => "Rollback completed and validated for {$wave['label']} (task #{$wave['rollback_task_id']}).",
+                'waves' => $waves,
+            ]) ?? $rollout;
         }
 
         // 2. Poll running wave task in Semaphore
@@ -188,30 +252,51 @@ final class RolloutService
                 $wave['status'] = 'failed';
                 $wave['error'] = "Semaphore task #{$wave['task_id']} ended with status '{$st}'.";
                 $waves[$idx] = $wave;
-                $newFailed = (int) $rollout['failed_devices'] + count($wave['device_ids']);
+                $counters = self::computeDeviceCounters($waves);
+                $newFailed = $counters['failed'];
                 $maxFailures = (int) ($cfg['max_failures'] ?? 0);
-                $shouldPause = $newFailed > $maxFailures;
+                if ($newFailed > $maxFailures) {
+                    return $this->store->update($rolloutId, [
+                        'status' => 'paused',
+                        'completed_devices' => $counters['completed'],
+                        'failed_devices' => $newFailed,
+                        'pause_reason' => "Automatic stop: {$wave['label']} failed ({$newFailed} failed > max {$maxFailures}).",
+                        'waves' => $waves,
+                    ]) ?? $rollout;
+                }
+
+                // Failed within allowed threshold — transition cleanly to next wave instead of sticking (2.9)
+                return $this->transitionAfterWave($rollout, $waves, $idx);
+            }
+
+            // Task succeeded — run automatic post-flight validation; fail closed when unavailable on non-dry-run (2.11)
+            $safeDryRun = ! empty($cfg['dry_run']) && SemaphorePolicy::isDryRunBypassAllowed((int) $rollout['template_id']);
+            $validation = $this->runWavePostflight((int) $rollout['project_id'], (int) $wave['task_id'], $wave['device_ids']);
+            $wave['validation'] = $validation;
+            if (! $safeDryRun && $validation === null) {
+                $wave['status'] = 'validation_unavailable';
+                $wave['error'] = 'Post-flight LibreNMS health validation unavailable (missing snapshot or capture error).';
+                $waves[$idx] = $wave;
+                $counters = self::computeDeviceCounters($waves);
 
                 return $this->store->update($rolloutId, [
-                    'status' => $shouldPause ? 'paused' : 'running',
-                    'failed_devices' => $newFailed,
-                    'pause_reason' => $shouldPause
-                        ? "Automatic stop: {$wave['label']} failed ({$newFailed} failed > max {$maxFailures})."
-                        : null,
+                    'status' => 'paused',
+                    'completed_devices' => $counters['completed'],
+                    'failed_devices' => $counters['failed'],
+                    'pause_reason' => "Automatic stop: {$wave['label']} post-flight validation unavailable.",
                     'waves' => $waves,
                 ]) ?? $rollout;
             }
-
-            // Task succeeded — run automatic post-flight validation if a before-snapshot exists
-            $validation = $this->runWavePostflight((int) $rollout['project_id'], (int) $wave['task_id'], $wave['device_ids']);
-            $wave['validation'] = $validation;
             if ($validation !== null && ! $validation['passed']) {
                 $wave['status'] = 'validation_failed';
                 $wave['error'] = "Post-flight validation failed ({$validation['failedChecks']} failed check(s)).";
                 $waves[$idx] = $wave;
+                $counters = self::computeDeviceCounters($waves);
 
                 return $this->store->update($rolloutId, [
                     'status' => 'paused',
+                    'completed_devices' => $counters['completed'],
+                    'failed_devices' => $counters['failed'],
                     'pause_reason' => "Automatic stop: {$wave['label']} failed post-flight LibreNMS health validation.",
                     'waves' => $waves,
                 ]) ?? $rollout;
@@ -222,15 +307,19 @@ final class RolloutService
                 $wave['status'] = 'soaking';
                 $wave['soak_until'] = gmdate('c', time() + ($soakMins * 60));
                 $waves[$idx] = $wave;
+                $counters = self::computeDeviceCounters($waves);
 
                 return $this->store->update($rolloutId, [
                     'status' => 'soaking',
-                    'completed_devices' => (int) $rollout['completed_devices'] + count($wave['device_ids']),
+                    'completed_devices' => $counters['completed'],
+                    'failed_devices' => $counters['failed'],
                     'waves' => $waves,
                 ]) ?? $rollout;
             }
 
-            return $this->completeWaveAndTransition($rollout, $waves, $idx);
+            $waves[$idx]['status'] = 'completed';
+
+            return $this->transitionAfterWave($rollout, $waves, $idx);
         }
 
         // 3. Check soak timer expiration
@@ -240,7 +329,22 @@ final class RolloutService
                 return $rollout;
             }
 
-            return $this->completeWaveAndTransition($rollout, $waves, $idx, false);
+            $waves[$idx]['status'] = 'completed';
+
+            return $this->transitionAfterWave($rollout, $waves, $idx);
+        }
+
+        // 4. Explicit handling if current wave is already in a terminal non-progressing state (2.9)
+        if (in_array($wave['status'], ['failed', 'validation_failed', 'validation_unavailable', 'rolled_back', 'rollback_failed', 'ambiguous_timeout'], true)) {
+            $counters = self::computeDeviceCounters($waves);
+
+            return $this->store->update($rolloutId, [
+                'status' => 'paused',
+                'completed_devices' => $counters['completed'],
+                'failed_devices' => $counters['failed'],
+                'pause_reason' => "Paused: {$wave['label']} is in '{$wave['status']}' state — retry, skip, rollback, or abort.",
+                'waves' => $waves,
+            ]) ?? $rollout;
         }
 
         return $rollout;
@@ -273,8 +377,17 @@ final class RolloutService
         if ($rollout['status'] !== 'paused') {
             throw new InvalidArgumentException('Only paused rollouts can be resumed.');
         }
+
+        $waves = $rollout['waves'];
+        $idx = (int) $rollout['current_wave'];
+        $waveStatus = (string) ($waves[$idx]['status'] ?? 'pending');
+        if (in_array($waveStatus, ['failed', 'validation_failed', 'validation_unavailable', 'rolled_back', 'rollback_failed', 'ambiguous_timeout'], true)) {
+            throw new InvalidArgumentException("Current wave is '{$waveStatus}' — use Retry wave, Skip wave, Rollback, or Abort instead of Resume.");
+        }
+
+        $targetStatus = $waveStatus === 'rollback_running' ? 'rollback_running' : 'running';
         $updated = $this->store->update($rolloutId, [
-            'status' => 'running',
+            'status' => $targetStatus,
             'pause_reason' => null,
         ]) ?? $rollout;
 
@@ -286,15 +399,21 @@ final class RolloutService
         $rollout = $this->requireRollout($rolloutId);
         $waves = $rollout['waves'];
         $idx = (int) $rollout['current_wave'];
-        if (! isset($waves[$idx]) || ! in_array($waves[$idx]['status'], ['failed', 'validation_failed'], true)) {
-            throw new InvalidArgumentException('Current wave is not in a failed state.');
+        if (! isset($waves[$idx]) || ! in_array($waves[$idx]['status'], ['failed', 'validation_failed', 'validation_unavailable', 'rolled_back', 'rollback_failed'], true)) {
+            throw new InvalidArgumentException('Current wave is not in a retryable failed state.');
         }
 
+        $waves[$idx]['attempts'] = max(1, (int) ($waves[$idx]['attempts'] ?? 1)) + 1;
         $waves[$idx]['status'] = 'pending';
         $waves[$idx]['error'] = null;
         $waves[$idx]['task_id'] = null;
+        $waves[$idx]['validation'] = null;
+        $counters = self::computeDeviceCounters($waves);
+
         $updated = $this->store->update($rolloutId, [
             'status' => 'running',
+            'completed_devices' => $counters['completed'],
+            'failed_devices' => $counters['failed'],
             'pause_reason' => null,
             'waves' => $waves,
         ]) ?? $rollout;
@@ -302,7 +421,57 @@ final class RolloutService
         return $this->launchWave($updated, $idx, $actorUsername);
     }
 
-    /** Trigger the configured rollback template on the current (or last executed) wave via ExecutionOrchestrator (2.5). */
+    /** Explicitly skip a failed/rolled-back wave and transition cleanly to the next wave or completion (2.9). */
+    public function skipFailedWave(int $rolloutId, string $actorUsername): array
+    {
+        $rollout = $this->requireRollout($rolloutId);
+        if (in_array($rollout['status'], ['completed', 'aborted'], true)) {
+            throw new InvalidArgumentException('Cannot skip a wave on a completed or aborted rollout.');
+        }
+
+        $waves = $rollout['waves'];
+        $idx = (int) $rollout['current_wave'];
+        if (! isset($waves[$idx]) || ! in_array($waves[$idx]['status'], ['failed', 'validation_failed', 'validation_unavailable', 'rolled_back', 'rollback_failed'], true)) {
+            throw new InvalidArgumentException('Current wave is not in a skippable failed state.');
+        }
+
+        $waves[$idx]['status'] = 'skipped';
+        $waves[$idx]['skipped_by'] = $actorUsername;
+        $waves[$idx]['finished_at'] = gmdate('c');
+
+        return $this->transitionAfterWave($rollout, $waves, $idx);
+    }
+
+    /** Permanently abort a rolling deployment and mark remaining pending waves as aborted (2.9). */
+    public function abort(int $rolloutId, string $actorUsername): array
+    {
+        $rollout = $this->requireRollout($rolloutId);
+        if ($rollout['status'] === 'completed') {
+            throw new InvalidArgumentException('Completed rollouts cannot be aborted.');
+        }
+
+        $waves = $rollout['waves'];
+        foreach ($waves as $i => $w) {
+            if (($w['status'] ?? '') === 'pending') {
+                $waves[$i]['status'] = 'aborted';
+            }
+        }
+        $counters = self::computeDeviceCounters($waves);
+
+        return $this->store->update($rolloutId, [
+            'status' => 'aborted',
+            'completed_devices' => $counters['completed'],
+            'failed_devices' => $counters['failed'],
+            'pause_reason' => substr("Aborted by {$actorUsername}", 0, 255),
+            'waves' => $waves,
+        ]) ?? $rollout;
+    }
+
+    /**
+     * Trigger the configured rollback template on the current wave via ExecutionOrchestrator (2.5 & 2.10).
+     * Transitions wave to `rollback_running` (NOT `rolled_back`); `advance()` polls task completion and
+     * runs post-flight validation before marking `rolled_back` or `rollback_failed`.
+     */
     public function triggerRollback(int $rolloutId, string $actorUsername): array
     {
         $rollout = $this->requireRollout($rolloutId);
@@ -319,6 +488,11 @@ final class RolloutService
 
         $wave = $waves[$idx];
         $cfg = $rollout['config'];
+        $rbAttempt = max(0, (int) ($wave['rollback_attempts'] ?? 0)) + 1;
+        $waves[$idx]['status'] = 'rollback_pending';
+        $waves[$idx]['rollback_attempts'] = $rbAttempt;
+        $this->store->update($rolloutId, ['waves' => $waves]);
+
         $exec = $this->orchestrator->execute(new ExecutionRequest(
             projectId: (int) $rollout['project_id'],
             template: ['id' => (int) $rbTplId, 'name' => "Rollback #{$rbTplId}", 'requiresConfirm' => true],
@@ -331,23 +505,75 @@ final class RolloutService
             dryRun: false,
             note: "Rollback of rollout #{$rolloutId} ({$wave['label']})",
             scopeLabel: "rollout #{$rolloutId} rollback",
-            idempotencyKey: "rollout-{$rolloutId}-wave-{$idx}-rollback",
+            idempotencyKey: "rollout-{$rolloutId}-wave-{$idx}-rollback-{$rbAttempt}",
         ));
 
         if ($exec['errorResponse'] !== null) {
             $errData = $exec['errorResponse']->getData(true);
             $errMsg = is_array($errData) && isset($errData['error']) ? (string) $errData['error'] : 'Rollback execution failed.';
+            $waves[$idx]['status'] = 'rollback_failed';
+            $waves[$idx]['error'] = $errMsg;
+            $this->store->update($rolloutId, [
+                'status' => 'paused',
+                'pause_reason' => substr("Rollback trigger failed for {$wave['label']}: {$errMsg}", 0, 255),
+                'waves' => $waves,
+            ]);
             throw new RuntimeException($errMsg);
         }
 
         $waves[$idx]['rollback_task_id'] = (int) ($exec['task']['id'] ?? 0);
-        $waves[$idx]['status'] = 'rolled_back';
+        $waves[$idx]['rollback_started_at'] = gmdate('c');
+        $waves[$idx]['status'] = 'rollback_running';
+        $waves[$idx]['error'] = null;
 
         return $this->store->update($rolloutId, [
-            'status' => 'paused',
-            'pause_reason' => "Rollback task #{$waves[$idx]['rollback_task_id']} triggered for {$wave['label']}.",
+            'status' => 'rollback_running',
+            'pause_reason' => "Rollback task #{$waves[$idx]['rollback_task_id']} running for {$wave['label']} — awaiting completion and validation.",
             'waves' => $waves,
         ]) ?? $rollout;
+    }
+
+    /**
+     * Compute deduplicated unique device counters across all waves (2.14).
+     * Retrying a failed wave never inflates `failed_devices`, and recovering a wave
+     * removes its device IDs from the failed set.
+     *
+     * @param list<array<string,mixed>> $waves
+     * @return array{completed:int,failed:int,completed_ids:list<int>,failed_ids:list<int>}
+     */
+    public static function computeDeviceCounters(array $waves): array
+    {
+        $completedMap = [];
+        $failedMap = [];
+
+        foreach ($waves as $w) {
+            $st = (string) ($w['status'] ?? 'pending');
+            $ids = is_array($w['device_ids'] ?? null) ? $w['device_ids'] : [];
+            if (in_array($st, ['completed', 'soaking'], true)) {
+                foreach ($ids as $id) {
+                    $completedMap[(int) $id] = true;
+                }
+            } elseif (in_array($st, ['failed', 'validation_failed', 'validation_unavailable', 'rollback_failed'], true)) {
+                foreach ($ids as $id) {
+                    $failedMap[(int) $id] = true;
+                }
+            }
+        }
+
+        // Any device that ultimately succeeded is no longer counted as failed.
+        foreach (array_keys($completedMap) as $cid) {
+            unset($failedMap[$cid]);
+        }
+
+        $completedIds = array_map('intval', array_keys($completedMap));
+        $failedIds = array_map('intval', array_keys($failedMap));
+
+        return [
+            'completed' => count($completedIds),
+            'failed' => count($failedIds),
+            'completed_ids' => $completedIds,
+            'failed_ids' => $failedIds,
+        ];
     }
 
     /** @param array<string,mixed> $rollout @return array<string,mixed> */
@@ -419,23 +645,17 @@ final class RolloutService
      * @param list<array<string,mixed>> $waves
      * @return array<string,mixed>
      */
-    private function completeWaveAndTransition(array $rollout, array $waves, int $idx, bool $addCompleted = true): array
+    private function transitionAfterWave(array $rollout, array $waves, int $idx): array
     {
-        $waves[$idx]['status'] = 'completed';
-        $completedCount = (int) $rollout['completed_devices'] + ($addCompleted ? count($waves[$idx]['device_ids']) : 0);
+        $counters = self::computeDeviceCounters($waves);
         $nextIdx = $idx + 1;
 
         if (! isset($waves[$nextIdx])) {
-            // Final step: schedule LibreNMS rediscovery for all upgraded devices
-            $allIds = [];
-            foreach ($waves as $w) {
-                foreach ($w['device_ids'] as $did) {
-                    $allIds[] = (int) $did;
-                }
-            }
+            // Final step: schedule LibreNMS rediscovery for all successfully upgraded devices
+            $allIds = $counters['completed_ids'];
             try {
                 if (class_exists(Device::class) && $allIds !== []) {
-                    Device::query()->whereIn('device_id', array_values(array_unique($allIds)))->update(['last_discovered' => null]);
+                    Device::query()->whereIn('device_id', $allIds)->update(['last_discovered' => null]);
                 }
             } catch (\Throwable) {
             }
@@ -443,7 +663,8 @@ final class RolloutService
             return $this->store->update((int) $rollout['id'], [
                 'status' => 'completed',
                 'current_wave' => $idx,
-                'completed_devices' => $completedCount,
+                'completed_devices' => $counters['completed'],
+                'failed_devices' => $counters['failed'],
                 'pause_reason' => null,
                 'waves' => $waves,
             ]) ?? $rollout;
@@ -455,7 +676,8 @@ final class RolloutService
         return $this->store->update((int) $rollout['id'], [
             'status' => $needsApproval ? 'awaiting_approval' : 'running',
             'current_wave' => $nextIdx,
-            'completed_devices' => $completedCount,
+            'completed_devices' => $counters['completed'],
+            'failed_devices' => $counters['failed'],
             'pause_reason' => $needsApproval
                 ? "Awaiting approval before starting {$waves[$nextIdx]['label']} ({$waves[$nextIdx]['tier']} tier)."
                 : null,

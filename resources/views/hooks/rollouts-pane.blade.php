@@ -112,7 +112,7 @@
                             $roSt = (string) ($ro['status'] ?? 'planned');
                             $roBadge = match ($roSt) {
                                 'completed' => 'sem-badge-ok',
-                                'running', 'soaking' => 'sem-badge-run',
+                                'running', 'soaking', 'rollback_running' => 'sem-badge-run',
                                 'awaiting_approval', 'paused' => 'sem-badge-warn',
                                 'failed', 'aborted' => 'sem-badge-err',
                                 default => 'sem-badge-muted',
@@ -137,14 +137,14 @@
                             </td>
                             <td>
                                 @foreach(($ro['waves'] ?? []) as $w)
-                                    <span class="sem-badge {{ $w['status'] === 'completed' ? 'sem-badge-ok' : ($w['status'] === 'running' ? 'sem-badge-run' : (in_array($w['status'], ['failed', 'validation_failed'], true) ? 'sem-badge-err' : 'sem-badge-muted')) }}" style="margin:1px" title="{{ $w['label'] }} ({{ $w['tier'] }}): {{ implode(', ', $w['hostnames'] ?? []) }}">
+                                    <span class="sem-badge {{ $w['status'] === 'completed' ? 'sem-badge-ok' : (in_array($w['status'], ['running', 'rollback_running', 'soaking'], true) ? 'sem-badge-run' : (in_array($w['status'], ['failed', 'validation_failed', 'validation_unavailable', 'rollback_failed'], true) ? 'sem-badge-err' : 'sem-badge-muted')) }}" style="margin:1px" title="{{ $w['label'] }} ({{ $w['tier'] }}, {{ $w['status'] }}): {{ implode(', ', $w['hostnames'] ?? []) }}">
                                         {{ $w['label'] }} ({{ count($w['device_ids'] ?? []) }})
                                     </span>
                                 @endforeach
                             </td>
                             <td>
                                 @if(!empty($canRun))
-                                    @if(in_array($roSt, ['planned', 'running', 'soaking'], true))
+                                    @if(in_array($roSt, ['planned', 'running', 'soaking', 'rollback_running'], true))
                                         <button type="button" class="btn btn-primary btn-xs" data-sem-ro-act="advance" data-sem-ro-id="{{ $ro['id'] }}">{{ $roSt === 'planned' ? 'Start' : 'Step / Poll' }}</button>
                                     @endif
                                     @if($roSt === 'awaiting_approval')
@@ -156,9 +156,13 @@
                                     @if($roSt === 'paused')
                                         <button type="button" class="btn btn-default btn-xs" data-sem-ro-act="resume" data-sem-ro-id="{{ $ro['id'] }}">Resume</button>
                                         <button type="button" class="btn btn-default btn-xs" data-sem-ro-act="retry" data-sem-ro-id="{{ $ro['id'] }}">Retry wave</button>
+                                        <button type="button" class="btn btn-default btn-xs" data-sem-ro-act="skip" data-sem-ro-id="{{ $ro['id'] }}">Skip wave</button>
                                     @endif
-                                    @if(!empty($ro['rollback_template_id']) && $roSt !== 'planned')
+                                    @if(!empty($ro['rollback_template_id']) && !in_array($roSt, ['planned', 'aborted'], true))
                                         <button type="button" class="btn btn-danger btn-xs" data-sem-ro-act="rollback" data-sem-ro-id="{{ $ro['id'] }}">Rollback</button>
+                                    @endif
+                                    @if(!in_array($roSt, ['completed', 'aborted'], true))
+                                        <button type="button" class="btn btn-danger btn-xs" data-sem-ro-act="abort" data-sem-ro-id="{{ $ro['id'] }}">Abort</button>
                                     @endif
                                 @endif
                             </td>

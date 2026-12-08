@@ -83,6 +83,12 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::post('/plugin/semaphore/rollouts/{rollout}/retry', [SemaphoreRolloutController::class, 'retry'])
         ->whereNumber('rollout')
         ->name('semaphore.rollouts.retry');
+    Route::post('/plugin/semaphore/rollouts/{rollout}/skip', [SemaphoreRolloutController::class, 'skip'])
+        ->whereNumber('rollout')
+        ->name('semaphore.rollouts.skip');
+    Route::post('/plugin/semaphore/rollouts/{rollout}/abort', [SemaphoreRolloutController::class, 'abort'])
+        ->whereNumber('rollout')
+        ->name('semaphore.rollouts.abort');
     Route::post('/plugin/semaphore/rollouts/{rollout}/rollback', [SemaphoreRolloutController::class, 'rollback'])
         ->whereNumber('rollout')
         ->name('semaphore.rollouts.rollback');

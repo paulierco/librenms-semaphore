@@ -83,4 +83,40 @@ assertRo(count($plan['protectedPairs']) === 1
 assertRo(RolloutService::parseWaveSizes('10, 40, 150') === [10, 40, 150],
     '3.1 RolloutService::parseWaveSizes parses progressive wave sizes');
 
-echo "All v0.18.0 topology & rolling deployment tests passed.\n";
+// 2.14 Medium: Deduplicated per-device rollout counters (retries never double-count; recovery clears failed)
+$retryWaves = [
+    ['index' => 0, 'status' => 'completed', 'device_ids' => [10, 11]],
+    ['index' => 1, 'status' => 'failed', 'device_ids' => [12, 13]],
+    ['index' => 2, 'status' => 'failed', 'device_ids' => [12, 14]], // device 12 repeated across waves/retries
+];
+$c1 = RolloutService::computeDeviceCounters($retryWaves);
+assertRo($c1['completed'] === 2 && $c1['failed'] === 3,
+    '2.14 computeDeviceCounters deduplicates repeated failed device IDs across waves/retries');
+
+$recoveredWaves = [
+    ['index' => 0, 'status' => 'failed', 'device_ids' => [12, 13]],
+    ['index' => 1, 'status' => 'completed', 'device_ids' => [12, 13]], // recovered on retry
+];
+$c2 = RolloutService::computeDeviceCounters($recoveredWaves);
+assertRo($c2['completed'] === 2 && $c2['failed'] === 0,
+    '2.14 computeDeviceCounters removes recovered devices from failed count when retry succeeds');
+
+// 2.9, 2.10, 2.11 structural verification of explicit rollout state machine transitions
+$roSrc = (string) file_get_contents(__DIR__.'/../src/Services/RolloutService.php');
+assertRo(str_contains($roSrc, 'public function skipFailedWave(')
+    && str_contains($roSrc, 'public function abort(')
+    && str_contains($roSrc, "return \$this->transitionAfterWave(\$rollout, \$waves, \$idx);"),
+    '2.9 RolloutService implements explicit transitions for failed-within-threshold, skipFailedWave, and abort');
+
+assertRo(str_contains($roSrc, "status'] = 'rollback_pending'")
+    && str_contains($roSrc, "status'] = 'rollback_running'")
+    && str_contains($roSrc, "status'] = 'rollback_failed'")
+    && str_contains($roSrc, "wave['status'] === 'rollback_running'")
+    && str_contains($roSrc, "wave['rollback_validation'] = \$rbValidation"),
+    '2.10 RolloutService polls rollback_running tasks and runs post-flight validation before marking rolled_back');
+
+assertRo(str_contains($roSrc, "status'] = 'validation_unavailable'")
+    && str_contains($roSrc, 'if (! $safeDryRun && $validation === null)'),
+    '2.11 RolloutService classifies missing post-flight validation as validation_unavailable and auto-pauses');
+
+echo "All v0.23.0 topology & rolling deployment state-machine tests passed.\n";

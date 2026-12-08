@@ -254,7 +254,7 @@ final class ExecutionOrchestrator
                 }
             }
 
-            // 5. Persist canonical run record before calling Semaphore.
+            // 5. Persist canonical run record before calling Semaphore (fail closed — 2.12).
             $recordId = $this->runs->createPending(
                 $req->projectId,
                 (int) $req->template['id'],
@@ -273,6 +273,23 @@ final class ExecutionOrchestrator
                     'params_hash' => $paramsHash,
                 ]
             );
+            if ($recordId === null) {
+                $cleaned = $this->maintenance->cancelCreatedSchedule($maintId);
+                if ($cleaned && $maintId !== null) {
+                    AuditLogger::recordMaintenanceCleanup($req->username, $maintId, 'Run record persistence failed before Semaphore trigger');
+                }
+
+                return [
+                    'task' => null,
+                    'maintId' => null,
+                    'runUuid' => null,
+                    'idempotentReplay' => false,
+                    'errorResponse' => response()->json([
+                        'ok' => false,
+                        'error' => 'Failed to persist automation run record — execution aborted for safety.',
+                    ], 503),
+                ];
+            }
             if ($beforeSnapshot !== []) {
                 $this->runs->saveBeforeSnapshot($recordId, $beforeSnapshot);
             }

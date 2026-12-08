@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.23.0
+
+### Rollout State Machine, Firmware Specificity & Persistence Hardening (2.9 – 2.15)
+- **Explicit Rollout State Transitions (2.9 — High):** `RolloutService::advance()` now transitions cleanly to the next wave (or completion) when a wave fails within `max_failures` instead of stalling in `running`. Added `skipFailedWave()` (`POST /plugin/semaphore/rollouts/{rollout}/skip`), `abort()` (`POST /plugin/semaphore/rollouts/{rollout}/abort`), UI controls in `rollouts-pane.blade.php`, and explicit `resume()` guards for waves requiring operator intervention.
+- **Asynchronous Validated Rollbacks (2.10 — High):** `RolloutService::triggerRollback()` now transitions waves to `rollback_pending → rollback_running` instead of prematurely marking `rolled_back`. `advance()` polls the rollback task in Semaphore and runs post-flight LibreNMS health validation, marking `rolled_back` only when both execution and validation succeed (and `rollback_failed` otherwise).
+- **Fail-Closed Missing Post-Flight Validation (2.11 — High):** On non-dry-run waves, a `null` post-flight validation result (missing before-snapshot or capture failure) is now classified as `validation_unavailable` and automatically pauses the rollout instead of silently proceeding.
+- **Fail-Closed Run Record Persistence (2.12 — High):** In `ExecutionOrchestrator::execute()`, if `RunRecordStore::createPending()` returns `null` (database unavailable), any newly created maintenance window is immediately cancelled via compensating cleanup, device locks are released, and execution aborts with HTTP `503` before contacting Semaphore.
+- **Deterministic Firmware Policy Specificity (2.13 — Medium):** `FirmwareComplianceService::matchPolicy()` now scores every matching policy deterministically regardless of input ordering: exact hardware model match > most specific wildcard/prefix pattern (most literal non-wildcard characters) > OS `*` wildcard fallback.
+- **Deduplicated Rollout Device Counters (2.14 — Medium):** Added `RolloutService::computeDeviceCounters()` to compute `completed_devices` and `failed_devices` from deduplicated per-device sets across waves so retrying a failed wave never double-counts devices, and a successful retry clears recovered devices from the failed count.
+- **Documentation Sync (2.15 — Medium):** Updated `README.md` to `v0.23.0`, clarified `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES` dry-run bypass rules, and added all `SEMAPHORE_*` configuration variables.
+
 ## v0.22.0
 
 ### Critical & High Reliability Fixes (2.3 – 2.8)

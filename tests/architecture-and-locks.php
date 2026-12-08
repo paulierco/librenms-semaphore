@@ -132,4 +132,24 @@ assertArch(str_contains($rolloutSrc, '$this->orchestrator->execute(')
     && str_contains($rolloutStoreSrc, 'lockForUpdate()'),
     '2.5+2.6 RolloutService routes waves & rollbacks through ExecutionOrchestrator with atomic pending->submitting claim');
 
-echo "All v0.22.0 architecture, orchestrator, rollout & lock tests passed.\n";
+// 2.12 High: Fail closed on RunRecordStore::createPending() failure with compensating maintenance cleanup
+assertArch(str_contains($orchSrc, 'if ($recordId === null)')
+    && str_contains($orchSrc, 'Failed to persist automation run record — execution aborted for safety.')
+    && str_contains($orchSrc, 'Run record persistence failed before Semaphore trigger'),
+    '2.12 ExecutionOrchestrator fails closed (HTTP 503) and cancels maintenance if run persistence fails');
+
+// 2.15 Medium: README documents all config/semaphore.php SEMAPHORE_* env vars
+$cfgSrc = (string) file_get_contents(__DIR__.'/../config/semaphore.php');
+$readmeSrc = (string) file_get_contents(__DIR__.'/../README.md');
+preg_match_all("/env\('(SEMAPHORE_[A-Z0-9_]+)'/", $cfgSrc, $envMatches);
+$missingDocs = [];
+foreach (array_unique($envMatches[1] ?? []) as $envVar) {
+    if (! str_contains($readmeSrc, $envVar)) {
+        $missingDocs[] = $envVar;
+    }
+}
+assertArch($missingDocs === [],
+    '2.15 README.md documents every SEMAPHORE_* variable from config/semaphore.php'
+    .($missingDocs !== [] ? ' (missing: '.implode(', ', $missingDocs).')' : ''));
+
+echo "All v0.23.0 architecture, orchestrator, rollout, persistence & docs tests passed.\n";

@@ -210,35 +210,52 @@ final class FirmwareComplianceService
     }
 
     /**
-     * Find the most specific matching firmware policy for a device's OS + hardware model.
-     * Specific model patterns take precedence over wildcard `*`.
+     * Find the most specific matching firmware policy for a device's OS + hardware model (2.13).
+     * Deterministic precedence regardless of input ordering:
+     *   1. Exact hardware model match (no wildcards)
+     *   2. Most specific wildcard/prefix pattern (most literal non-wildcard characters, then longest)
+     *   3. OS wildcard `*` fallback
      *
      * @param list<array<string,mixed>> $policies
      * @return ?array<string,mixed>
      */
     public static function matchPolicy(string $os, string $hardware, array $policies): ?array
     {
-        if ($os === '') {
+        $osLower = strtolower(trim($os));
+        if ($osLower === '') {
             return null;
         }
-        $wildcardMatch = null;
         $hwLower = strtolower(trim($hardware));
+        $bestPolicy = null;
+        $bestScore = -1;
 
         foreach ($policies as $pol) {
-            if (strtolower(trim((string) ($pol['os'] ?? ''))) !== $os) {
+            if (strtolower(trim((string) ($pol['os'] ?? ''))) !== $osLower) {
                 continue;
             }
             $pat = strtolower(trim((string) ($pol['model_pattern'] ?? '*')));
+            $score = -1;
+
             if ($pat === '' || $pat === '*') {
-                $wildcardMatch = $pol;
-                continue;
+                $score = 1;
+            } elseif ($hwLower !== '') {
+                $hasWildcard = str_contains($pat, '*') || str_contains($pat, '?');
+                if (! $hasWildcard && $pat === $hwLower) {
+                    // Exact hardware model match always wins
+                    $score = 100000 + strlen($pat);
+                } elseif (fnmatch($pat, $hwLower) || (! $hasWildcard && str_starts_with($hwLower, $pat))) {
+                    $literalLen = strlen(str_replace(['*', '?'], '', $pat));
+                    $score = 1000 + ($literalLen * 10) + strlen($pat);
+                }
             }
-            if ($hwLower !== '' && (fnmatch($pat, $hwLower) || str_starts_with($hwLower, $pat))) {
-                return $pol;
+
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $bestPolicy = $pol;
             }
         }
 
-        return $wildcardMatch;
+        return $bestPolicy;
     }
 
     /**
