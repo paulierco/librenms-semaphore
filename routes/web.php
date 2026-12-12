@@ -12,6 +12,7 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreFirmwareController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePlanController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePolicyController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreRolloutController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreSettingsController;
@@ -173,6 +174,17 @@ Route::middleware(['web', 'auth'])->group(function (): void {
         ->name('semaphore.metrics');
     Route::get('/plugin/semaphore/reports/changes', [SemaphoreComplianceController::class, 'changeReport'])
         ->name('semaphore.reports.changes');
+
+    // Immutable Execution Plans (2.2 #6) & Firmware Campaign Management (2.2 #7)
+    Route::get('/plugin/semaphore/plans', [SemaphorePlanController::class, 'index'])
+        ->name('semaphore.plans.index');
+    Route::post('/plugin/semaphore/plans', [SemaphorePlanController::class, 'store'])
+        ->name('semaphore.plans.store');
+    Route::post('/plugin/semaphore/plans/{plan}/verify', [SemaphorePlanController::class, 'verify'])
+        ->whereNumber('plan')
+        ->name('semaphore.plans.verify');
+    Route::get('/plugin/semaphore/firmware/campaigns', [SemaphorePlanController::class, 'campaigns'])
+        ->name('semaphore.firmware.campaigns');
 
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')

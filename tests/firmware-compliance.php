@@ -3,8 +3,12 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/../src/Services/FirmwareComplianceService.php';
+require_once __DIR__.'/../src/Services/FirmwareCampaignService.php';
+require_once __DIR__.'/../src/Services/ImmutablePlanService.php';
 
+use LibreNMS\Plugins\Semaphore\Services\FirmwareCampaignService;
 use LibreNMS\Plugins\Semaphore\Services\FirmwareComplianceService;
+use LibreNMS\Plugins\Semaphore\Services\ImmutablePlanService;
 
 function assertFw(bool $cond, string $label): void
 {
@@ -106,4 +110,87 @@ $mFallback = FirmwareComplianceService::matchPolicy('aos8', 'OS6560-P24Z24', $or
 assertFw($mFallback !== null && $mFallback['approved_version'] === '8.10.90.R01',
     '2.13 OS wildcard * acts as fallback when no specific model pattern matches');
 
-echo "All v0.23.0 firmware compliance, vendor comparator & specificity tests passed.\n";
+// 2.2 #6 Immutable Execution Plan: canonical snapshot, secret stripping & drift detection
+$planSpec = [
+    'selected_devices' => [12, 10, 11],
+    'inventory' => ['id' => 4, 'name' => 'Prod-LAN'],
+    'playbook_version' => '2.4.1',
+    'git_commit' => 'a1b2c3d4e5f6',
+    'template_config' => ['id' => 7, 'name' => 'AOS8 Upgrade'],
+    'non_secret_vars' => ['target_version' => '8.10.95.R01', 'ansible_password' => 'SHOULD_BE_STRIPPED'],
+    'deployment_waves' => [['index' => 0, 'device_ids' => [10]], ['index' => 1, 'device_ids' => [11, 12]]],
+    'approval_info' => ['approval_id' => 55, 'change_ticket' => 'CHG0012345'],
+    'maintenance_window' => ['schedule_id' => 90, 'minutes' => 60],
+];
+$frozen = ImmutablePlanService::buildCanonicalSnapshot($planSpec);
+assertFw(! array_key_exists('ansible_password', $frozen['snapshot']['non_secret_vars'])
+    && $frozen['snapshot']['selected_devices'] === [10, 11, 12],
+    '2.2 #6 ImmutablePlanService strips secret vars and canonicalizes device ordering');
+
+$verifyOk = ImmutablePlanService::verifyIntegrity($frozen, $planSpec);
+assertFw($verifyOk['valid'] === true && $verifyOk['reapproval_required'] === false && $verifyOk['changed_fields'] === [],
+    '2.2 #6 ImmutablePlanService::verifyIntegrity passes when pre-execution spec matches approved snapshot');
+
+$driftedSpec = $planSpec;
+$driftedSpec['git_commit'] = 'deadbeef9999';
+$driftedSpec['selected_devices'] = [10, 11, 12, 13];
+$verifyDrift = ImmutablePlanService::verifyIntegrity($frozen, $driftedSpec);
+assertFw($verifyDrift['valid'] === false
+    && $verifyDrift['reapproval_required'] === true
+    && in_array('git_commit', $verifyDrift['changed_fields'], true)
+    && in_array('selected_devices', $verifyDrift['changed_fields'], true),
+    '2.2 #6 ImmutablePlanService detects material drift (git_commit, selected_devices) and requires re-approval');
+
+// 2.2 #7 Firmware Campaign Management across OmniSwitch AOS8 & Cisco IOS-XE
+$campPolicies = [
+    FirmwareComplianceService::validatePolicy([
+        'os' => 'aos8',
+        'platform_label' => 'OmniSwitch AOS8',
+        'model_pattern' => 'OS6860*',
+        'approved_version' => '8.10.95.R01',
+        'required_intermediate_version' => '8.9.200.R01',
+        'image_filename' => 'Uos.img',
+        'checksum_verified' => true,
+        'upgrade_template_id' => 7,
+    ]),
+    FirmwareComplianceService::validatePolicy([
+        'os' => 'iosxe',
+        'platform_label' => 'Cisco IOS-XE',
+        'model_pattern' => 'C9300*',
+        'approved_version' => '17.9.4',
+        'image_filename' => 'cat9k.bin',
+        'checksum_verified' => true,
+        'upgrade_template_id' => 8,
+    ]),
+];
+$campDevices = [
+    ['device_id' => 1, 'hostname' => 'sw-aos8-1', 'os' => 'aos8', 'hardware' => 'OS6860N-P48Z', 'version' => '8.10.95.R01', 'location' => 'Plant-A', 'min_free_storage_pct' => 45.0],
+    ['device_id' => 2, 'hostname' => 'sw-aos8-2', 'os' => 'aos8', 'hardware' => 'OS6860N-P48Z', 'version' => '8.7.100.R01', 'location' => 'Plant-B', 'min_free_storage_pct' => 5.0],
+    ['device_id' => 3, 'hostname' => 'sw-aos8-3', 'os' => 'aos8', 'hardware' => 'OS6860N-P24', 'version' => '8.9.250.R01', 'location' => 'Plant-C', 'min_free_storage_pct' => 30.0],
+    ['device_id' => 4, 'hostname' => 'sw-ios-1', 'os' => 'iosxe', 'hardware' => 'C9300-48P', 'version' => '17.9.4', 'location' => 'Plant-A'],
+];
+$campRollouts = [
+    [
+        'template_id' => 7,
+        'rollback_template_id' => 99,
+        'waves' => [
+            ['status' => 'validation_failed', 'device_ids' => [3]],
+        ],
+    ],
+];
+$campaigns = FirmwareCampaignService::buildCampaigns($campDevices, $campPolicies, $campRollouts);
+$aos8Camp = $campaigns[0];
+assertFw(count($campaigns) === 2
+    && $aos8Camp['campaign'] === 'OmniSwitch AOS8'
+    && $aos8Camp['total'] === 3
+    && $aos8Camp['completed'] === 1
+    && $aos8Camp['failed'] === 1
+    && $aos8Camp['pending'] === 1
+    && $aos8Camp['required_intermediate_upgrades'] === 1
+    && $aos8Camp['storage_requirements']['devices_low_storage'] === 1
+    && $aos8Camp['remaining_sites'] === 2
+    && ($aos8Camp['failure_categories']['validation_failed'] ?? 0) === 1
+    && $aos8Camp['rollback_readiness'] === 'ready',
+    '2.2 #7 FirmwareCampaignService aggregates total/completed/failed/pending, intermediate hops, storage, failure categories, remaining sites & rollback readiness');
+
+echo "All v0.30.0 firmware compliance, campaign management, vendor comparator & immutable plan tests passed.\n";

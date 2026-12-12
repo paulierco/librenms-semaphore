@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.30.0
+
+### Immutable Execution Plans & Firmware Campaign Management
+- **Immutable Execution Plan Snapshots & Drift Detection (2.2 #6):** Added `semaphore_execution_plans` migration, `ImmutablePlanService`, and `SemaphorePlanController` (`GET /plugin/semaphore/plans`, `POST /plugin/semaphore/plans`, `POST /plugin/semaphore/plans/{plan}/verify`) freezing a versioned SHA-256 snapshot of all 9 material change elements (selected devices, inventory, playbook version, git commit, template config, non-secret variables, deployment waves, approval info, maintenance window). Any post-approval drift triggers `HTTP 409 Conflict` with `reapproval_required: true` and exact `changed_fields`.
+- **Firmware Campaign Management (2.2 #7):** Added `FirmwareCampaignService` (`GET /plugin/semaphore/firmware/campaigns`) aggregating per-platform firmware campaigns (Total / Completed / Failed / Pending / % Complete) with target release, hardware compatibility patterns, required intermediate upgrades, storage & checksum readiness, maintenance window policy, failure categories, estimated completion time, remaining site count, and rollback readiness.
+
 ## v0.29.0
 
 ### Explicit Network Outcome States & Deployment Simulation / Impact Preview
