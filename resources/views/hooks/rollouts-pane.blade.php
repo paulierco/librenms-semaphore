@@ -250,14 +250,46 @@
                         acc.textContent = 'Plan accounting: ' + (data.accounting.planned_device_ids || []).length + '/' + (data.accounting.requested_device_ids || []).length + ' planned · ' + (data.accounting.excluded_device_ids || []).length + ' excluded · ' + (data.accounting.unplanned_device_ids || []).length + ' unplanned';
                         previewOut.appendChild(acc);
                     }
-                    (data.waves || []).forEach(w => {
-                        const row = document.createElement('div');
-                        row.style.marginTop = '4px';
-                        const strong = document.createElement('strong');
-                        strong.textContent = w.label + ' (' + w.devices.length + ' · ' + w.tier + '): ';
-                        row.appendChild(strong);
-                        row.appendChild(document.createTextNode(w.devices.map(d => d.hostname + (d.single_uplink ? ' [single-uplink]' : '')).join(', ')));
-                        previewOut.appendChild(row);
+                    if (data.impact) {
+                        const imp = data.impact;
+                        const tbl = document.createElement('table');
+                        tbl.className = 'sem-table';
+                        tbl.style.marginTop = '8px';
+                        tbl.style.marginBottom = '8px';
+                        const pairs = [
+                            ['Selected devices', imp.selected_devices],
+                            ['Locations', imp.locations],
+                            ['Core / Distribution / Access', imp.core_switches + ' / ' + imp.distribution_switches + ' / ' + imp.access_switches],
+                            ['Redundant pairs protected', imp.redundant_pairs],
+                            ['Single-uplink devices', imp.single_uplink_devices],
+                            ['Potentially affected endpoints', imp.affected_endpoints],
+                            ['Estimated duration', imp.estimated_duration_human],
+                            ['Missing recent backups', imp.missing_recent_backups]
+                        ];
+                        pairs.forEach(([k, v]) => {
+                            const tr = document.createElement('tr');
+                            const td1 = document.createElement('td'); td1.style.fontWeight = '600'; td1.textContent = k;
+                            const td2 = document.createElement('td'); td2.textContent = String(v);
+                            tr.appendChild(td1); tr.appendChild(td2); tbl.appendChild(tr);
+                        });
+                        previewOut.appendChild(tbl);
+                    }
+                    const impWaves = (data.impact && data.impact.wave_impacts) ? data.impact.wave_impacts : [];
+                    (data.waves || []).forEach((w, idx) => {
+                        const wi = impWaves[idx] || {};
+                        const det = document.createElement('details');
+                        det.style.marginTop = '4px';
+                        const sum = document.createElement('summary');
+                        sum.style.cursor = 'pointer';
+                        sum.style.fontWeight = '600';
+                        sum.textContent = w.label + ' (' + w.devices.length + ' · ' + w.tier + (wi.estimated_minutes ? ' · ~' + wi.estimated_minutes + 'm' : '') + (wi.affected_endpoints ? ' · ' + wi.affected_endpoints + ' endpoints' : '') + (wi.requires_extra_approval ? ' · Approval gate' : '') + ')';
+                        det.appendChild(sum);
+                        const body = document.createElement('div');
+                        body.style.padding = '4px 0 4px 14px';
+                        body.style.fontSize = '11px';
+                        body.textContent = w.devices.map(d => d.hostname + (d.single_uplink ? ' [single-uplink]' : '')).join(', ');
+                        det.appendChild(body);
+                        previewOut.appendChild(det);
                     });
                 }
             } finally {

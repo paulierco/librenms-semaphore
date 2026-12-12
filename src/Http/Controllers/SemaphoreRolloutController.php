@@ -8,11 +8,14 @@ use App\Models\Device;
 use App\Models\DeviceGroup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
+use LibreNMS\Plugins\Semaphore\Services\OxidizedService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
@@ -51,7 +54,43 @@ final class SemaphoreRolloutController
                 'protect_redundant_pairs' => (bool) $request->boolean('protect_redundant_pairs', true),
             ]);
 
-            return response()->json(['ok' => true, 'totalDevices' => count($devices)] + $plan);
+            // 2.2 #5 Deployment Simulation & Impact Preview (batched endpoint count + Oxidized backup freshness)
+            $endpointsByDev = [];
+            try {
+                if (Schema::hasTable('ports_fdb')) {
+                    foreach (DB::table('ports_fdb')->selectRaw('device_id, COUNT(DISTINCT mac_address) AS cnt')->whereIn('device_id', $ids)->groupBy('device_id')->get() as $r) {
+                        $endpointsByDev[(int) $r->device_id] = (int) $r->cnt;
+                    }
+                } elseif (Schema::hasTable('ports')) {
+                    foreach (DB::table('ports')->selectRaw('device_id, COUNT(*) AS cnt')->whereIn('device_id', $ids)->where('ifOperStatus', 'up')->where('deleted', 0)->groupBy('device_id')->get() as $r) {
+                        $endpointsByDev[(int) $r->device_id] = (int) $r->cnt;
+                    }
+                }
+            } catch (\Throwable) {
+            }
+
+            $missingBakIds = [];
+            try {
+                $ox = new OxidizedService();
+                if ($ox->isEnabled() && count($devices) <= 25) {
+                    $maxAge = max(1, (int) config('semaphore.oxidized_max_age_hours', 24));
+                    foreach ($devices as $d) {
+                        $fresh = $ox->checkBackupFreshness((string) $d['hostname'], $maxAge);
+                        if (! $fresh['fresh']) {
+                            $missingBakIds[] = (int) $d['device_id'];
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+            }
+
+            $impact = TopologyPlannerService::buildImpactSummary($plan, [
+                'soak_minutes' => max(0, min(120, (int) $request->input('soak_minutes', 0))),
+                'endpoints_by_device' => $endpointsByDev,
+                'missing_backup_device_ids' => $missingBakIds,
+            ]);
+
+            return response()->json(['ok' => true, 'totalDevices' => count($devices), 'impact' => $impact] + $plan);
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {

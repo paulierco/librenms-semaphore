@@ -199,4 +199,24 @@ assertRo($stdProd['preflight_enforce'] === true && $stdProd['require_maintenance
     && $roDiag['read_only_mode'] === true,
     '2.1-3 OperationalProfileService provides standardized development, read_only_diagnostics, standard_production, critical_infrastructure & ot_production profiles');
 
-echo "All v0.28.0 topology, completeness invariant, redundancy hierarchy & operational profile tests passed.\n";
+// 2.2 #5 Deployment Simulation & Impact Preview
+$impact = TopologyPlannerService::buildImpactSummary($plan, [
+    'soak_minutes' => 10,
+    'minutes_per_wave' => 15,
+    'endpoints_by_device' => [4 => 40, 5 => 35, 6 => 25, 7 => 20],
+    'missing_backup_device_ids' => [1, 6],
+]);
+assertRo($impact['selected_devices'] === 7
+    && $impact['locations'] === 2
+    && $impact['core_switches'] === 1
+    && $impact['distribution_switches'] === 2
+    && $impact['access_switches'] === 4
+    && $impact['redundant_pairs'] === 1
+    && $impact['single_uplink_devices'] === 4
+    && $impact['affected_endpoints'] === 120
+    && $impact['missing_recent_backups'] === 2
+    && count($impact['wave_impacts']) === count($plan['waves'])
+    && $impact['estimated_duration_minutes'] > 0,
+    '2.2 #5 buildImpactSummary computes devices, locations, tiers, redundant pairs, single-uplinks, affected endpoints, duration & missing backups');
+
+echo "All v0.29.0 topology, completeness invariant, impact simulation, redundancy hierarchy & operational profile tests passed.\n";

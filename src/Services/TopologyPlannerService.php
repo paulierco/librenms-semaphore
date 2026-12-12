@@ -558,6 +558,145 @@ class TopologyPlannerService
         ];
     }
 
+    /**
+     * Build a pre-execution Deployment Simulation & Impact Preview summary (Section 2.2 #5):
+     *   - Selected devices, locations, core / distribution / access counts
+     *   - Redundant pairs, single-uplink devices, potentially affected endpoints
+     *   - Estimated total duration (execution + soak per wave)
+     *   - Missing recent Oxidized backups
+     *   - Expandable per-wave operational impact breakdown
+     *
+     * @param array<string,mixed> $plan Output of TopologyPlannerService::buildPlan()
+     * @param array{
+     *   soak_minutes?:int,
+     *   minutes_per_wave?:int,
+     *   endpoints_by_device?:array<int,int>,
+     *   missing_backup_device_ids?:list<int>
+     * } $context
+     * @return array{
+     *   selected_devices:int,
+     *   locations:int,
+     *   core_switches:int,
+     *   distribution_switches:int,
+     *   access_switches:int,
+     *   redundant_pairs:int,
+     *   single_uplink_devices:int,
+     *   affected_endpoints:int,
+     *   estimated_duration_minutes:int,
+     *   estimated_duration_human:string,
+     *   missing_recent_backups:int,
+     *   wave_impacts:list<array{
+     *     index:int,
+     *     label:string,
+     *     tier:string,
+     *     device_count:int,
+     *     locations:list<string>,
+     *     affected_endpoints:int,
+     *     single_uplink_count:int,
+     *     missing_backups:int,
+     *     estimated_minutes:int,
+     *     requires_extra_approval:bool
+     *   }>
+     * }
+     */
+    public static function buildImpactSummary(array $plan, array $context = []): array
+    {
+        $waves = is_array($plan['waves'] ?? null) ? $plan['waves'] : [];
+        $soakMins = max(0, (int) ($context['soak_minutes'] ?? 0));
+        $minsPerWave = max(1, (int) ($context['minutes_per_wave'] ?? 10));
+        $endpointsByDev = is_array($context['endpoints_by_device'] ?? null) ? $context['endpoints_by_device'] : [];
+        $missingBakMap = array_fill_keys(
+            array_map('intval', is_array($context['missing_backup_device_ids'] ?? null) ? $context['missing_backup_device_ids'] : []),
+            true
+        );
+
+        $selectedDevices = 0;
+        $allLocations = [];
+        $core = 0;
+        $dist = 0;
+        $access = 0;
+        $totalEndpoints = 0;
+        $totalMissingBak = 0;
+        $totalMinutes = 0;
+        $waveImpacts = [];
+        $waveCount = count($waves);
+
+        foreach ($waves as $i => $w) {
+            $wDevs = is_array($w['devices'] ?? null) ? $w['devices'] : [];
+            $wLocs = [];
+            $wEndpoints = 0;
+            $wSingle = 0;
+            $wMissingBak = 0;
+
+            foreach ($wDevs as $d) {
+                $did = (int) ($d['device_id'] ?? 0);
+                $selectedDevices++;
+                $tier = (string) ($d['tier'] ?? 'access');
+                if ($tier === 'core') {
+                    $core++;
+                } elseif ($tier === 'distribution') {
+                    $dist++;
+                } else {
+                    $access++;
+                }
+                $loc = trim((string) ($d['location'] ?? ''));
+                if ($loc !== '') {
+                    $allLocations[strtolower($loc)] = $loc;
+                    $wLocs[strtolower($loc)] = $loc;
+                } elseif (! empty($d['location_id'])) {
+                    $lk = 'site-'.(int) $d['location_id'];
+                    $allLocations[$lk] = $lk;
+                    $wLocs[$lk] = $lk;
+                }
+                $ep = (int) ($endpointsByDev[$did] ?? ($d['endpoint_count'] ?? 0));
+                $wEndpoints += max(0, $ep);
+                if (! empty($d['single_uplink'])) {
+                    $wSingle++;
+                }
+                if (isset($missingBakMap[$did])) {
+                    $wMissingBak++;
+                }
+            }
+
+            $totalEndpoints += $wEndpoints;
+            $totalMissingBak += $wMissingBak;
+            $waveDur = $minsPerWave + ($i < $waveCount - 1 ? $soakMins : 0);
+            $totalMinutes += $waveDur;
+
+            $waveImpacts[] = [
+                'index' => (int) ($w['index'] ?? $i),
+                'label' => (string) ($w['label'] ?? 'Wave '.($i + 1)),
+                'tier' => (string) ($w['tier'] ?? 'access'),
+                'device_count' => count($wDevs),
+                'locations' => array_values($wLocs),
+                'affected_endpoints' => $wEndpoints,
+                'single_uplink_count' => $wSingle,
+                'missing_backups' => $wMissingBak,
+                'estimated_minutes' => $waveDur,
+                'requires_extra_approval' => ! empty($w['requires_extra_approval']),
+            ];
+        }
+
+        $hrs = intdiv($totalMinutes, 60);
+        $remMins = $totalMinutes % 60;
+        $human = $hrs > 0 ? "{$hrs}h {$remMins}m" : "{$remMins}m";
+
+        return [
+            'selected_devices' => $selectedDevices,
+            'locations' => count($allLocations),
+            'core_switches' => $core,
+            'distribution_switches' => $dist,
+            'access_switches' => $access,
+            'redundant_pairs' => count(is_array($plan['protectedPairs'] ?? null) ? $plan['protectedPairs'] : []),
+            'single_uplink_devices' => count(is_array($plan['singleUplinkIds'] ?? null) ? $plan['singleUplinkIds'] : []),
+            'affected_endpoints' => $totalEndpoints,
+            'estimated_duration_minutes' => $totalMinutes,
+            'estimated_duration_human' => $human,
+            'missing_recent_backups' => $totalMissingBak,
+            'wave_impacts' => $waveImpacts,
+        ];
+    }
+
     private static function looksLikeRedundantPair(string $hostA, string $hostB): bool
     {
         $norm = static function (string $h): string {

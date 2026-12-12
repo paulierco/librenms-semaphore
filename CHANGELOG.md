@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.29.0
+
+### Explicit Network Outcome States & Deployment Simulation / Impact Preview
+- **Task Success vs. Network Success (5-State Outcome Model):** Extended `DeviceStateSnapshotService` with interface error-delta checks (`ifInErrors + ifOutErrors`), authentication service checks, and explicit 5-state outcome classification (`execution_successful`, `validation_pending` when awaiting a fresh post-reboot LibreNMS poll, `validation_successful`, `validation_failed`, and `manual_investigation_required`). Persisted to `semaphore_runs.validation_state`.
+- **Deployment Simulation & Impact Preview:** Added `TopologyPlannerService::buildImpactSummary()` wired into `POST /plugin/semaphore/rollouts/preview` and `rollouts-pane.blade.php` — displaying selected devices, locations, core/distribution/access counts, redundant pairs, single-uplink devices, potentially affected endpoints (`ports_fdb` / active ports), estimated duration, missing recent Oxidized backups, and expandable per-wave operational impact panels.
+
 ## v0.28.0
 
 ### Rollout Completeness Invariant, Redundancy Hierarchy & Operational Safety Profiles

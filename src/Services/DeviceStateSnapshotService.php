@@ -15,6 +15,11 @@ use Illuminate\Support\Facades\Schema;
  */
 class DeviceStateSnapshotService
 {
+    public const OUTCOME_EXECUTION_SUCCESSFUL = 'execution_successful';
+    public const OUTCOME_VALIDATION_PENDING = 'validation_pending';
+    public const OUTCOME_VALIDATION_SUCCESSFUL = 'validation_successful';
+    public const OUTCOME_VALIDATION_FAILED = 'validation_failed';
+    public const OUTCOME_MANUAL_INVESTIGATION = 'manual_investigation_required';
     /**
      * Capture health snapshots for a list of LibreNMS Device models (or objects).
      * Uses batched aggregate queries (zero N+1 queries) and degrades gracefully
@@ -57,6 +62,7 @@ class DeviceStateSnapshotService
                 'psu_total' => 0,
                 'psu_failed' => 0,
                 'stack_members' => 0,
+                'port_errors' => null,
                 'critical_alerts' => 0,
                 'min_free_storage_pct' => null,
                 'captured_at' => gmdate('c'),
@@ -71,11 +77,15 @@ class DeviceStateSnapshotService
             return $byId;
         }
 
-        // Active up interfaces per device
+        // Active up interfaces & cumulative port errors per device
         try {
             if (Schema::hasTable('ports')) {
+                $hasErrCols = Schema::hasColumn('ports', 'ifInErrors') && Schema::hasColumn('ports', 'ifOutErrors');
+                $selectExpr = $hasErrCols
+                    ? 'device_id, COUNT(*) AS cnt, SUM(COALESCE(ifInErrors, 0) + COALESCE(ifOutErrors, 0)) AS err_sum'
+                    : 'device_id, COUNT(*) AS cnt';
                 $rows = DB::table('ports')
-                    ->selectRaw('device_id, COUNT(*) AS cnt')
+                    ->selectRaw($selectExpr)
                     ->whereIn('device_id', $ids)
                     ->where('ifOperStatus', 'up')
                     ->where('deleted', 0)
@@ -86,6 +96,9 @@ class DeviceStateSnapshotService
                     $did = (int) $r->device_id;
                     if (isset($byId[$did])) {
                         $byId[$did]['active_interfaces'] = (int) $r->cnt;
+                        if ($hasErrCols && isset($r->err_sum)) {
+                            $byId[$did]['port_errors'] = (int) $r->err_sum;
+                        }
                     }
                 }
             }
@@ -284,11 +297,14 @@ class DeviceStateSnapshotService
         $maxCpu = (float) ($thresholds['maxCpuPercent'] ?? 85.0);
         $maxCpuDelta = (float) ($thresholds['maxCpuDelta'] ?? 25.0);
         $maxMem = (float) ($thresholds['maxMemoryPercent'] ?? 90.0);
+        $maxErrorDelta = (int) ($thresholds['maxPortErrorDelta'] ?? 50);
         $expectedFirmware = trim((string) ($thresholds['expectedFirmware'] ?? ''));
 
         $deviceResults = [];
         $totalChecks = 0;
         $totalFailed = 0;
+        $hasStalePoll = false;
+        $hasNonStaleFailure = false;
 
         $allIds = array_values(array_unique(array_merge(
             array_map('intval', array_keys($beforeByDevice)),
@@ -421,6 +437,32 @@ class DeviceStateSnapshotService
                 ];
             }
 
+            // 6d. Interface error spike check (Section 4 — no unexpected increase in errors)
+            $bErr = isset($before['port_errors']) && is_numeric($before['port_errors']) ? (int) $before['port_errors'] : null;
+            $aErr = isset($after['port_errors']) && is_numeric($after['port_errors']) ? (int) $after['port_errors'] : null;
+            if ($bErr !== null && $aErr !== null) {
+                $errDelta = max(0, $aErr - $bErr);
+                $metrics[] = [
+                    'key' => 'port_errors',
+                    'label' => 'Interface errors delta',
+                    'before' => (string) $bErr,
+                    'after' => (string) $aErr.' (+'.$errDelta.')',
+                    'status' => $errDelta <= $maxErrorDelta ? 'pass' : 'fail',
+                ];
+            }
+
+            // 6e. Authentication services operational (when reported in snapshot)
+            if (array_key_exists('auth_ok', $after)) {
+                $authOk = ! empty($after['auth_ok']);
+                $metrics[] = [
+                    'key' => 'auth_services',
+                    'label' => 'Authentication services',
+                    'before' => array_key_exists('auth_ok', $before) ? (! empty($before['auth_ok']) ? 'OK' : 'Degraded') : '—',
+                    'after' => $authOk ? 'OK' : 'Degraded',
+                    'status' => $authOk ? 'pass' : 'fail',
+                ];
+            }
+
             // 7. Active critical alerts
             $bAlerts = (int) ($before['critical_alerts'] ?? 0);
             $aAlerts = (int) ($after['critical_alerts'] ?? 0);
@@ -438,6 +480,11 @@ class DeviceStateSnapshotService
                 if ($m['status'] === 'fail') {
                     $devFailed++;
                     $totalFailed++;
+                    if ($m['key'] === 'fresh_poll') {
+                        $hasStalePoll = true;
+                    } else {
+                        $hasNonStaleFailure = true;
+                    }
                 }
             }
 
@@ -450,12 +497,54 @@ class DeviceStateSnapshotService
             ];
         }
 
+        if ($deviceResults === []) {
+            $outcome = self::OUTCOME_MANUAL_INVESTIGATION;
+        } elseif ($totalFailed === 0) {
+            $outcome = self::OUTCOME_VALIDATION_SUCCESSFUL;
+        } elseif ($hasStalePoll && ! $hasNonStaleFailure) {
+            $outcome = self::OUTCOME_VALIDATION_PENDING;
+        } else {
+            $outcome = self::OUTCOME_VALIDATION_FAILED;
+        }
+
         return [
-            'passed' => $totalFailed === 0,
+            'passed' => $totalFailed === 0 && $deviceResults !== [],
+            'outcome' => $outcome,
             'failedChecks' => $totalFailed,
             'totalChecks' => $totalChecks,
             'validatedAt' => gmdate('c'),
             'devices' => $deviceResults,
         ];
+    }
+
+    /**
+     * Classify the overall Task vs. Network outcome into one of the 5 explicit states:
+     *   - execution_successful
+     *   - validation_pending
+     *   - validation_successful
+     *   - validation_failed
+     *   - manual_investigation_required
+     *
+     * @param ?array<string,mixed> $validation
+     */
+    public static function classifyOutcome(string $taskStatus, ?array $validation = null): string
+    {
+        $st = strtolower(trim($taskStatus));
+        if ($st === 'ambiguous_timeout') {
+            return self::OUTCOME_MANUAL_INVESTIGATION;
+        }
+        if ($st !== 'success') {
+            return self::OUTCOME_VALIDATION_FAILED;
+        }
+        if ($validation === null) {
+            return self::OUTCOME_EXECUTION_SUCCESSFUL;
+        }
+        if (! empty($validation['outcome']) && is_string($validation['outcome'])) {
+            return $validation['outcome'];
+        }
+
+        return ! empty($validation['passed'])
+            ? self::OUTCOME_VALIDATION_SUCCESSFUL
+            : self::OUTCOME_VALIDATION_FAILED;
     }
 }

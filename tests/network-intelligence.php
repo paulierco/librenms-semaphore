@@ -373,4 +373,54 @@ assertNet($bundle['run_uuid'] === 'uuid-test-123'
     && count($bundle['ecosystem_links'][0]['plugin_links']) === 6,
     '5.x Incident Evidence Bundle combines run metadata, structured results, Oxidized revisions & sibling plugin links');
 
-echo "All v0.26.0 network intelligence, Oxidized, structured results, multi-stage, calendars, scheduler & ecosystem tests passed.\n";
+// 4.x Task success vs Network success (5-state outcome classification + error delta + auth services)
+$beforeNet = [
+    1 => [
+        'hostname' => 'sw-01',
+        'snmp_reachable' => true,
+        'last_polled' => '2026-12-12T04:00:00Z',
+        'firmware' => '8.10.93.R01',
+        'active_interfaces' => 24,
+        'lldp_neighbors' => 2,
+        'lacp_members' => 2,
+        'port_errors' => 10,
+        'auth_ok' => true,
+        'critical_alerts' => 0,
+    ],
+];
+$afterPending = [
+    1 => array_merge($beforeNet[1], [
+        'last_polled' => '2026-12-12T04:00:00Z', // still waiting for fresh poll
+    ]),
+];
+$afterErrorSpike = [
+    1 => array_merge($beforeNet[1], [
+        'last_polled' => '2026-12-12T04:10:00Z',
+        'firmware' => '8.10.93.R03',
+        'port_errors' => 450, // +440 error spike!
+        'auth_ok' => false,
+    ]),
+];
+$afterAllOk = [
+    1 => array_merge($beforeNet[1], [
+        'last_polled' => '2026-12-12T04:10:00Z',
+        'firmware' => '8.10.93.R03',
+        'port_errors' => 12,
+        'auth_ok' => true,
+    ]),
+];
+
+$resPending = DeviceStateSnapshotService::compareSnapshots($beforeNet, $afterPending);
+$resSpike = DeviceStateSnapshotService::compareSnapshots($beforeNet, $afterErrorSpike, ['expectedFirmware' => '8.10.93.R03']);
+$resOk = DeviceStateSnapshotService::compareSnapshots($beforeNet, $afterAllOk, ['expectedFirmware' => '8.10.93.R03']);
+
+assertNet(
+    DeviceStateSnapshotService::classifyOutcome('success', null) === DeviceStateSnapshotService::OUTCOME_EXECUTION_SUCCESSFUL
+    && $resPending['outcome'] === DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING
+    && $resOk['outcome'] === DeviceStateSnapshotService::OUTCOME_VALIDATION_SUCCESSFUL
+    && $resSpike['outcome'] === DeviceStateSnapshotService::OUTCOME_VALIDATION_FAILED
+    && DeviceStateSnapshotService::classifyOutcome('ambiguous_timeout', null) === DeviceStateSnapshotService::OUTCOME_MANUAL_INVESTIGATION,
+    '4.x Task vs Network success distinguishes all 5 explicit outcome states + detects port error spikes & auth degradation'
+);
+
+echo "All v0.29.0 network intelligence, Oxidized, structured results, outcomes, calendars, scheduler & ecosystem tests passed.\n";

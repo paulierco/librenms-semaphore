@@ -254,10 +254,13 @@ class RunRecordStore
             return;
         }
         try {
+            $valState = is_string($validationResult['outcome'] ?? null) && $validationResult['outcome'] !== ''
+                ? substr($validationResult['outcome'], 0, 32)
+                : (! empty($validationResult['passed']) ? 'validation_successful' : 'validation_failed');
             DB::table(self::TABLE)->where('id', $recordId)->update([
                 'after_snapshot' => json_encode($afterSnapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
                 'validation_result' => json_encode($validationResult, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-                'validation_state' => ! empty($validationResult['passed']) ? 'passed' : 'failed',
+                'validation_state' => $valState,
                 'updated_at' => now(),
             ]);
         } catch (\Throwable) {
