@@ -6,17 +6,30 @@ namespace LibreNMS\Plugins\Semaphore\Services;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use InvalidArgumentException;
 
 /**
  * Topology-aware wave planner (3.2) using LibreNMS LLDP/CDP `links` and
  * `device_relationships` tables:
  *   - Leaf-first (access -> distribution -> core) wave ordering
- *   - Anti-affinity so redundant core/distribution pairs never run in the same wave
- *   - Per-site (`location_id`) concurrency cap
- *   - Single-uplink device detection & warning
+ *   - Redundancy relationship hierarchy with source & confidence:
+ *       1. admin_defined (high)
+ *       2. nautobot (high — virtual chassis / redundancy group)
+ *       3. discovered_network (medium — LLDP/CDP peer or shared downstream children)
+ *       4. hostname_inference (low — -a/-b, 01/02, primary/secondary, active/standby)
+ *   - Mandatory completeness invariant: every requested authorized device appears
+ *     exactly once in the final plan, or the plan is explicitly rejected.
+ *   - Per-site (`location_id`) concurrency cap & single-uplink detection.
  */
 class TopologyPlannerService
 {
+    public const DEFAULT_MAX_WAVES = 2000;
+
+    public const SOURCE_ADMIN = 'admin_defined';
+    public const SOURCE_NAUTOBOT = 'nautobot';
+    public const SOURCE_DISCOVERED = 'discovered_network';
+    public const SOURCE_HOSTNAME = 'hostname_inference';
+
     /**
      * Load active LLDP/CDP links and parent/child relationships involving target device IDs.
      *
@@ -72,16 +85,61 @@ class TopologyPlannerService
     }
 
     /**
+     * Parse administrator-defined redundant pair rules from config string like
+     * "core01:core02,fw-east:fw-west" or "10:11,20:21".
+     *
+     * @return list<array{0:string,1:string}>
+     */
+    public static function parseExplicitPairs(?string $raw): array
+    {
+        $clean = trim((string) ($raw ?? ''));
+        if ($clean === '') {
+            return [];
+        }
+        $out = [];
+        foreach (explode(',', $clean) as $entry) {
+            $entry = trim($entry);
+            if ($entry === '' || ! str_contains($entry, ':')) {
+                continue;
+            }
+            [$a, $b] = explode(':', $entry, 2);
+            $a = trim($a);
+            $b = trim($b);
+            if ($a !== '' && $b !== '' && strcasecmp($a, $b) !== 0) {
+                $out[] = [$a, $b];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Build a topology-aware progressive wave plan (Canary -> Wave 1 -> Wave 2 -> ...).
      *
-     * @param list<array{device_id:int,hostname:string,target:string,location_id?:int,location?:string,os?:string,hardware?:string}> $devices
+     * Enforces mandatory completeness invariant: every requested authorized device must
+     * appear exactly once in the final plan, or an InvalidArgumentException is thrown.
+     *
+     * @param list<array{
+     *   device_id:int,
+     *   hostname:string,
+     *   target:string,
+     *   location_id?:int,
+     *   location?:string,
+     *   os?:string,
+     *   hardware?:string,
+     *   virtual_chassis?:string,
+     *   redundancy_group?:string
+     * }> $devices
      * @param list<array{local_device_id:int,remote_device_id:int,kind?:string}> $edges
      * @param array{
      *   canary_size?:int,
      *   wave_sizes?:list<int>,
      *   max_per_site?:int,
+     *   max_waves?:int,
      *   leaf_first?:bool,
-     *   protect_redundant_pairs?:bool
+     *   protect_redundant_pairs?:bool,
+     *   explicit_pairs?:list<array{0:int|string,1:int|string}>,
+     *   excluded_devices?:array<int,string>
      * } $options
      * @return array{
      *   waves:list<array{
@@ -94,7 +152,16 @@ class TopologyPlannerService
      *     devices:list<array<string,mixed>>
      *   }>,
      *   singleUplinkIds:list<int>,
-     *   protectedPairs:list<array{a:int,b:int,a_name:string,b_name:string}>,
+     *   protectedPairs:list<array{a:int,b:int,a_name:string,b_name:string,source:string,confidence:string,detail:string}>,
+     *   accounting:array{
+     *     requested_device_ids:list<int>,
+     *     planned_device_ids:list<int>,
+     *     excluded_device_ids:list<int>,
+     *     unplanned_device_ids:list<int>,
+     *     duplicate_device_ids:list<int>,
+     *     exclusion_reasons:array<int,string>,
+     *     complete:bool
+     *   },
      *   warnings:list<string>
      * }
      */
@@ -106,36 +173,71 @@ class TopologyPlannerService
             $waveSizes = [10, 40, 150];
         }
         $maxPerSite = max(0, (int) ($options['max_per_site'] ?? 0));
+        $maxWaves = max(1, min(10000, (int) ($options['max_waves'] ?? self::DEFAULT_MAX_WAVES)));
         $leafFirst = ! array_key_exists('leaf_first', $options) || ! empty($options['leaf_first']);
         $protectPairs = ! array_key_exists('protect_redundant_pairs', $options) || ! empty($options['protect_redundant_pairs']);
 
-        $byId = [];
-        foreach ($devices as $d) {
-            $id = (int) ($d['device_id'] ?? 0);
-            if ($id > 0) {
-                $byId[$id] = [
-                    'device_id' => $id,
-                    'hostname' => (string) ($d['hostname'] ?? "device-{$id}"),
-                    'target' => (string) ($d['target'] ?? $d['hostname'] ?? ''),
-                    'location_id' => (int) ($d['location_id'] ?? 0),
-                    'location' => trim((string) ($d['location'] ?? '')),
-                    'os' => (string) ($d['os'] ?? ''),
-                    'hardware' => (string) ($d['hardware'] ?? ''),
-                ];
+        $excludedReasons = [];
+        if (is_array($options['excluded_devices'] ?? null)) {
+            foreach ($options['excluded_devices'] as $exId => $reason) {
+                if ((int) $exId > 0) {
+                    $excludedReasons[(int) $exId] = trim((string) $reason) ?: 'Excluded by operator';
+                }
             }
         }
+
+        $byId = [];
+        $requestedIds = [];
+        foreach ($devices as $d) {
+            $id = (int) ($d['device_id'] ?? 0);
+            if ($id <= 0) {
+                continue;
+            }
+            $requestedIds[$id] = true;
+            if (isset($excludedReasons[$id])) {
+                continue;
+            }
+            $byId[$id] = [
+                'device_id' => $id,
+                'hostname' => (string) ($d['hostname'] ?? "device-{$id}"),
+                'target' => (string) ($d['target'] ?? $d['hostname'] ?? ''),
+                'location_id' => (int) ($d['location_id'] ?? 0),
+                'location' => trim((string) ($d['location'] ?? '')),
+                'os' => (string) ($d['os'] ?? ''),
+                'hardware' => (string) ($d['hardware'] ?? ''),
+                'virtual_chassis' => trim((string) ($d['virtual_chassis'] ?? '')),
+                'redundancy_group' => trim((string) ($d['redundancy_group'] ?? '')),
+            ];
+        }
+        $requestedList = array_map('intval', array_keys($requestedIds));
+        $excludedList = array_values(array_intersect($requestedList, array_map('intval', array_keys($excludedReasons))));
+
         if ($byId === []) {
-            return ['waves' => [], 'singleUplinkIds' => [], 'protectedPairs' => [], 'warnings' => []];
+            return [
+                'waves' => [],
+                'singleUplinkIds' => [],
+                'protectedPairs' => [],
+                'accounting' => [
+                    'requested_device_ids' => $requestedList,
+                    'planned_device_ids' => [],
+                    'excluded_device_ids' => $excludedList,
+                    'unplanned_device_ids' => [],
+                    'duplicate_device_ids' => [],
+                    'exclusion_reasons' => $excludedReasons,
+                    'complete' => true,
+                ],
+                'warnings' => [],
+            ];
         }
 
         // Build adjacency & parent-child maps
         $neighbors = [];
         $childrenCount = [];
-        $parentsOf = [];
+        $childrenOf = [];
         foreach (array_keys($byId) as $id) {
             $neighbors[$id] = [];
             $childrenCount[$id] = 0;
-            $parentsOf[$id] = [];
+            $childrenOf[$id] = [];
         }
         foreach ($edges as $e) {
             $a = (int) ($e['local_device_id'] ?? 0);
@@ -153,9 +255,7 @@ class TopologyPlannerService
             if ($kind === 'parent') {
                 if (isset($childrenCount[$b])) {
                     $childrenCount[$b]++;
-                }
-                if (isset($parentsOf[$a])) {
-                    $parentsOf[$a][$b] = true;
+                    $childrenOf[$b][$a] = true;
                 }
             }
         }
@@ -185,13 +285,89 @@ class TopologyPlannerService
             }
         }
 
-        // Detect redundant pairs (core/dist pairs that share a naming stem like dist-a/dist-b or core-01/core-02,
-        // or are directly peer-linked at the same distribution/core tier).
+        // Detect redundant pairs using strict hierarchy (admin_defined > nautobot > discovered_network > hostname_inference)
         $conflictMap = [];
         $protectedPairs = [];
-        $pairSeen = [];
         if ($protectPairs) {
-            $infraIds = array_values(array_filter(array_keys($byId), static fn (int $id): bool => $tierOf[$id] >= 1));
+            $pairCandidates = [];
+            $registerPair = static function (int $a, int $b, string $source, string $confidence, int $priority, string $detail) use (&$pairCandidates, $byId): void {
+                if ($a === $b || ! isset($byId[$a], $byId[$b])) {
+                    return;
+                }
+                $lo = min($a, $b);
+                $hi = max($a, $b);
+                $key = "{$lo}:{$hi}";
+                if (! isset($pairCandidates[$key]) || $priority > $pairCandidates[$key]['priority']) {
+                    $pairCandidates[$key] = [
+                        'a' => $lo,
+                        'b' => $hi,
+                        'a_name' => $byId[$lo]['hostname'],
+                        'b_name' => $byId[$hi]['hostname'],
+                        'source' => $source,
+                        'confidence' => $confidence,
+                        'detail' => $detail,
+                        'priority' => $priority,
+                    ];
+                }
+            };
+
+            // Index hostnames & short names to device IDs for explicit pair matching
+            $nameToId = [];
+            foreach ($byId as $id => $d) {
+                $nameToId[strtolower($d['hostname'])] = $id;
+                $short = strtolower(explode('.', $d['hostname'], 2)[0]);
+                $nameToId[$short] = $id;
+            }
+
+            // Tier 1 (Priority 4, high): Explicit administrator-defined relationships
+            $explicitPairs = is_array($options['explicit_pairs'] ?? null) ? $options['explicit_pairs'] : [];
+            if (function_exists('config')) {
+                $cfgPairs = self::parseExplicitPairs((string) config('semaphore.redundant_pairs', ''));
+                $explicitPairs = array_merge($explicitPairs, $cfgPairs);
+            }
+            foreach ($explicitPairs as $ep) {
+                if (! is_array($ep) || count($ep) < 2) {
+                    continue;
+                }
+                $resolveId = static function (int|string $ref) use ($byId, $nameToId): int {
+                    if (is_int($ref) || (is_string($ref) && ctype_digit(trim($ref)))) {
+                        $n = (int) $ref;
+
+                        return isset($byId[$n]) ? $n : 0;
+                    }
+                    $k = strtolower(trim((string) $ref));
+
+                    return $nameToId[$k] ?? 0;
+                };
+                $idA = $resolveId($ep[0]);
+                $idB = $resolveId($ep[1]);
+                if ($idA > 0 && $idB > 0 && $idA !== $idB) {
+                    $registerPair($idA, $idB, self::SOURCE_ADMIN, 'high', 4, 'Explicit administrator-defined redundant pair');
+                }
+            }
+
+            // Tier 2 (Priority 3, high): Nautobot virtual chassis or redundancy group
+            $allIds = array_keys($byId);
+            $countAll = count($allIds);
+            for ($i = 0; $i < $countAll; $i++) {
+                for ($j = $i + 1; $j < $countAll; $j++) {
+                    $a = $allIds[$i];
+                    $b = $allIds[$j];
+                    $vcA = strtolower($byId[$a]['virtual_chassis']);
+                    $vcB = strtolower($byId[$b]['virtual_chassis']);
+                    if ($vcA !== '' && $vcA === $vcB) {
+                        $registerPair($a, $b, self::SOURCE_NAUTOBOT, 'high', 3, "Nautobot virtual chassis '{$byId[$a]['virtual_chassis']}'");
+                    }
+                    $rgA = strtolower($byId[$a]['redundancy_group']);
+                    $rgB = strtolower($byId[$b]['redundancy_group']);
+                    if ($rgA !== '' && $rgA === $rgB) {
+                        $registerPair($a, $b, self::SOURCE_NAUTOBOT, 'high', 3, "Nautobot redundancy group '{$byId[$a]['redundancy_group']}'");
+                    }
+                }
+            }
+
+            // Tier 3 (Priority 2, medium) & Tier 4 (Priority 1, low): Discovered network & hostname inference on infra tiers
+            $infraIds = array_values(array_filter($allIds, static fn (int $id): bool => $tierOf[$id] >= 1));
             $countInfra = count($infraIds);
             for ($i = 0; $i < $countInfra; $i++) {
                 for ($j = $i + 1; $j < $countInfra; $j++) {
@@ -201,22 +377,33 @@ class TopologyPlannerService
                         continue;
                     }
                     $peerLinked = isset($neighbors[$a][$b]);
-                    $sameStem = self::looksLikeRedundantPair($byId[$a]['hostname'], $byId[$b]['hostname']);
-                    if ($peerLinked || $sameStem) {
-                        $conflictMap[$a][$b] = true;
-                        $conflictMap[$b][$a] = true;
-                        $key = min($a, $b).':'.max($a, $b);
-                        if (! isset($pairSeen[$key])) {
-                            $pairSeen[$key] = true;
-                            $protectedPairs[] = [
-                                'a' => $a,
-                                'b' => $b,
-                                'a_name' => $byId[$a]['hostname'],
-                                'b_name' => $byId[$b]['hostname'],
-                            ];
-                        }
+                    $sharedKids = array_intersect_key($childrenOf[$a], $childrenOf[$b]);
+                    if ($peerLinked || $sharedKids !== []) {
+                        $detail = $peerLinked ? 'Direct LLDP/CDP peer link at same infrastructure tier' : 'Shared dual-homed downstream switches';
+                        $registerPair($a, $b, self::SOURCE_DISCOVERED, 'medium', 2, $detail);
+                    }
+                    if (self::looksLikeRedundantPair($byId[$a]['hostname'], $byId[$b]['hostname'])) {
+                        $registerPair($a, $b, self::SOURCE_HOSTNAME, 'low', 1, 'Inferred from matching hostname stem');
                     }
                 }
+            }
+
+            // Also check hostname inference for HA/primary-secondary pairs at any tier (e.g. FW-PRIMARY/FW-SECONDARY, SW-A/SW-B)
+            for ($i = 0; $i < $countAll; $i++) {
+                for ($j = $i + 1; $j < $countAll; $j++) {
+                    $a = $allIds[$i];
+                    $b = $allIds[$j];
+                    if (self::looksLikeExplicitHaHostnamePair($byId[$a]['hostname'], $byId[$b]['hostname'])) {
+                        $registerPair($a, $b, self::SOURCE_HOSTNAME, 'low', 1, 'Inferred from HA naming convention (primary/secondary or active/standby)');
+                    }
+                }
+            }
+
+            foreach ($pairCandidates as $p) {
+                $conflictMap[$p['a']][$p['b']] = true;
+                $conflictMap[$p['b']][$p['a']] = true;
+                unset($p['priority']);
+                $protectedPairs[] = $p;
             }
         }
 
@@ -239,6 +426,12 @@ class TopologyPlannerService
         $waveIdx = 0;
 
         while ($remaining !== []) {
+            if ($waveIdx >= $maxWaves) {
+                throw new InvalidArgumentException(
+                    'Rollout plan exceeded maximum allowed waves ('.$maxWaves.') with '.count($remaining).' device(s) still unplanned. Increase wave_sizes or max_waves.'
+                );
+            }
+
             $isCanary = ($waveIdx === 0 && $canarySize > 0 && count($pool) > $canarySize);
             if ($isCanary) {
                 $cap = $canarySize;
@@ -319,9 +512,25 @@ class TopologyPlannerService
 
             $remaining = $nextRemaining;
             $waveIdx++;
-            if ($waveIdx > 200) {
-                break;
+        }
+
+        // Mandatory completeness & uniqueness invariant verification
+        $plannedIds = [];
+        $seenCounts = [];
+        foreach ($waves as $w) {
+            foreach ($w['device_ids'] as $pid) {
+                $plannedIds[] = (int) $pid;
+                $seenCounts[$pid] = ($seenCounts[$pid] ?? 0) + 1;
             }
+        }
+        $duplicateIds = array_values(array_map('intval', array_keys(array_filter($seenCounts, static fn (int $c): bool => $c > 1))));
+        $expectedIds = array_map('intval', array_keys($byId));
+        $unplannedIds = array_values(array_diff($expectedIds, array_keys($seenCounts)));
+
+        if ($unplannedIds !== [] || $duplicateIds !== []) {
+            throw new InvalidArgumentException(
+                'Rollout plan failed completeness invariant (unplanned='.count($unplannedIds).', duplicates='.count($duplicateIds).').'
+            );
         }
 
         $warnings = [];
@@ -336,6 +545,15 @@ class TopologyPlannerService
             'waves' => $waves,
             'singleUplinkIds' => $singleUplinkIds,
             'protectedPairs' => $protectedPairs,
+            'accounting' => [
+                'requested_device_ids' => $requestedList,
+                'planned_device_ids' => $plannedIds,
+                'excluded_device_ids' => $excludedList,
+                'unplanned_device_ids' => [],
+                'duplicate_device_ids' => [],
+                'exclusion_reasons' => $excludedReasons,
+                'complete' => true,
+            ],
             'warnings' => $warnings,
         ];
     }
@@ -345,11 +563,25 @@ class TopologyPlannerService
         $norm = static function (string $h): string {
             $short = strtolower(explode('.', trim($h), 2)[0]);
 
-            return (string) preg_replace('/[-_]?([ab]|0?[12])$/', '', $short);
+            return (string) preg_replace('/[-_]?(primary|secondary|pri|sec|active|standby|[ab]|0?[12])$/', '', $short);
         };
         $stemA = $norm($hostA);
         $stemB = $norm($hostB);
 
         return $stemA !== '' && $stemA === $stemB && strtolower($hostA) !== strtolower($hostB);
+    }
+
+    private static function looksLikeExplicitHaHostnamePair(string $hostA, string $hostB): bool
+    {
+        $pat = '/[-_]?(primary|secondary|pri|sec|active|standby)$/';
+        $shortA = strtolower(explode('.', trim($hostA), 2)[0]);
+        $shortB = strtolower(explode('.', trim($hostB), 2)[0]);
+        if (! preg_match($pat, $shortA) || ! preg_match($pat, $shortB)) {
+            return false;
+        }
+        $stemA = (string) preg_replace($pat, '', $shortA);
+        $stemB = (string) preg_replace($pat, '', $shortB);
+
+        return $stemA !== '' && $stemA === $stemB && $shortA !== $shortB;
     }
 }

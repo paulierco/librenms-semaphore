@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.28.0
+
+### Rollout Completeness Invariant, Redundancy Hierarchy & Operational Safety Profiles
+- **Mandatory Rollout Plan Completeness Invariant (Bug Fix):** Removed the silent `waveIdx > 200` break in `TopologyPlannerService::buildPlan()` that could omit devices on large wave-size-1 rollouts. Plans now scale up to `max_waves` (default `2000`), throw an explicit `InvalidArgumentException` if `max_waves` is exceeded with unplanned devices, return full `accounting` (`requested_device_ids`, `planned_device_ids`, `excluded_device_ids`, `unplanned_device_ids`, `duplicate_device_ids`, `exclusion_reasons`), and are double-checked by `RolloutService::create()`.
+- **Redundancy Relationship Hierarchy with Source & Confidence:** Upgraded `TopologyPlannerService` to classify redundant pairs across 4 tiers (`admin_defined` [high] via `SEMAPHORE_REDUNDANT_PAIRS` / `explicit_pairs` > `nautobot` [high] virtual chassis & redundancy groups > `discovered_network` [medium] LLDP/CDP peers & shared dual-homed children > `hostname_inference` [low] supporting `-a/-b`, `01/02`, `primary/secondary`, `active/standby`) and surface source + confidence in the rollout preview UI.
+- **Selectable Operational Safety Profiles:** Added `OperationalProfileService` (`SEMAPHORE_PROFILE`) with 5 standardized presets (`development`, `read_only_diagnostics`, `standard_production`, `critical_infrastructure`, `ot_production`) plus `custom`, applied automatically in `SettingsService::hydrateConfig()`.
+
 ## v0.27.0
 
 ### Configuration Compliance, Per-Port Automation, Live ServiceNow Verification, Prometheus Metrics & Change Reports

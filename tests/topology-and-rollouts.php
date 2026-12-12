@@ -5,7 +5,9 @@ declare(strict_types=1);
 require_once __DIR__.'/../src/Services/SemaphorePolicy.php';
 require_once __DIR__.'/../src/Services/TopologyPlannerService.php';
 require_once __DIR__.'/../src/Services/RolloutService.php';
+require_once __DIR__.'/../src/Services/OperationalProfileService.php';
 
+use LibreNMS\Plugins\Semaphore\Services\OperationalProfileService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutService;
 use LibreNMS\Plugins\Semaphore\Services\TopologyPlannerService;
 
@@ -119,4 +121,82 @@ assertRo(str_contains($roSrc, "status'] = 'validation_unavailable'")
     && str_contains($roSrc, 'if (! $safeDryRun && $validation === null)'),
     '2.11 RolloutService classifies missing post-flight validation as validation_unavailable and auto-pauses');
 
-echo "All v0.23.0 topology & rolling deployment state-machine tests passed.\n";
+// 2.1-1 Critical: Rollout planner MUST NEVER silently omit devices (completeness invariant + scale regression table)
+$makeDevs = static function (int $n): array {
+    $out = [];
+    for ($i = 1; $i <= $n; $i++) {
+        $out[] = ['device_id' => $i, 'hostname' => sprintf('sw-%04d', $i), 'target' => sprintf('sw-%04d', $i), 'location_id' => ($i % 20) + 1];
+    }
+
+    return $out;
+};
+
+foreach ([[200, 1], [201, 1], [202, 1], [500, 2], [2000, 10]] as [$count, $wSize]) {
+    $p = TopologyPlannerService::buildPlan($makeDevs($count), [], ['canary_size' => 0, 'wave_sizes' => [$wSize], 'protect_redundant_pairs' => false]);
+    assertRo(count($p['accounting']['planned_device_ids']) === $count
+        && $p['accounting']['unplanned_device_ids'] === []
+        && $p['accounting']['duplicate_device_ids'] === []
+        && $p['accounting']['complete'] === true,
+        "2.1-1 Scale invariant: {$count} requested devices @ wave_size={$wSize} -> {$count} planned with 0 unplanned/duplicates");
+}
+
+// Explicit rejection when max_waves cap is exceeded (never silent omission!)
+try {
+    TopologyPlannerService::buildPlan($makeDevs(202), [], ['canary_size' => 0, 'wave_sizes' => [1], 'max_waves' => 200, 'protect_redundant_pairs' => false]);
+    assertRo(false, '2.1-1 Must throw explicit rejection when max_waves is exceeded with remaining devices');
+} catch (InvalidArgumentException) {
+    assertRo(true, '2.1-1 Explicitly rejects plan when max_waves=200 cannot fit 202 devices @ wave_size=1');
+}
+
+// Explicit exclusions accounted with reasons
+$pExcl = TopologyPlannerService::buildPlan($makeDevs(5), [], [
+    'canary_size' => 0,
+    'wave_sizes' => [10],
+    'excluded_devices' => [3 => 'Device in active maintenance'],
+]);
+assertRo(count($pExcl['accounting']['requested_device_ids']) === 5
+    && count($pExcl['accounting']['planned_device_ids']) === 4
+    && $pExcl['accounting']['excluded_device_ids'] === [3]
+    && $pExcl['accounting']['exclusion_reasons'][3] === 'Device in active maintenance',
+    '2.1-1 Plan accounting tracks requested, planned, excluded devices, and exclusion reasons');
+
+// 2.1-2 Redundancy relationship hierarchy (admin_defined > nautobot > discovered_network > hostname_inference)
+$redDevs = [
+    ['device_id' => 1, 'hostname' => 'alpha-legacy', 'target' => 'alpha-legacy'],
+    ['device_id' => 2, 'hostname' => 'omega-legacy', 'target' => 'omega-legacy'],
+    ['device_id' => 3, 'hostname' => 'vc-node-x', 'target' => 'vc-node-x', 'virtual_chassis' => 'VC-PLANT-01'],
+    ['device_id' => 4, 'hostname' => 'vc-node-y', 'target' => 'vc-node-y', 'virtual_chassis' => 'VC-PLANT-01'],
+    ['device_id' => 5, 'hostname' => 'DIST-PRIMARY', 'target' => 'DIST-PRIMARY'],
+    ['device_id' => 6, 'hostname' => 'DIST-SECONDARY', 'target' => 'DIST-SECONDARY'],
+    ['device_id' => 7, 'hostname' => 'CORE01', 'target' => 'CORE01'],
+    ['device_id' => 8, 'hostname' => 'CORE02', 'target' => 'CORE02'],
+];
+$redPlan = TopologyPlannerService::buildPlan($redDevs, [
+    ['local_device_id' => 7, 'remote_device_id' => 8, 'kind' => 'lldp'],
+], [
+    'canary_size' => 0,
+    'wave_sizes' => [10],
+    'explicit_pairs' => [['alpha-legacy', 'omega-legacy']],
+]);
+$pairByKey = [];
+foreach ($redPlan['protectedPairs'] as $pp) {
+    $pairByKey[$pp['a'].':'.$pp['b']] = $pp;
+}
+assertRo(($pairByKey['1:2']['source'] ?? '') === TopologyPlannerService::SOURCE_ADMIN && ($pairByKey['1:2']['confidence'] ?? '') === 'high'
+    && ($pairByKey['3:4']['source'] ?? '') === TopologyPlannerService::SOURCE_NAUTOBOT && ($pairByKey['3:4']['confidence'] ?? '') === 'high'
+    && ($pairByKey['7:8']['source'] ?? '') === TopologyPlannerService::SOURCE_DISCOVERED && ($pairByKey['7:8']['confidence'] ?? '') === 'medium'
+    && ($pairByKey['5:6']['source'] ?? '') === TopologyPlannerService::SOURCE_HOSTNAME && ($pairByKey['5:6']['confidence'] ?? '') === 'low',
+    '2.1-2 Redundancy hierarchy classifies admin_defined (high) > nautobot (high) > discovered_network (medium) > hostname_inference (low)');
+
+// 2.1-3 Selectable operational safety profiles
+$stdProd = OperationalProfileService::settingsForProfile(OperationalProfileService::PROFILE_STANDARD_PROD);
+$critInfra = OperationalProfileService::settingsForProfile(OperationalProfileService::PROFILE_CRITICAL_INFRA);
+$otProd = OperationalProfileService::settingsForProfile(OperationalProfileService::PROFILE_OT_PROD);
+$roDiag = OperationalProfileService::settingsForProfile(OperationalProfileService::PROFILE_READ_ONLY);
+assertRo($stdProd['preflight_enforce'] === true && $stdProd['require_maintenance'] === true
+    && $critInfra['rbac_enabled'] === true && $critInfra['servicenow_require_ticket'] === true
+    && $otProd['max_group_hosts'] === 25 && $otProd['preflight_max_poll_age_minutes'] === 10
+    && $roDiag['read_only_mode'] === true,
+    '2.1-3 OperationalProfileService provides standardized development, read_only_diagnostics, standard_production, critical_infrastructure & ot_production profiles');
+
+echo "All v0.28.0 topology, completeness invariant, redundancy hierarchy & operational profile tests passed.\n";

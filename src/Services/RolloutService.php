@@ -87,6 +87,9 @@ final class RolloutService
             'protect_redundant_pairs' => ! array_key_exists('protect_redundant_pairs', $options) || ! empty($options['protect_redundant_pairs']),
         ];
         $plan = TopologyPlannerService::buildPlan($devices, $edges, $planOpts);
+        if (empty($plan['accounting']['complete']) || $plan['accounting']['unplanned_device_ids'] !== [] || $plan['accounting']['duplicate_device_ids'] !== []) {
+            throw new InvalidArgumentException('Refusing to create rolling deployment: generated wave plan is incomplete or contains duplicate devices.');
+        }
 
         $waves = [];
         foreach ($plan['waves'] as $w) {

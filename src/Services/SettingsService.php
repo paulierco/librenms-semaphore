@@ -61,6 +61,8 @@ final class SettingsService
         'ca_bundle',
         'servicenow_url',
         'servicenow_ticket_regex',
+        'profile',
+        'redundant_pairs',
     ];
 
     /**
@@ -70,6 +72,15 @@ final class SettingsService
     public static function hydrateConfig(?array $overrideSettings = null): void
     {
         $saved = $overrideSettings ?? self::loadRawDbSettings();
+        $profile = strtolower(trim((string) ($saved['profile'] ?? config('semaphore.profile', 'custom'))));
+        if ($profile !== '' && $profile !== OperationalProfileService::PROFILE_CUSTOM) {
+            try {
+                foreach (OperationalProfileService::settingsForProfile($profile) as $pk => $pv) {
+                    config(["semaphore.{$pk}" => $pv]);
+                }
+            } catch (InvalidArgumentException) {
+            }
+        }
         if ($saved === []) {
             return;
         }

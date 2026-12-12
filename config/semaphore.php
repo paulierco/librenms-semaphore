@@ -88,4 +88,8 @@ return [
     // Optional Nautobot REST API URL & token for intended configuration & device role enrichment (Section 5).
     'nautobot_url' => rtrim((string) env('SEMAPHORE_NAUTOBOT_URL', ''), '/'),
     'nautobot_token' => (string) env('SEMAPHORE_NAUTOBOT_TOKEN', ''),
+    // Operational safety profile: custom, development, read_only_diagnostics, standard_production, critical_infrastructure, ot_production.
+    'profile' => (string) env('SEMAPHORE_PROFILE', 'custom'),
+    // Explicit administrator-defined redundant pairs for rollout anti-affinity (e.g. "core01:core02,fw-east:fw-west").
+    'redundant_pairs' => (string) env('SEMAPHORE_REDUNDANT_PAIRS', ''),
 ];

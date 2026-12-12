@@ -236,6 +236,20 @@
                         div.textContent = '⚠ ' + w;
                         previewOut.appendChild(div);
                     });
+                    (data.protectedPairs || []).forEach(p => {
+                        const div = document.createElement('div');
+                        div.className = 'text-info';
+                        div.style.fontSize = '11px';
+                        div.textContent = '🛡 Protected pair: ' + p.a_name + ' ↔ ' + p.b_name + ' [' + (p.source || 'discovered') + ', ' + (p.confidence || 'medium') + ' confidence]';
+                        previewOut.appendChild(div);
+                    });
+                    if (data.accounting) {
+                        const acc = document.createElement('div');
+                        acc.className = 'text-muted';
+                        acc.style.fontSize = '11px';
+                        acc.textContent = 'Plan accounting: ' + (data.accounting.planned_device_ids || []).length + '/' + (data.accounting.requested_device_ids || []).length + ' planned · ' + (data.accounting.excluded_device_ids || []).length + ' excluded · ' + (data.accounting.unplanned_device_ids || []).length + ' unplanned';
+                        previewOut.appendChild(acc);
+                    }
                     (data.waves || []).forEach(w => {
                         const row = document.createElement('div');
                         row.style.marginTop = '4px';

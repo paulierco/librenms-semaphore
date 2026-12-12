@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.27.0`)
+## Features (up to `v0.28.0`)
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -102,8 +102,8 @@ Generate the encryption key with `head -c32 /dev/urandom | base64`, start Semaph
 Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
-composer config --global repositories.librenms-semaphore vcs https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.27.0
+composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
+./lnms plugin:add community/librenms-semaphore 0.28.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -169,6 +169,8 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_BACKGROUND_ROLLOUTS` | `true` | Enable persistent background rolling deployment progression via LibreNMS Laravel scheduler (`semaphore:rollout-tick`) |
 | `SEMAPHORE_NAUTOBOT_URL` | Empty | Optional Nautobot base URL for intended configuration, role, and site enrichment |
 | `SEMAPHORE_NAUTOBOT_TOKEN` | Empty | Optional Nautobot REST API token |
+| `SEMAPHORE_PROFILE` | `custom` | Operational safety profile preset: `custom`, `development`, `read_only_diagnostics`, `standard_production`, `critical_infrastructure`, or `ot_production` |
+| `SEMAPHORE_REDUNDANT_PAIRS` | Empty | Explicit administrator-defined redundant pairs for rollout anti-affinity (e.g. `core01:core02,fw-east:fw-west`) |
 
 ## Dynamic Inventory Setup (Optional)
 
