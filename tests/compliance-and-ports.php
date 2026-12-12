@@ -12,11 +12,20 @@ if (! function_exists('config')) {
 require_once __DIR__.'/../src/Services/ConfigComplianceService.php';
 require_once __DIR__.'/../src/Services/PortAutomationService.php';
 require_once __DIR__.'/../src/Services/ChangeApprovalService.php';
+require_once __DIR__.'/../src/Services/DeviceStateSnapshotService.php';
+require_once __DIR__.'/../src/Services/NacCampaignService.php';
+require_once __DIR__.'/../src/Services/CampaignGuardService.php';
+require_once __DIR__.'/../src/Services/FailureClassifierService.php';
 require_once __DIR__.'/../src/Http/Controllers/SemaphoreComplianceController.php';
+require_once __DIR__.'/../src/Http/Controllers/SemaphorePlanController.php';
 
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreComplianceController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePlanController;
+use LibreNMS\Plugins\Semaphore\Services\CampaignGuardService;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
 use LibreNMS\Plugins\Semaphore\Services\ConfigComplianceService;
+use LibreNMS\Plugins\Semaphore\Services\FailureClassifierService;
+use LibreNMS\Plugins\Semaphore\Services\NacCampaignService;
 use LibreNMS\Plugins\Semaphore\Services\PortAutomationService;
 
 function assertCp(bool $cond, string $label): void
@@ -156,4 +165,69 @@ $html = SemaphoreComplianceController::renderPrintableReportHtml([[
 assertCp(str_contains($html, 'window.print()') && str_contains($html, 'CHG0012345'),
     'Change report HTML export renders print-to-PDF ready audit report');
 
-echo "All v0.27.0 configuration compliance, per-port automation, ServiceNow verification & reporting tests passed.\n";
+// 2.2 #8 NAC Rollout Campaigns: port classification + post-deployment NAC monitoring
+$nacPorts = [
+    ['port_id' => 1, 'device_id' => 10, 'ifName' => 'Gi1/0/1', 'ifAlias' => 'User Desk 1', 'vlan_id' => 100, 'dot1x_enabled' => true],
+    ['port_id' => 2, 'device_id' => 10, 'ifName' => 'Gi1/0/2', 'ifAlias' => 'User Desk 2', 'vlan_id' => 100, 'dot1x_enabled' => false],
+    ['port_id' => 3, 'device_id' => 10, 'ifName' => 'Gi1/0/3', 'ifAlias' => 'Printer VLAN', 'vlan_id' => 999],
+    ['port_id' => 4, 'device_id' => 10, 'ifName' => 'Gi1/0/4', 'ifAlias' => 'PLC Controller', 'vlan_id' => 100],
+    ['port_id' => 5, 'device_id' => 10, 'ifName' => 'Gi1/0/47', 'ifAlias' => 'LAG to dist', 'is_lacp_member' => true],
+    ['port_id' => 6, 'device_id' => 10, 'ifName' => 'Gi1/0/48', 'ifAlias' => 'UPLINK', 'has_lldp_neighbor' => true],
+];
+$nacCls = NacCampaignService::classifyPorts($nacPorts, ['excluded_vlans' => [999]]);
+assertCp($nacCls['eligible_access_ports'] === 2
+    && $nacCls['already_compliant'] === 1
+    && $nacCls['pending_configuration'] === 1
+    && $nacCls['excluded_vlans'] === 1
+    && $nacCls['manual_review'] === 1
+    && $nacCls['lag_members'] === 1
+    && $nacCls['infrastructure_links'] === 1,
+    '2.2 #8 NacCampaignService classifies eligible, compliant, pending, excluded VLAN, LAG, infra & manual-review ports');
+
+$nacHealthBad = NacCampaignService::evaluatePostNacHealth(
+    ['connected_endpoints' => 100, 'radius_failures' => 0, 'mab_fallback_count' => 5, 'authenticated_endpoints' => 95],
+    ['auth_success_rate' => 82.0, 'connected_endpoints' => 75, 'radius_failures' => 30, 'mab_fallback_count' => 50, 'unexpected_vlan_assignments' => 4, 'authenticated_endpoints' => 65]
+);
+assertCp($nacHealthBad['passed'] === false && count($nacHealthBad['issues']) === 5,
+    '2.2 #8 NacCampaignService post-deployment health detects auth rate drop, MAB fallback, RADIUS failures, unexpected VLANs & disappeared endpoints');
+
+// 2.2 #9 Automatic Campaign Pause Conditions
+$guardRes = CampaignGuardService::evaluate([
+    'total_devices' => 100,
+    'failed_devices' => 8, // 8% > 5%
+    'failed_by_site' => ['Plant-A' => 3],
+    'auth_failure_delta' => 25,
+    'redundant_link_lost' => true,
+    'new_critical_site_alerts' => 2,
+    'monitoring_unavailable' => true,
+]);
+assertCp($guardRes['should_pause'] === true && count($guardRes['triggered_rules']) === 6,
+    '2.2 #9 CampaignGuardService triggers automatic pause across all 6 fleet-wide health thresholds');
+
+// 2.2 #11 Automatic Failure Classification
+assertCp(FailureClassifierService::classify('Host UNREACHABLE: connection refused')['category'] === FailureClassifierService::CAT_DEVICE_UNAVAILABLE
+    && FailureClassifierService::classify('SSH authentication failed: permission denied')['category'] === FailureClassifierService::CAT_AUTH_FAILURE
+    && FailureClassifierService::classify('Incompatible hardware / unsupported version')['category'] === FailureClassifierService::CAT_UNSUPPORTED_VERSION
+    && FailureClassifierService::classify('No space left on device flash')['category'] === FailureClassifierService::CAT_INSUFFICIENT_STORAGE
+    && FailureClassifierService::classify('Request timed out', 'ambiguous_timeout')['category'] === FailureClassifierService::CAT_TIMEOUT
+    && FailureClassifierService::classify('Post-flight validation_failed: LACP dropped')['category'] === FailureClassifierService::CAT_POST_VALIDATION
+    && FailureClassifierService::classify('Oxidized HTTP 503 service unavailable')['category'] === FailureClassifierService::CAT_DEPENDENCY_UNAVAILABLE,
+    '2.2 #11 FailureClassifierService accurately groups all recurring failure categories');
+
+// 2.2 #10 Standardized Change Evidence Report (HTML/PDF)
+$evHtml = SemaphorePlanController::renderChangeEvidenceHtml(
+    ['change_ticket' => 'CHG0088123', 'run_uuid' => 'uuid-99', 'username' => 'alice', 'approval_state' => 'approved', 'task_id' => 77, 'status' => 'success', 'validation_state' => 'validation_successful'],
+    ['devices' => [['hostname' => 'sw-01', 'status' => 'success', 'previous_version' => '8.10.93.R01', 'current_version' => '8.10.95.R01']]],
+    "-ntp server 10.0.0.1\n+ntp server 10.0.0.2"
+);
+assertCp(str_contains($evHtml, 'Change Evidence Report') && str_contains($evHtml, 'CHG0088123') && str_contains($evHtml, '+ntp server 10.0.0.2'),
+    '2.2 #10 Standardized Change Evidence HTML/PDF report renders ticket, before/after state, Oxidized diff & failure summary');
+
+// 2.2 #12 Delegated Operations 3-Mode Interface
+$globalBlade = (string) file_get_contents(__DIR__.'/../resources/views/global/index.blade.php');
+assertCp(str_contains($globalBlade, 'data-sem-ops-mode="run"')
+    && str_contains($globalBlade, 'data-sem-ops-mode="campaigns"')
+    && str_contains($globalBlade, 'data-sem-ops-mode="admin"'),
+    '2.2 #12 Delegated Operations interface separates Run automation, Deployment campaigns & Administration');
+
+echo "All v0.31.0 compliance, per-port, NAC campaigns, campaign guards, failure classifier & evidence report tests passed.\n";

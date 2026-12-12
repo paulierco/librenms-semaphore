@@ -185,6 +185,11 @@ Route::middleware(['web', 'auth'])->group(function (): void {
         ->name('semaphore.plans.verify');
     Route::get('/plugin/semaphore/firmware/campaigns', [SemaphorePlanController::class, 'campaigns'])
         ->name('semaphore.firmware.campaigns');
+    Route::get('/plugin/semaphore/nac/campaign', [SemaphorePlanController::class, 'nacCampaign'])
+        ->name('semaphore.nac.campaign');
+    Route::get('/plugin/semaphore/tasks/{task}/evidence-report', [SemaphorePlanController::class, 'evidenceReport'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.evidence_report');
 
     Route::post('/plugin/semaphore/maintenance/{schedule}/end', [SemaphoreTaskController::class, 'endMaintenance'])
         ->whereNumber('schedule')

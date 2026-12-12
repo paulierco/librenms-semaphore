@@ -323,25 +323,57 @@
     {{-- Recent Jobs & Schedules --}}
     @if($apiReachable)
     <div class="sem-card">
-        <div class="sem-head" style="margin-bottom:4px">
+        <div class="sem-head" style="margin-bottom:8px">
             <div>
-                <h4 style="margin:0;font-size:14px;font-weight:650">Project Jobs &amp; Schedules</h4>
-                <div class="sem-sub">Latest Semaphore tasks and cron schedules for this project</div>
+                <h4 style="margin:0;font-size:14px;font-weight:650">Operations &amp; Campaigns</h4>
+                <div class="sem-sub">Delegated workspace: switch between everyday automation, fleet campaigns, and administration</div>
             </div>
-            <div class="sem-tabs" role="tablist">
-                <button type="button" role="tab" aria-selected="true" data-sem-history-tab="all">Recent jobs (<span data-sem-count-all>{{ count($recentTasks) }}</span>)</button>
-                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="rollouts">Rolling deployments ({{ count($rollouts ?? []) }})</button>
-                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="firmware">Firmware compliance ({{ number_format((float) ($firmwareReport['compliancePercent'] ?? 0), 0) }}%)</button>
-                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="approvals">Approvals ({{ count(array_filter($approvals ?? [], static fn ($a) => ($a['status'] ?? '') === 'pending')) }})</button>
-                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
-                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="events">Activity ({{ count($events ?? []) }})</button>
+            <div class="btn-group btn-group-xs" role="group" aria-label="Workspace mode" data-sem-ops-mode-bar>
+                <button type="button" class="btn btn-primary" data-sem-ops-mode="run">Run automation</button>
+                <button type="button" class="btn btn-default" data-sem-ops-mode="campaigns">Deployment campaigns</button>
                 @if(!empty($canManage))
-                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="manage-templates">Manage templates ({{ count($templates) }})</button>
+                    <button type="button" class="btn btn-default" data-sem-ops-mode="admin">Administration</button>
                 @endif
-                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="project-info">Project info</button>
+            </div>
+        </div>
+        <div class="sem-head" style="margin-bottom:4px">
+            <div class="sem-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-sem-history-tab="all" data-sem-tab-group="run">Recent jobs (<span data-sem-count-all>{{ count($recentTasks) }}</span>)</button>
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="rollouts" data-sem-tab-group="campaigns">Rolling deployments ({{ count($rollouts ?? []) }})</button>
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="firmware" data-sem-tab-group="campaigns">Firmware compliance ({{ number_format((float) ($firmwareReport['compliancePercent'] ?? 0), 0) }}%)</button>
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="approvals" data-sem-tab-group="campaigns">Approvals ({{ count(array_filter($approvals ?? [], static fn ($a) => ($a['status'] ?? '') === 'pending')) }})</button>
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules" data-sem-tab-group="run">Schedules ({{ count($schedules) }})</button>
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="events" data-sem-tab-group="run">Activity ({{ count($events ?? []) }})</button>
+                @if(!empty($canManage))
+                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="manage-templates" data-sem-tab-group="admin">Manage templates ({{ count($templates) }})</button>
+                @endif
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="project-info" data-sem-tab-group="admin">Project info</button>
                 <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history"><i class="fa fa-refresh"></i></button>
             </div>
         </div>
+        <script>
+        (function(){
+            const bar = document.querySelector('[data-sem-ops-mode-bar]');
+            if (!bar) return;
+            const applyMode = (mode) => {
+                bar.querySelectorAll('[data-sem-ops-mode]').forEach(b => {
+                    const active = b.dataset.semOpsMode === mode;
+                    b.classList.toggle('btn-primary', active);
+                    b.classList.toggle('btn-default', !active);
+                });
+                let firstVisible = null;
+                document.querySelectorAll('[data-sem-tab-group]').forEach(tab => {
+                    const show = tab.dataset.semTabGroup === mode;
+                    tab.hidden = !show;
+                    if (show && !firstVisible) firstVisible = tab;
+                });
+                if (firstVisible) firstVisible.click();
+            };
+            bar.querySelectorAll('[data-sem-ops-mode]').forEach(btn => {
+                btn.addEventListener('click', () => applyMode(btn.dataset.semOpsMode));
+            });
+        })();
+        </script>
 
         <div class="sem-filter-bar" data-sem-history-filters>
             <div class="btn-group btn-group-xs" role="group" aria-label="Filter jobs by status">

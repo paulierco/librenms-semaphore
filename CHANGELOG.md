@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.31.0
+
+### NAC Rollout Campaigns, Campaign Auto-Pause Guards, Change Evidence Reports, Failure Classification & Delegated Operations
+- **NAC Rollout Campaigns (2.2 #8):** Added `NacCampaignService` (`GET /plugin/semaphore/nac/campaign`) classifying fleet ports into `eligible_access_ports`, `already_compliant`, `pending_configuration`, `excluded_vlans`, `lag_members`, `infrastructure_links`, and `manual_review`, plus `evaluatePostNacHealth()` monitoring authentication success rate, MAB fallback, RADIUS failures, unexpected VLANs, and disappeared endpoints.
+- **Automatic Campaign Pause Conditions (2.2 #9):** Added `CampaignGuardService` evaluating configurable campaign thresholds (>5% failure rate, multiple failures at the same site, auth failure spike, lost redundant link, critical site alert, or unavailable monitoring data).
+- **Standardized Change Evidence Report (2.2 #10):** Added `GET /plugin/semaphore/tasks/{task}/evidence-report` rendering a printable HTML/PDF audit report with change reference, engineer/approval, before/after state, Oxidized config diffs, failure classification summary, timeline, and recovery actions.
+- **Automatic Failure Classification (2.2 #11):** Added `FailureClassifierService` grouping recurring failures across 8 actionable categories (`device_unavailable`, `authentication_failure`, `unsupported_version`, `insufficient_storage`, `unexpected_configuration`, `timeout`, `post_validation_failure`, `dependency_unavailable`).
+- **Delegated Operations Interface (2.2 #12):** Added a 3-mode workspace switcher in `resources/views/global/index.blade.php` cleanly separating **Run automation**, **Deployment campaigns**, and **Administration**.
+
 ## v0.30.0
 
 ### Immutable Execution Plans & Firmware Campaign Management

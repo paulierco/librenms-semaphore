@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.30.0`)
+## Features (up to `v0.31.0`)
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -103,7 +103,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.30.0
+./lnms plugin:add community/librenms-semaphore 0.31.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
