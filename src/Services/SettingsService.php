@@ -398,6 +398,70 @@ final class SettingsService
         return $metadata;
     }
 
+    /** @return list<array{project_id:int,project_name:string,id:int,name:string,playbook:string}> */
+    private function availableTemplates(): array
+    {
+        $configuredIds = SemaphorePolicy::configuredProjectIds();
+        $isAuto = SemaphorePolicy::isAutoProjects();
+        try {
+            $client = app(SemaphoreClient::class);
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $projects = [];
+        foreach ($configuredIds as $projectId) {
+            $projects[$projectId] = "Project #{$projectId}";
+        }
+        try {
+            $rows = $client->get('projects');
+            foreach ($rows as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+                $projectId = (int) ($row['id'] ?? 0);
+                if ($projectId <= 0) {
+                    continue;
+                }
+                if (! $isAuto && ! in_array($projectId, $configuredIds, true)) {
+                    continue;
+                }
+                $projects[$projectId] = trim((string) ($row['name'] ?? '')) ?: "Project #{$projectId}";
+            }
+        } catch (\Throwable) {
+            // Fall back to configured project IDs below.
+        }
+
+        $templates = [];
+        foreach ($projects as $projectId => $projectName) {
+            try {
+                $rows = $client->get("project/{$projectId}/templates");
+            } catch (\Throwable) {
+                continue;
+            }
+            foreach ($rows as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+                $templateId = (int) ($row['id'] ?? 0);
+                if ($templateId <= 0) {
+                    continue;
+                }
+                $templates[] = [
+                    'project_id' => $projectId,
+                    'project_name' => $projectName,
+                    'id' => $templateId,
+                    'name' => trim((string) ($row['name'] ?? '')) ?: "Template #{$templateId}",
+                    'playbook' => trim((string) ($row['playbook'] ?? '')),
+                ];
+            }
+        }
+        usort($templates, static fn (array $a, array $b): int => [$a['project_id'], strtolower($a['name']), $a['id']]
+            <=> [$b['project_id'], strtolower($b['name']), $b['id']]);
+
+        return $templates;
+    }
+
     public function viewData(): array
     {
         $dbSettings = self::loadRawDbSettings();
@@ -448,6 +512,7 @@ final class SettingsService
             'tokenSource' => $hasDbToken ? 'database (encrypted)' : ($hasEnvToken ? '.env' : 'not set'),
             'templatePolicies' => $templatePolicies,
             'templatePolicyMeta' => $this->templateMetadataForPolicies($templatePolicies),
+            'availableTemplates' => $this->availableTemplates(),
             'rbacRoles' => app(AutomationRbacService::class)->all(),
         ];
     }

@@ -38,10 +38,21 @@ checkPolicyLabels(
     'SettingsService resolves Semaphore template names/playbooks for policy rows'
 );
 checkPolicyLabels(
+    str_contains($settingsSrc, 'function availableTemplates')
+        && str_contains($settingsSrc, "'availableTemplates' => \$this->availableTemplates()"),
+    'SettingsService loads selectable Semaphore templates for the policy form'
+);
+checkPolicyLabels(
     str_contains($settingsBlade, '$policyMeta = is_array($templatePolicyMeta ?? null)')
         && str_contains($settingsBlade, "\$polMeta['name']")
         && str_contains($settingsBlade, "\$polMeta['playbook']"),
     'Template Policies settings table displays template name and playbook next to ID'
 );
+checkPolicyLabels(
+    str_contains($settingsBlade, 'data-sem-pol-template-select')
+        && str_contains($settingsBlade, 'Project #{{ $ptpl[\'project_id\'] }} · #{{ $ptpl[\'id\'] }}')
+        && str_contains($settingsBlade, 'syncPolicyTemplateSelection'),
+    'Template policy form provides a Semaphore template selector with project/ID/name/playbook'
+);
 
-echo "All policy template label and visibility tests passed.\n";
+echo "All policy template label and selector tests passed.\n";
