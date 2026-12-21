@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.35.0
+
+### P3 Performance, Device Tab Focus, Accessibility, Dark Mode & Governance Docs (Resolves #21, #26, #27, #28, #29, #31, #32)
+- **Live Log Cache Bounding (#21):** `TaskService::taskWithOutput()` caps cached output arrays (`max($cap * 2, 10000)` lines) and coalesces active task polls for 2s to prevent Redis/DB bloat on large Ansible runs.
+- **Shared Device-Tab Styling & Dark Mode (#26):** Added `.dark .sem-pill-err` and `.sem-members-box` styles to `device/tabs/semaphore.blade.php` so pre-flight reports and error pills render cleanly in light and dark modes.
+- **Focused Device Automation Tab (#27):** Moved the `Project info` sub-tab behind `@if($canManage)` so non-admin engineers see a focused device automation view without project-wide administration clutter.
+- **Accessibility Improvements (#28):** Added `aria-label` and `aria-controls` on the device tablist, moved the refresh icon button out of `role="tablist"` with `aria-label`, added `aria-label` on the history search input, and linked generated survey `<label for>` to `<input id>` elements.
+- **Governance & Permission Documentation (#32):** Added `SECURITY.md`, `CONTRIBUTING.md`, and a Permission Matrix table in `README.md`.
+- **Tracking & Roadmap Notes (#29, #31):** Documented follow-up testing/PHPUnit roadmap and confirmed all P0–P3 hardening milestones are released and covered by regression suites.
+
 ## v0.34.0
 
 ### P2 Device Scoping, Injection Defense, Lock/Calendar Fail-Closed, Migrations, UX & CI Hardening (Resolves #9, #10, #16, #17, #18, #20, #23, #24, #25, #30)

@@ -163,7 +163,9 @@
             wrap.className = 'form-group';
             wrap.style.marginBottom = '0';
 
+            const fieldId = 'sem-survey-' + String(sv.name || '').replace(/[^a-zA-Z0-9_-]/g, '_');
             const label = document.createElement('label');
+            label.setAttribute('for', fieldId);
             label.style.display = 'block';
             label.style.fontSize = '11px';
             label.textContent = (sv.title || sv.name) + (sv.required ? ' *' : '');
@@ -193,6 +195,8 @@
                 input.placeholder = sv.description || sv.name;
                 input.style.width = '185px';
             }
+            input.id = fieldId;
+            if (sv.description) input.setAttribute('aria-label', (sv.title || sv.name) + ': ' + sv.description);
             input.setAttribute('data-sem-survey-field', sv.name);
             input.required = !!sv.required;
             wrap.appendChild(input);

@@ -2,7 +2,17 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.34.0`)
+## Features (up to `v0.35.0`)
+
+### Permission & Authorization Matrix
+| Action | Read-Only (`device.view`) | Engineer (`device.update`) | Approver (RBAC) | Admin (`plugin.admin`) |
+| --- | --- | --- | --- | --- |
+| View scoped tasks, logs, history & reports | ✓ (authorized devices) | ✓ (authorized devices) | ✓ (authorized devices) | ✓ (all) |
+| View Oxidized diffs in diff / evidence endpoints | Requires `configBackupView` | Requires `configBackupView` | Requires `configBackupView` | ✓ (redacted) |
+| Run playbooks / create rollouts | — | ✓ (authorized devices, RBAC/ticket/approval checks) | ✓ | ✓ |
+| Approve / reject change requests & rollout waves | — | — | ✓ (no self-approval) | ✓ (no self-approval) |
+| Manage Semaphore projects, users, tokens, backups | — | — | — | ✓ (`manage_project`/`manage_users` default `false`) |
+| Read-only mode (`SEMAPHORE_READ_ONLY_MODE=true`) | Read-only | Read-only (`pause`/`abort` only) | Read-only (`pause`/`abort` only) | Read-only (`pause`/`abort` only) |
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -103,7 +113,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.34.0
+./lnms plugin:add community/librenms-semaphore 0.35.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear

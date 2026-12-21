@@ -90,6 +90,8 @@
         .sem-pill-ok { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#eaf6ed; color:#18773b; }
         .dark .sem-pill-ok { background:#353a41; color:#62c462; }
         .sem-pill-err { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#fdecea; color:#b42318; }
+        .dark .sem-pill-err { background:#452325; color:#f98e8b; }
+        .sem-members-box { margin-top:10px; padding:10px 12px; border-radius:7px; border:1px solid var(--sem-border); background:var(--sem-stripe); font-size:12px; }
         .sem-tpl-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:10px; }
         .sem-tpl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; margin-bottom:14px; }
         .sem-tpl-card { border:1px solid var(--sem-border); background:var(--sem-stripe); border-radius:8px; padding:11px 13px; display:flex; flex-direction:column; justify-content:space-between; gap:8px; transition:border-color .12s ease, background-color .12s ease; }
@@ -448,16 +450,18 @@
                     <h4 style="margin:0;font-size:14px;font-weight:650">Activity &amp; Schedules</h4>
                     <div class="sem-sub">Inspect job logs, re-run past jobs, or manage Semaphore schedules</div>
                 </div>
-                <div class="sem-tabs" role="tablist">
-                    <button type="button" role="tab" aria-selected="true" data-sem-history-tab="device">This device (<span data-sem-count-device>{{ count($deviceTasks) }}</span>)</button>
-                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="all">All recent jobs (<span data-sem-count-all>{{ count($allTasks) }}</span>)</button>
-                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
-                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="events">Activity ({{ count($events) }})</button>
-                    @if($canManage)
-                        <button type="button" role="tab" aria-selected="false" data-sem-history-tab="manage-templates">Manage templates ({{ count($templates) }})</button>
-                    @endif
-                    <button type="button" role="tab" aria-selected="false" data-sem-history-tab="project-info">Project info</button>
-                    <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history"><i class="fa fa-refresh"></i></button>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <div class="sem-tabs" role="tablist" aria-label="Automation history sections">
+                        <button type="button" role="tab" aria-selected="true" aria-controls="sem-pane-device" data-sem-history-tab="device">This device (<span data-sem-count-device>{{ count($deviceTasks) }}</span>)</button>
+                        <button type="button" role="tab" aria-selected="false" aria-controls="sem-pane-all" data-sem-history-tab="all">All recent jobs (<span data-sem-count-all>{{ count($allTasks) }}</span>)</button>
+                        <button type="button" role="tab" aria-selected="false" aria-controls="sem-pane-schedules" data-sem-history-tab="schedules">Schedules ({{ count($schedules) }})</button>
+                        <button type="button" role="tab" aria-selected="false" aria-controls="sem-pane-events" data-sem-history-tab="events">Activity ({{ count($events) }})</button>
+                        @if($canManage)
+                            <button type="button" role="tab" aria-selected="false" aria-controls="sem-pane-manage-templates" data-sem-history-tab="manage-templates">Manage templates ({{ count($templates) }})</button>
+                            <button type="button" role="tab" aria-selected="false" aria-controls="sem-pane-project-info" data-sem-history-tab="project-info">Project info</button>
+                        @endif
+                    </div>
+                    <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history" aria-label="Refresh job history"><i class="fa fa-refresh" aria-hidden="true"></i></button>
                 </div>
             </div>
 
@@ -468,7 +472,7 @@
                     <button type="button" class="btn btn-default" data-sem-status-filter="success">Success</button>
                     <button type="button" class="btn btn-default" data-sem-status-filter="failed">Failed</button>
                 </div>
-                <input type="search" class="form-control input-sm" data-sem-history-search placeholder="Filter jobs by template, limit, or message…" style="width:260px">
+                <input type="search" class="form-control input-sm" data-sem-history-search aria-label="Filter jobs by template, limit, or message" placeholder="Filter jobs by template, limit, or message…" style="width:260px">
             </div>
 
             @foreach(['device' => $deviceTasks, 'all' => $allTasks] as $tabKey => $rows)

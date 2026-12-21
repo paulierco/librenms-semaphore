@@ -447,12 +447,15 @@ final class TaskService
             $terminal = SemaphorePolicy::isTerminalStatus((string) $task['status']);
 
             if (class_exists(Cache::class)) {
-                // Terminal tasks are immutable (buffer 120s); active tasks coalesce rapid polls for 1s.
+                // Terminal tasks are immutable (buffer 120s); active tasks coalesce rapid polls for 2s.
+                // Cap cached output lines to prevent Redis/DB cache bloat on very large Ansible runs (#21).
+                $maxCachedLines = max($cap * 2, 10000);
+                $cacheLines = count($rawOutput) > $maxCachedLines ? array_slice($rawOutput, -$maxCachedLines) : $rawOutput;
                 Cache::put($cacheKey, [
                     'task' => $task,
-                    'rawOutput' => $rawOutput,
+                    'rawOutput' => $cacheLines,
                     'terminal' => $terminal,
-                ], $terminal ? 120 : 1);
+                ], $terminal ? 120 : 2);
             }
         }
 
