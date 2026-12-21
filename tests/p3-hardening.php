@@ -37,7 +37,7 @@ $check(str_contains($devTab, '.sem-members-box {'), '#26 device tab defines .sem
 $check(str_contains($devTab, 'aria-label="Automation history sections"'), '#28 tablist has aria-label');
 $check(str_contains($devTab, 'aria-controls="sem-pane-device"'), '#28 tabs have aria-controls');
 $check(str_contains($devTab, 'aria-label="Refresh job history"'), '#28 refresh icon button has aria-label');
-$check(str_contains($devTab, 'aria-label="Filter jobs by template, limit, or message"'), '#28 history search input has aria-label');
+$check(str_contains($devTab, 'aria-label="Filter jobs"'), '#28 history search input has aria-label');
 
 // #27: Project info button inside @if($canManage)
 $managePos = strpos($devTab, '@if($canManage)');
