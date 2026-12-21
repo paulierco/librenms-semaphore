@@ -536,6 +536,8 @@ final class RolloutService
             dryRun: false,
             note: "Rollback of rollout #{$rolloutId} ({$wave['label']})",
             scopeLabel: "rollout #{$rolloutId} rollback",
+            changeTicket: isset($cfg['change_ticket']) && is_string($cfg['change_ticket']) && trim($cfg['change_ticket']) !== '' ? trim($cfg['change_ticket']) : null,
+            approvalId: ! empty($cfg['approval_id']) ? (int) $cfg['approval_id'] : null,
             idempotencyKey: "rollout-{$rolloutId}-wave-{$idx}-rollback-{$rbAttempt}",
         ));
 
@@ -626,6 +628,46 @@ final class RolloutService
         $attempt = max(1, (int) ($wave['attempts'] ?? 1));
         $effectiveUserId = $actorUserId > 0 ? $actorUserId : (int) $claimed['user_id'];
 
+        // Re-check that the acting user still exists, is enabled, and retains update permission on wave devices (v0.37.0).
+        if ($effectiveUserId > 0 && class_exists(\App\Models\User::class) && class_exists(TaskAuthorizationService::class)) {
+            try {
+                $owner = \App\Models\User::query()->find($effectiveUserId);
+                if ($owner === null || (isset($owner->enabled) && ! (bool) $owner->enabled)) {
+                    $waves[$idx]['status'] = 'pending';
+                    $waves[$idx]['error'] = 'Rollout owner account is disabled or deleted.';
+
+                    return $this->store->update((int) $claimed['id'], [
+                        'status' => 'paused',
+                        'current_wave' => $idx,
+                        'pause_reason' => substr("Paused {$wave['label']}: rollout owner account is disabled or deleted.", 0, 255),
+                        'waves' => $waves,
+                    ]) ?? $claimed;
+                }
+                $authz = new TaskAuthorizationService($this->runs);
+                if (! $authz->isGlobalAdmin($owner) && ! $authz->userAllowsAllDeviceIds($owner, $wave['device_ids'], 'update')) {
+                    $waves[$idx]['status'] = 'pending';
+                    $waves[$idx]['error'] = 'Rollout owner no longer has update permission on all wave devices.';
+
+                    return $this->store->update((int) $claimed['id'], [
+                        'status' => 'paused',
+                        'current_wave' => $idx,
+                        'pause_reason' => substr("Paused {$wave['label']}: owner lacks update permission on wave devices.", 0, 255),
+                        'waves' => $waves,
+                    ]) ?? $claimed;
+                }
+            } catch (\Throwable $e) {
+                $waves[$idx]['status'] = 'pending';
+                $waves[$idx]['error'] = 'Owner permission re-check failed (failing closed): '.$e->getMessage();
+
+                return $this->store->update((int) $claimed['id'], [
+                    'status' => 'paused',
+                    'current_wave' => $idx,
+                    'pause_reason' => substr("Paused {$wave['label']}: owner permission re-check unavailable.", 0, 255),
+                    'waves' => $waves,
+                ]) ?? $claimed;
+            }
+        }
+
         // Route wave execution through the unified ExecutionOrchestrator (2.5) for full safety guarantees.
         $calCheck = $this->checkWaveSiteCalendars($claimed, $wave);
         if (! $calCheck['allowed']) {
@@ -652,6 +694,8 @@ final class RolloutService
             dryRun: $dryRun,
             note: "Rollout #{$claimed['id']} — {$wave['label']}",
             scopeLabel: "rollout #{$claimed['id']} {$wave['label']}",
+            changeTicket: isset($cfg['change_ticket']) && is_string($cfg['change_ticket']) && trim($cfg['change_ticket']) !== '' ? trim($cfg['change_ticket']) : null,
+            approvalId: ! empty($cfg['approval_id']) ? (int) $cfg['approval_id'] : null,
             idempotencyKey: "rollout-{$claimed['id']}-wave-{$idx}-try-{$attempt}",
         ));
 

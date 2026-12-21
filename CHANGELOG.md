@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.37.0
+
+### Phase 1: Rollout Approvals, Change Tickets & Live Owner Permission Re-Checks
+- **Rollout Approval & Ticket Columns:** Added migration `2026_12_08_000016_add_approval_ticket_to_semaphore_rollouts.php` adding nullable `approval_id`, `change_ticket`, and `plan_hash` columns.
+- **Propagate Tickets & Approvals to Waves:** `RolloutService::launchWave()` and `triggerRollback()` now pass `change_ticket` and `approval_id` from rollout configuration into `ExecutionRequest`.
+- **Live Owner Permission Re-Check:** Before launching each wave, `RolloutService::launchWave()` verifies the owner account still exists, is enabled, and retains `device.update` on every device in the wave (failing closed and pausing the rollout if revoked or unavailable).
+
 ## v0.36.0
 
 ### Security Model Hardening: `--limit` Enforcement, Bound Approvals, `testConnection` SSRF Fix, Live ServiceNow Gate & HTTP Client Hardening
