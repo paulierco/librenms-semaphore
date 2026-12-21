@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.32.0`)
+## Features (up to `v0.33.0`)
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -66,7 +66,7 @@ Available to read-write/admin users (toggleable via `SEMAPHORE_MANAGE_PROJECT` /
   - **Pre-flight & Post-flight Health Validation:** Captures LibreNMS device snapshots before execution, optionally hard-blocks on failed/unavailable pre-flight checks (`SEMAPHORE_PREFLIGHT_ENFORCE=true`), and validates post-flight device health after completion.
   - **Topology-Aware Rolling Deployments:** Leaf-first canary waves with redundant-pair anti-affinity, atomic wave claiming, soak timers, explicit retry/skip/abort transitions, and asynchronous validated rollbacks.
   - **Offline Firmware Compliance Matrix:** Air-gap-ready JSON/CSV import of approved firmware versions and CVEs with vendor-aware version comparators (Alcatel-Lucent AOS `.R01`/`.R02`, Cisco IOS/IOS-XE/NX-OS, FortiOS, Aruba AOS-CX, MikroTik RouterOS) and deterministic model specificity matching.
-  - **Granular RBAC, Change Approval & Safety Guardrails:** Optional template allowlist (`SEMAPHORE_ALLOWED_TEMPLATES`), Granular Automation RBAC (`SEMAPHORE_RBAC_ENABLED`), ServiceNow change-ticket enforcement (`SEMAPHORE_SERVICENOW_REQUIRE_TICKET`), emergency read-only mode (`SEMAPHORE_READ_ONLY_MODE`), typed confirmation prompt for disruptive/upgrade keywords (bypassed in Dry run **only** for templates explicitly listed in `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES`), sensitive log redaction (`SEMAPHORE_REDACT_LOGS`), CSRF protection, strict host/input validation, zero shell execution in PHP, and zero secret exposure.
+  - **Granular RBAC, Change Approval & Safety Guardrails:** Optional template allowlist (`SEMAPHORE_ALLOWED_TEMPLATES`), Granular Automation RBAC (`SEMAPHORE_RBAC_ENABLED`), ServiceNow change-ticket enforcement (`SEMAPHORE_SERVICENOW_REQUIRE_TICKET`), emergency read-only mode (`SEMAPHORE_READ_ONLY_MODE`), typed confirmation prompt for disruptive/upgrade keywords (bypassed in Dry run **only** for templates explicitly listed in `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES`), best-effort sensitive log redaction (`SEMAPHORE_REDACT_LOGS`, including stateful PEM key blocks and common vendor CLI secret syntax), CSRF protection, strict host/input validation, and no shell execution in PHP.
 - **Audit Logging:** Every job trigger, stop, rediscovery, schedule change, resource CRUD action, and settings update is recorded in LibreNMS **Eventlog** and tagged in Semaphore task messages (`[LibreNMS:<username>]`).
 
 ## Quick Start: Install Semaphore UI (Docker)
@@ -103,7 +103,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.32.0
+./lnms plugin:add community/librenms-semaphore 0.33.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear

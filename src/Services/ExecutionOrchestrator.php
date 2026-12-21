@@ -65,6 +65,20 @@ final class ExecutionOrchestrator
      */
     public function execute(ExecutionRequest $req): array
     {
+        // Global emergency read-only mode blocks ALL task triggers, rollout waves, port actions, and retries (#8).
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return [
+                'task' => null,
+                'maintId' => null,
+                'runUuid' => null,
+                'idempotentReplay' => false,
+                'errorResponse' => response()->json([
+                    'ok' => false,
+                    'error' => 'Semaphore plugin is currently in emergency Read-Only Mode. Execution is disabled.',
+                ], 423),
+            ];
+        }
+
         $paramsHash = self::computeParamsHash($req);
 
         // 0. Server-side Policy, Granular RBAC (#4), ServiceNow Ticket (#4) & Change Approval (#3) gates.

@@ -64,7 +64,8 @@ final class SemaphoreServiceProvider extends ServiceProvider
                     $schedule = $this->app->make(Schedule::class);
                     $schedule->command('semaphore:rollout-tick')
                         ->everyMinute()
-                        ->withoutOverlapping(5);
+                        ->withoutOverlapping(5)
+                        ->onOneServer();
                 } catch (\Throwable) {
                 }
             });

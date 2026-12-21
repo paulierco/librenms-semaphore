@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.33.0
+
+### P1 Core Correctness, Secret Redaction, Read-Only Mode & Rollout/Lock Reliability (Resolves #8, #11, #12, #13, #14, #15, #19, #22)
+- **Fix Empty Task Output Across All Consumers (#19):** `TaskService::taskWithOutput()` now returns the joined plain-text `'output'` key alongside `'lines'`, fixing structured results, retry-failed, compliance audit ingest, incident evidence bundles, and HTML/PDF evidence reports.
+- **Stateful PEM & Vendor CLI Secret Redaction (#11):** Added `SemaphorePolicy::redactSensitiveLine()` to redact multi-line PEM private key blocks across streamed lines and extended `redactSensitiveOutput()` with Cisco/Arista/Junos/FortiOS/RouterOS CLI patterns (`enable secret`, `snmp-server community`, `username ... secret`, `encrypted-password`, `set password`). Removed the overbroad "zero secret exposure" claim from `README.md`.
+- **Centralized Emergency Read-Only Mode (#8):** Added `read_only_mode` guard to `ExecutionOrchestrator::execute()`, `SemaphoreManageController`, and `SemaphoreRolloutController` (permitting only `pause` and `abort` during an incident freeze).
+- **Approval Voting Race & AI Proposal Key Mismatch (#12):** Wrapped `ChangeApprovalService::approve()` and `reject()` in `DB::transaction()` + `lockForUpdate()` with conditional `WHERE status='pending'`, and fixed `SemaphoreEcosystemController` to pass `requester_user_id`, `requester_username`, `risk_level`, `target_summary`, and `payload`.
+- **Rollout Lock Release & Scheduler Concurrency (#13, #14):** `RolloutService::advance()` now marks wave/rollback runs terminal and releases `DeviceLockService` leases immediately upon completion. `RolloutStore::claimWaveTransition()` refuses to overwrite `paused`/`aborted`/`completed` rollouts, added `updateIfActive()`, increased orphan `submitting` timeout to 300s, and added `->onOneServer()` to `semaphore:rollout-tick`.
+- **Fresh-Poll Rollout Validation (#15):** `RolloutService::runWavePostflight()` now selects `last_polled`, and `DeviceStateSnapshotService::compareSnapshots()` fails closed when a device from the before-snapshot is missing from the after-snapshot.
+- **Template Editor Data-Loss Fixes (#22):** `task-script.blade.php` now resets the form before editing, reads `tpl.allowBranch`, tracks override flags, and preserves `enum` survey variables with `description` and `values`.
+
 ## v0.32.0
 
 ### P0 Security & Authorization Hardening (Resolves #1 – #7)

@@ -314,7 +314,27 @@ class DeviceStateSnapshotService
         foreach ($allIds as $id) {
             $before = $beforeByDevice[$id] ?? $beforeByDevice[(string) $id] ?? null;
             $after = $afterByDevice[$id] ?? $afterByDevice[(string) $id] ?? null;
-            if (! is_array($before) || ! is_array($after)) {
+            if (! is_array($before)) {
+                continue;
+            }
+            if (! is_array($after)) {
+                // Device disappeared from after-snapshot -> fail closed (#15).
+                $totalChecks++;
+                $totalFailed++;
+                $hasNonStaleFailure = true;
+                $deviceResults[] = [
+                    'device_id' => $id,
+                    'hostname' => (string) ($before['hostname'] ?? "device-{$id}"),
+                    'passed' => false,
+                    'failedChecks' => 1,
+                    'metrics' => [[
+                        'key' => 'after_snapshot',
+                        'label' => 'Post-flight snapshot',
+                        'before' => 'Captured',
+                        'after' => 'Missing',
+                        'status' => 'fail',
+                    ]],
+                ];
                 continue;
             }
 

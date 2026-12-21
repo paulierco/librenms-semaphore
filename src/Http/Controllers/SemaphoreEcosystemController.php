@@ -152,12 +152,16 @@ final class SemaphoreEcosystemController
                 'project_id' => $proj,
                 'template_id' => $templateId,
                 'template_name' => "[AI Proposal] {$proposal['template_name']}",
-                'risk' => $proposal['risk'],
+                'risk_level' => $proposal['risk'],
                 'change_ticket' => $proposal['prepared_params']['change_ticket'] ?: null,
-                'requested_by_id' => $userId,
-                'requested_by' => "{$username} (via librenms-ai)",
-                'device_ids' => $proposal['device_ids'],
-                'summary' => substr($proposal['rationale'].' | Sources: '.implode(', ', $proposal['evidence_sources']), 0, 255),
+                'requester_user_id' => $userId,
+                'requester_username' => "{$username} (via librenms-ai)",
+                'target_summary' => substr($proposal['rationale'].' | Sources: '.implode(', ', $proposal['evidence_sources']), 0, 255),
+                'payload' => [
+                    'device_ids' => $proposal['device_ids'],
+                    'prepared_params' => $proposal['prepared_params'],
+                    'evidence_sources' => $proposal['evidence_sources'],
+                ],
             ]);
 
             AuditLogger::recordResourceChange($username, 'submitted AI remediation proposal for human approval', 'approval', (int) ($approval['id'] ?? 0));

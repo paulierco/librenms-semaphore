@@ -573,6 +573,7 @@ final class SemaphoreManageController
                 && (bool) config('semaphore.manage_project', false),
             404
         );
+        abort_if((bool) config('semaphore.read_only_mode', false), 423, 'Semaphore plugin is in emergency Read-Only Mode.');
         Gate::authorize('plugin.admin');
     }
 
@@ -585,6 +586,7 @@ final class SemaphoreManageController
                 && (bool) config('semaphore.manage_users', false),
             404
         );
+        abort_if((bool) config('semaphore.read_only_mode', false), 423, 'Semaphore plugin is in emergency Read-Only Mode.');
         Gate::authorize('plugin.admin');
     }
 

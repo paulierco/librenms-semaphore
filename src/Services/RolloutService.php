@@ -207,6 +207,7 @@ final class RolloutService
             }
 
             $wave['rollback_finished_at'] = gmdate('c');
+            $this->releaseWaveLocks((int) $rollout['project_id'], (int) $wave['rollback_task_id'], $st);
             if ($st !== 'success') {
                 $wave['status'] = 'rollback_failed';
                 $wave['error'] = "Rollback task #{$wave['rollback_task_id']} ended with status '{$st}'.";
@@ -264,6 +265,7 @@ final class RolloutService
             }
 
             $wave['finished_at'] = gmdate('c');
+            $this->releaseWaveLocks((int) $rollout['project_id'], (int) $wave['task_id'], $st);
             if ($st !== 'success') {
                 $wave['status'] = 'failed';
                 $wave['error'] = "Semaphore task #{$wave['task_id']} ended with status '{$st}'.";
@@ -726,7 +728,7 @@ final class RolloutService
             if (! class_exists(Device::class)) {
                 return null;
             }
-            $devs = Device::query()->whereIn('device_id', $deviceIds)->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version']);
+            $devs = Device::query()->whereIn('device_id', $deviceIds)->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']);
             $after = $this->snapshots->captureForDevices($devs);
             $diff = DeviceStateSnapshotService::compareSnapshots($runRec['before_snapshot'], $after);
             $this->runs->saveValidation((int) $runRec['id'], $after, $diff);
@@ -810,9 +812,9 @@ final class RolloutService
             return true;
         }
 
-        // Only pause orphaned `submitting` waves after 2 minutes so in-flight requests aren't interrupted
+        // Mark run record terminal and release its device lock lease so retries/rollbacks aren't blocked (#13).
         $updatedTs = strtotime((string) ($rollout['updated_at'] ?? '')) ?: 0;
-        if ($updatedTs > 0 && (time() - $updatedTs) > 120) {
+        if ($updatedTs > 0 && (time() - $updatedTs) > 300) {
             $waves[$idx]['status'] = 'failed';
             $waves[$idx]['error'] = 'Wave submission was interrupted by a server restart before Semaphore responded.';
             $this->store->update((int) $rollout['id'], [
@@ -864,6 +866,24 @@ final class RolloutService
         }
 
         return ['allowed' => true, 'reason' => 'Within site maintenance windows.'];
+    }
+
+    /**
+     * Mark a wave/rollback run record terminal and immediately release its DeviceLockService lease (#13).
+     */
+    private function releaseWaveLocks(int $projectId, int $taskId, string $terminalStatus): void
+    {
+        try {
+            $runRec = $this->runs->findByTask($projectId, $taskId);
+            if ($runRec === null) {
+                return;
+            }
+            $this->runs->markTerminalStatus((int) $runRec['id'], $terminalStatus);
+            if (! empty($runRec['run_uuid']) && class_exists(DeviceLockService::class)) {
+                (new DeviceLockService())->release($runRec['device_ids'], (string) $runRec['run_uuid']);
+            }
+        } catch (\Throwable) {
+        }
     }
 
     /** @return array<string,mixed> */

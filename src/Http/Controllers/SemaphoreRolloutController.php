@@ -209,6 +209,14 @@ final class SemaphoreRolloutController
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('update', Device::class);
 
+        // During emergency Read-Only Mode, allow only pause & abort safety actions (#8).
+        if ((bool) config('semaphore.read_only_mode', false) && ! in_array($action, ['rollout.pause', 'rollout.abort'], true)) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Semaphore plugin is in emergency Read-Only Mode. Only Pause and Abort are permitted.',
+            ], 423);
+        }
+
         $user = $request->user();
         $isAdmin = Gate::forUser($user)->allows('plugin.admin');
         $store = app(RolloutStore::class);

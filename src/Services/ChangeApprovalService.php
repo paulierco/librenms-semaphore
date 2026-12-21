@@ -181,40 +181,54 @@ class ChangeApprovalService
     /** @return array<string,mixed> */
     public function approve(int $id, int $approverUserId, string $approverUsername, ?string $note = null): array
     {
-        $rec = $this->find($id);
-        if ($rec === null) {
-            throw new RuntimeException("Change approval request #{$id} not found.");
+        if (! $this->ensureTable()) {
+            throw new RuntimeException('Change approvals table is unavailable.');
         }
-        $next = self::applyApprovalVote($rec, $approverUserId, $approverUsername);
 
-        DB::table(self::TABLE)->where('id', $id)->update([
-            'status' => $next['status'],
-            'approvals_json' => json_encode($next['approvals']),
-            'decision_note' => $note !== null ? substr(trim($note), 0, 255) : $rec['decision_note'],
-            'updated_at' => now(),
-        ]);
+        return DB::transaction(function () use ($id, $approverUserId, $approverUsername, $note): array {
+            $row = DB::table(self::TABLE)->where('id', $id)->lockForUpdate()->first();
+            if ($row === null) {
+                throw new RuntimeException("Change approval request #{$id} not found.");
+            }
+            $rec = $this->hydrate($row);
+            $next = self::applyApprovalVote($rec, $approverUserId, $approverUsername);
 
-        return $this->find($id) ?? $rec;
+            DB::table(self::TABLE)->where('id', $id)->where('status', 'pending')->update([
+                'status' => $next['status'],
+                'approvals_json' => json_encode($next['approvals']),
+                'decision_note' => $note !== null ? substr(trim($note), 0, 255) : $rec['decision_note'],
+                'updated_at' => now(),
+            ]);
+
+            return $this->find($id) ?? $rec;
+        });
     }
 
     /** @return array<string,mixed> */
     public function reject(int $id, string $approverUsername, ?string $note = null): array
     {
-        $rec = $this->find($id);
-        if ($rec === null) {
-            throw new RuntimeException("Change approval request #{$id} not found.");
-        }
-        if ($rec['status'] !== 'pending') {
-            throw new InvalidArgumentException('Only pending change requests can be rejected.');
+        if (! $this->ensureTable()) {
+            throw new RuntimeException('Change approvals table is unavailable.');
         }
 
-        DB::table(self::TABLE)->where('id', $id)->update([
-            'status' => 'rejected',
-            'decision_note' => substr("Rejected by {$approverUsername}".($note ? ": {$note}" : ''), 0, 255),
-            'updated_at' => now(),
-        ]);
+        return DB::transaction(function () use ($id, $approverUsername, $note): array {
+            $row = DB::table(self::TABLE)->where('id', $id)->lockForUpdate()->first();
+            if ($row === null) {
+                throw new RuntimeException("Change approval request #{$id} not found.");
+            }
+            $rec = $this->hydrate($row);
+            if ($rec['status'] !== 'pending') {
+                throw new InvalidArgumentException('Only pending change requests can be rejected.');
+            }
 
-        return $this->find($id) ?? $rec;
+            DB::table(self::TABLE)->where('id', $id)->where('status', 'pending')->update([
+                'status' => 'rejected',
+                'decision_note' => substr("Rejected by {$approverUsername}".($note ? ": {$note}" : ''), 0, 255),
+                'updated_at' => now(),
+            ]);
+
+            return $this->find($id) ?? $rec;
+        });
     }
 
     /**

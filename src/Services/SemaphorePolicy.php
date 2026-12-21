@@ -271,18 +271,66 @@ final class SemaphorePolicy
     }
 
     /**
+     * Stateful single-line secret redaction supporting multi-line PEM private key blocks
+     * (BEGIN -> END) across streamed output lines (#11).
+     *
+     * @return array{line:string,inPrivateKey:bool}
+     */
+    public static function redactSensitiveLine(string $line, bool $inPrivateKey = false): array
+    {
+        if (preg_match('/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/', $line)) {
+            $endsSameLine = (bool) preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY-----/', $line);
+
+            return [
+                'line' => '[REDACTED PRIVATE KEY]',
+                'inPrivateKey' => ! $endsSameLine,
+            ];
+        }
+        if ($inPrivateKey) {
+            if (preg_match('/-----END [A-Z0-9 ]*PRIVATE KEY-----/', $line)) {
+                return ['line' => '[REDACTED PRIVATE KEY END]', 'inPrivateKey' => false];
+            }
+
+            return ['line' => '[REDACTED]', 'inPrivateKey' => true];
+        }
+
+        return ['line' => self::redactSensitiveOutput($line), 'inPrivateKey' => false];
+    }
+
+    /**
      * Redact sensitive secrets (passwords, bearer tokens, API keys, SNMP communities,
-     * and PEM private key headers) from console output before returning to browsers.
+     * vendor network-device secrets, and multi-line PEM private key blocks) from console output.
      */
     public static function redactSensitiveOutput(string $text): string
     {
+        // Multi-line PEM private key blocks (handles full text passed at once)
+        $out = preg_replace(
+            '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----/s',
+            '[REDACTED PRIVATE KEY]',
+            $text
+        ) ?? $text;
+
         $patterns = [
+            // Bearer tokens
             '/\b(Bearer\s+)[A-Za-z0-9._~+\/-]{12,}=*/i' => '$1[REDACTED]',
-            '/\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|ansible_password|ansible_become_pass|community)(\s*[:=]\s*["\']?)([^\s"\',;}{]{3,})(["\']?)/i' => '$1$2[REDACTED]$4',
+            // Key/value secrets (password, token, api_key, ansible_password, community, etc.)
+            '/\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|ansible_password|ansible_become_pass|community|priv[_-]?key|pre-shared-key|psk|bindpw)(\s*[:=]\s*["\']?)([^\s"\',;}{]{3,})(["\']?)/i' => '$1$2[REDACTED]$4',
+            // Cisco / Arista / AOS / network CLI: enable secret [0|5|7|8|9] <hash>
+            '/\b(enable\s+(?:secret|password)(?:\s+\d+)?\s+)(\S+)/i' => '$1[REDACTED]',
+            // Cisco / Arista / Aruba: username <user> ... (password|secret) [type] <val>
+            '/\b(username\s+\S+(?:\s+privilege\s+\d+)?\s+(?:password|secret)(?:\s+\d+)?\s+)(\S+)/i' => '$1[REDACTED]',
+            // Cisco / Arista / AOS: snmp-server community <community>
+            '/\b(snmp-server\s+community\s+)(["\']?)([^\s"\']+)(["\']?)/i' => '$1$2[REDACTED]$4',
+            // Junos: encrypted-password / authentication-key / secret "<val>"
+            '/\b((?:encrypted-password|authentication-key|simple-password)\s+)(["\']?)([^\s"\';]+)(["\']?)/i' => '$1$2[REDACTED]$4',
+            // FortiOS: set (password|passwd|psksecret|enc) <val>
+            '/\b(set\s+(?:password|passwd|psksecret|private-key)\s+)(["\']?)([^\s"\']+)(["\']?)/i' => '$1$2[REDACTED]$4',
+            // RouterOS: password=<val> / authentication-password=<val>
+            '/\b((?:authentication-password|privacy-password|wpa2-pre-shared-key)=)(["\']?)([^\s"\']+)(["\']?)/i' => '$1$2[REDACTED]$4',
+            // Standalone PEM header fallback
             '/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/' => '[REDACTED PRIVATE KEY]',
         ];
 
-        $out = $text;
         foreach ($patterns as $re => $rep) {
             $replaced = preg_replace($re, $rep, $out);
             if (is_string($replaced)) {

@@ -167,6 +167,44 @@ class RolloutStore
     }
 
     /**
+     * Conditionally update a rollout only if it has NOT been paused or aborted concurrently (#14).
+     *
+     * @param array<string,mixed> $updates
+     * @return ?array<string,mixed>
+     */
+    public function updateIfActive(int $id, array $updates): ?array
+    {
+        if ($id <= 0 || ! $this->ensureTable()) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($id, $updates): ?array {
+            $row = DB::table(self::TABLE)->where('id', $id)->lockForUpdate()->first();
+            if ($row === null) {
+                return null;
+            }
+            if (in_array((string) ($row->status ?? ''), ['paused', 'aborted'], true)) {
+                return $this->hydrate($row);
+            }
+            $payload = ['updated_at' => now()];
+            foreach (['status', 'current_wave', 'completed_devices', 'failed_devices', 'pause_reason'] as $k) {
+                if (array_key_exists($k, $updates)) {
+                    $payload[$k] = $updates[$k];
+                }
+            }
+            if (array_key_exists('waves', $updates)) {
+                $payload['waves_json'] = json_encode($updates['waves'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            }
+            if (array_key_exists('config', $updates)) {
+                $payload['config_json'] = json_encode($updates['config'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            }
+            DB::table(self::TABLE)->where('id', $id)->update($payload);
+
+            return $this->find($id);
+        });
+    }
+
+    /**
      * Atomically claim a wave state transition (e.g. pending -> submitting) inside a
      * database row-locked transaction so concurrent advance/poll requests never launch
      * duplicate Semaphore tasks for the same rollout wave (2.6).
@@ -185,6 +223,10 @@ class RolloutStore
                 return null;
             }
             $hydrated = $this->hydrate($row);
+            // Never overwrite an operator pause or abort when claiming a wave (#14).
+            if (in_array((string) ($hydrated['status'] ?? ''), ['paused', 'aborted', 'completed'], true)) {
+                return null;
+            }
             $waves = $hydrated['waves'];
             if (! isset($waves[$waveIndex]) || ($waves[$waveIndex]['status'] ?? '') !== $fromStatus) {
                 return null;

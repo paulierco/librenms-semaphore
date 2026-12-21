@@ -2213,7 +2213,7 @@
         const sel = document.createElement('select');
         sel.className = 'form-control input-sm';
         sel.setAttribute('data-sv-field', 'type');
-        ['string', 'int', 'secret'].forEach(t => {
+        ['string', 'int', 'secret', 'enum'].forEach(t => {
             const o = document.createElement('option');
             o.value = t;
             o.textContent = t;
@@ -2221,6 +2221,10 @@
             sel.appendChild(o);
         });
         row.appendChild(sel);
+        row.dataset.svExtra = JSON.stringify({
+            description: (sv && sv.description) ? sv.description : '',
+            values: (sv && Array.isArray(sv.values)) ? sv.values : undefined
+        });
 
         const reqLbl = document.createElement('label');
         reqLbl.style.fontSize = '11px';
@@ -2261,6 +2265,7 @@
 
     function populateTemplateCrudForm(tpl, isClone) {
         if (!tplCrudForm || !tpl) return;
+        if (typeof tplCrudForm.reset === 'function') tplCrudForm.reset();
         if (tplEditIdEl) tplEditIdEl.value = isClone ? '0' : String(tpl.id);
         if (tplHeadingEl) {
             tplHeadingEl.textContent = isClone
@@ -2279,7 +2284,15 @@
         setF('select[name="environment_id"]', tpl.environment_id || 0);
         setF('select[name="view_id"]', tpl.view_id || 0);
         setF('select[name="type"]', tpl.type || '');
-        setC('input[name="allow_override_branch_in_task"]', tpl.allowOverrideBranch);
+        setC('input[name="allow_override_branch_in_task"]', tpl.allowBranch ?? tpl.allowOverrideBranch);
+        setC('input[name="allow_override_limit"]', tpl.allowOverrideLimit !== false);
+        setC('input[name="allow_override_tags"]', tpl.allowOverrideTags !== false);
+        setC('input[name="allow_override_skip_tags"]', tpl.allowOverrideSkipTags !== false);
+        tplCrudForm.dataset.origFlags = JSON.stringify({
+            allow_override_limit: tpl.allowOverrideLimit,
+            allow_override_tags: tpl.allowOverrideTags,
+            allow_override_skip_tags: tpl.allowOverrideSkipTags
+        });
         if (surveyBuilder) {
             surveyBuilder.textContent = '';
             (tpl.surveyVars || []).forEach(sv => appendSurveyBuilderRow(sv));
@@ -2316,12 +2329,16 @@
                     const f = k => row.querySelector('[data-sv-field="' + k + '"]');
                     const n = f('name') ? f('name').value.trim() : '';
                     if (!n) return;
-                    surveyVars.push({
+                    const extra = (() => { try { return JSON.parse(row.dataset.svExtra || '{}'); } catch (_) { return {}; } })();
+                    const item = {
                         name: n,
                         title: f('title') ? f('title').value.trim() : n,
                         type: f('type') ? f('type').value : 'string',
                         required: !!(f('required') && f('required').checked)
-                    });
+                    };
+                    if (extra.description) item.description = extra.description;
+                    if (Array.isArray(extra.values)) item.values = extra.values;
+                    surveyVars.push(item);
                 });
             }
             const payload = {

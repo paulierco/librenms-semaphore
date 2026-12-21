@@ -478,13 +478,16 @@ final class TaskService
 
         $redact = (bool) config('semaphore.redact_logs', true);
         $lines = [];
+        $inPrivateKey = false;
         foreach ($slice as $row) {
             if (! is_array($row)) {
                 continue;
             }
             $rawLine = (string) ($row['output'] ?? '');
             if ($redact) {
-                $rawLine = SemaphorePolicy::redactSensitiveOutput($rawLine);
+                $res = SemaphorePolicy::redactSensitiveLine($rawLine, $inPrivateKey);
+                $rawLine = $res['line'];
+                $inPrivateKey = $res['inPrivateKey'];
             }
             $lines[] = [
                 'time' => (string) ($row['time'] ?? ''),
@@ -492,10 +495,12 @@ final class TaskService
                 'output' => SemaphorePolicy::stripAnsi($rawLine),
             ];
         }
+        $plainOutput = implode("\n", array_map(static fn (array $l): string => $l['output'], $lines));
 
         return [
             'task' => $task,
             'lines' => $lines,
+            'output' => $plainOutput,
             'terminal' => $terminal,
             'cursor' => $after,
             'nextCursor' => $total,
