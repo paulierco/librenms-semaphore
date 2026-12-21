@@ -99,10 +99,15 @@ class SemaphoreClient
             ->timeout($timeout)
             ->connectTimeout(min(5, $timeout));
 
+        $options = ['allow_redirects' => false];
         $caBundle = trim((string) config('semaphore.ca_bundle', ''));
-        if ($caBundle !== '' && is_readable($caBundle)) {
-            $http = $http->withOptions(['verify' => $caBundle]);
+        if ($caBundle !== '') {
+            if (! is_readable($caBundle)) {
+                throw new InvalidArgumentException("Configured SEMAPHORE_CA_BUNDLE is missing or unreadable: {$caBundle}");
+            }
+            $options['verify'] = $caBundle;
         }
+        $http = $http->withOptions($options);
 
         try {
             $response = match ($method) {

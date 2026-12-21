@@ -233,13 +233,21 @@ class ChangeApprovalService
 
     /**
      * Pure validation helper verifying an approval record matches the requested execution scope (#3).
+     * Fails closed on empty device scope, expired approvals, mismatched executor, or tampered params hash.
      *
      * @param ?array<string,mixed> $record
      * @param list<int> $deviceIds
      * @return array{valid:bool,reason:string}
      */
-    public static function validateApprovedRecord(?array $record, int $projectId, int $templateId, array $deviceIds): array
-    {
+    public static function validateApprovedRecord(
+        ?array $record,
+        int $projectId,
+        int $templateId,
+        array $deviceIds,
+        int $actorUserId = 0,
+        ?string $paramsHash = null,
+        ?int $nowTs = null,
+    ): array {
         if ($record === null) {
             return ['valid' => false, 'reason' => 'Approval record not found.'];
         }
@@ -254,15 +262,40 @@ class ChangeApprovalService
             return ['valid' => false, 'reason' => "Approval #{$record['id']} is for a different template."];
         }
 
+        // Check expiration if present
+        $expiresAt = trim((string) ($record['expires_at'] ?? ''));
+        if ($expiresAt !== '') {
+            $expTs = strtotime($expiresAt);
+            $now = $nowTs ?? time();
+            if ($expTs !== false && $expTs < $now) {
+                return ['valid' => false, 'reason' => "Approval #{$record['id']} expired at {$expiresAt}."];
+            }
+        }
+
+        // Bind consumption to requester when recorded
+        $requesterId = (int) ($record['requester_user_id'] ?? 0);
+        if ($actorUserId > 0 && $requesterId > 0 && $actorUserId !== $requesterId) {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} belongs to a different requester and cannot be consumed by another user."];
+        }
+
         $payload = is_array($record['payload'] ?? null) ? $record['payload'] : [];
         $approvedIds = is_array($payload['device_ids'] ?? null)
-            ? array_values(array_unique(array_map('intval', $payload['device_ids'])))
+            ? array_values(array_unique(array_filter(array_map('intval', $payload['device_ids']), static fn (int $id): bool => $id > 0)))
             : [];
-        if ($approvedIds !== [] && $deviceIds !== []) {
+        if ($approvedIds === []) {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} has an empty device scope (failing closed)."];
+        }
+        if ($deviceIds !== []) {
             $missing = array_values(array_diff(array_map('intval', $deviceIds), $approvedIds));
             if ($missing !== []) {
                 return ['valid' => false, 'reason' => "Approval #{$record['id']} does not cover target device ID(s): ".implode(', ', $missing).'.'];
             }
+        }
+
+        // Verify immutable params_hash if stored on the approval payload
+        $storedHash = trim((string) ($payload['params_hash'] ?? ''));
+        if ($paramsHash !== null && $storedHash !== '' && ! hash_equals($storedHash, $paramsHash)) {
+            return ['valid' => false, 'reason' => "Execution parameters do not match approval #{$record['id']} (params_hash mismatch)."];
         }
 
         return ['valid' => true, 'reason' => 'Approval verified.'];
@@ -352,7 +385,7 @@ class ChangeApprovalService
         $regex = function_exists('config')
             ? (string) config('semaphore.servicenow_ticket_regex', '/\ACHG[0-9]{6,10}\z/i')
             : '/\ACHG[0-9]{6,10}\z/i';
-        $formatValid = $ticket !== '' && (bool) @preg_match($regex, $ticket);
+        $formatValid = $ticket !== '' && (bool) preg_match('/\A[A-Z0-9-]{3,40}\z/', $ticket) && (bool) @preg_match($regex, $ticket);
         if (! $formatValid) {
             return [
                 'ticket' => $ticket,
@@ -383,6 +416,23 @@ class ChangeApprovalService
             ];
         }
 
+        $allowHttp = function_exists('config') ? (bool) config('semaphore.allow_http', false) : false;
+        try {
+            $baseUrl = SemaphoreClient::validatedBaseUrl($baseUrl, $allowHttp);
+        } catch (\Throwable $e) {
+            return [
+                'ticket' => $ticket,
+                'format_valid' => true,
+                'live_verification_performed' => false,
+                'verified' => false,
+                'approval' => 'invalid_url',
+                'state' => 'invalid_url',
+                'in_window' => false,
+                'devices_authorized' => false,
+                'reason' => 'ServiceNow URL rejected: '.$e->getMessage(),
+            ];
+        }
+
         $queryUrl = $baseUrl.'/api/now/table/change_request?'.http_build_query([
             'sysparm_query' => 'number='.$ticket,
             'sysparm_fields' => 'sys_id,number,approval,state,start_date,end_date,cmdb_ci,short_description,u_affected_devices',
@@ -394,7 +444,7 @@ class ChangeApprovalService
             $resp = $http($queryUrl, ['Authorization' => "Bearer {$token}"]);
         } else {
             try {
-                $r = Http::acceptJson()->withToken($token)->timeout(8)->get($queryUrl);
+                $r = Http::acceptJson()->withToken($token)->withOptions(['allow_redirects' => false])->timeout(8)->get($queryUrl);
                 $resp = ['status' => $r->status(), 'body' => (string) $r->body()];
             } catch (\Throwable) {
                 $resp = ['status' => 0, 'body' => ''];

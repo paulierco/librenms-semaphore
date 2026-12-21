@@ -73,14 +73,17 @@ final class SemaphoreComplianceController
         ConfigComplianceService $compliance,
     ): JsonResponse {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return response()->json(['ok' => false, 'error' => 'Semaphore plugin is in Read-Only Mode.'], 423);
+        }
         Gate::authorize('update', Device::class);
 
         try {
             $rawProj = $request->input('project_id', $request->query('project'));
             $proj = $tasks->resolveProjectId(is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null);
             $data = $tasks->taskWithOutput($task, $proj, 0);
-            if (! $taskAuth->canViewTask($request->user(), $data['task'])) {
-                return response()->json(['ok' => false, 'error' => 'Not authorized to inspect this audit task.'], 403);
+            if (! $taskAuth->canManageTask($request->user(), $data['task'])) {
+                return response()->json(['ok' => false, 'error' => 'Not authorized to ingest compliance results for this audit task (requires update on target devices).'], 403);
             }
 
             $runRec = $runs->findByTask($proj, $task);
@@ -290,6 +293,9 @@ final class SemaphoreComplianceController
     public function verifyServiceNow(Request $request): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return response()->json(['ok' => false, 'error' => 'Semaphore plugin is in Read-Only Mode.'], 423);
+        }
         Gate::authorize('update', Device::class);
 
         $ticket = trim((string) $request->input('change_ticket', ''));

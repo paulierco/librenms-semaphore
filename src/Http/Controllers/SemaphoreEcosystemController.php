@@ -112,6 +112,9 @@ final class SemaphoreEcosystemController
         ChangeApprovalService $approvals,
     ): JsonResponse {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return response()->json(['ok' => false, 'error' => 'Semaphore plugin is in Read-Only Mode.'], 423);
+        }
         Gate::authorize('update', Device::class);
 
         try {

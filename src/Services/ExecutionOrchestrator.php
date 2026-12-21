@@ -148,6 +148,20 @@ final class ExecutionOrchestrator
                     'errorResponse' => response()->json(['ok' => false, 'error' => $e->getMessage()], 422),
                 ];
             }
+            $snUrl = trim((string) config('semaphore.servicenow_url', ''));
+            $snToken = trim((string) config('semaphore.servicenow_token', ''));
+            if ($snUrl !== '' && $snToken !== '') {
+                $snCheck = ChangeApprovalService::verifyServiceNowTicket((string) $req->changeTicket, $req->targets);
+                if (! $snCheck['verified']) {
+                    return [
+                        'task' => null,
+                        'maintId' => null,
+                        'runUuid' => null,
+                        'idempotentReplay' => false,
+                        'errorResponse' => response()->json(['ok' => false, 'error' => 'ServiceNow live verification failed: '.$snCheck['reason']], 403),
+                    ];
+                }
+            }
         }
 
         // 0c. Server-side Change Approval verification (never trust client-supplied approval_id or approval_state)
@@ -157,7 +171,26 @@ final class ExecutionOrchestrator
         }
         if ($req->approvalId !== null) {
             $approvalRec = $approvalSvc?->find($req->approvalId);
-            $val = ChangeApprovalService::validateApprovedRecord($approvalRec, $req->projectId, $tplId, $req->allDeviceIds);
+            $paramsHash = hash('sha256', (string) json_encode([
+                'project_id' => $req->projectId,
+                'template_id' => $tplId,
+                'device_ids' => array_values(array_map('intval', $req->allDeviceIds)),
+                'targets' => $req->targets,
+                'dry_run' => $req->dryRun,
+                'diff' => $req->diff,
+                'tags' => (string) ($req->tags ?? ''),
+                'skip_tags' => (string) ($req->skipTags ?? ''),
+                'git_branch' => (string) ($req->gitBranch ?? ''),
+                'survey' => $req->survey,
+            ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            $val = ChangeApprovalService::validateApprovedRecord(
+                $approvalRec,
+                $req->projectId,
+                $tplId,
+                $req->allDeviceIds,
+                $req->userId,
+                $paramsHash,
+            );
             if (! $val['valid']) {
                 return [
                     'task' => null,

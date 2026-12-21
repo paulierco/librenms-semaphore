@@ -220,6 +220,7 @@ final class TaskService
                 'requiresConfirm' => SemaphorePolicy::requiresTypedConfirmation($name),
                 'safeDryRun' => SemaphorePolicy::isDryRunBypassAllowed($id),
                 'allowBranch' => ! empty($item['allow_override_branch_in_task']),
+                'allowLimit' => ! (isset($item['task_params']) && is_array($item['task_params']) && array_key_exists('allow_override_limit', $item['task_params']) && empty($item['task_params']['allow_override_limit'])),
                 'surveyVars' => $surveyVars,
                 'lastStatus' => $lastStatus,
             ];
@@ -349,6 +350,10 @@ final class TaskService
             throw new InvalidArgumentException('Selected template does not exist in this Semaphore project.');
         }
 
+        if (array_key_exists('allowLimit', $found) && ! $found['allowLimit']) {
+            throw new InvalidArgumentException("Template '{$found['name']}' does not allow overriding --limit (allow_override_limit is disabled in Semaphore). Refusing execution to protect per-device authorization.");
+        }
+
         $limit = SemaphorePolicy::buildLimit($targets);
         $message = SemaphorePolicy::sanitizeMessage($username, $note, $scopeLabel);
         $cleanTags = SemaphorePolicy::validateTags($tags);
@@ -389,8 +394,22 @@ final class TaskService
         }
 
         $created = $this->client->post("project/{$proj}/tasks", $payload);
+        $normalized = $this->normalizeTask($created, $templateMap, $proj);
 
-        return $this->normalizeTask($created, $templateMap, $proj);
+        // Post-submission check: if Semaphore returned a different non-empty limit, stop immediately.
+        $returnedLimit = trim((string) ($normalized['limit'] ?? ''));
+        if ($returnedLimit !== '' && $returnedLimit !== $limit) {
+            $tid = (int) ($normalized['id'] ?? 0);
+            if ($tid > 0) {
+                try {
+                    $this->client->post("project/{$proj}/tasks/{$tid}/stop", []);
+                } catch (\Throwable) {
+                }
+            }
+            throw new \RuntimeException("Semaphore returned unexpected limit '{$returnedLimit}' (expected '{$limit}'). Task #{$tid} stop requested.");
+        }
+
+        return $normalized;
     }
 
     /**

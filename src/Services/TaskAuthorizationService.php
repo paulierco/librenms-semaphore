@@ -259,8 +259,24 @@ final class TaskAuthorizationService
         if ($tokens === []) {
             return false;
         }
+        $useIp = strtolower((string) config('semaphore.target_field', 'hostname')) === 'ip';
+        $devices = Device::query()
+            ->whereIn('hostname', $tokens)
+            ->when($useIp, static fn ($q) => $q->orWhereIn('ip', $tokens))
+            ->get();
+
+        $byKey = [];
+        foreach ($devices as $dev) {
+            if (! empty($dev->hostname)) {
+                $byKey[strtolower((string) $dev->hostname)] = $dev;
+            }
+            if ($useIp && ! empty($dev->ip)) {
+                $byKey[strtolower((string) $dev->ip)] = $dev;
+            }
+        }
+
         foreach ($tokens as $tok) {
-            $dev = Device::query()->where('hostname', $tok)->first();
+            $dev = $byKey[strtolower($tok)] ?? null;
             if ($dev === null || ! Gate::forUser($user)->allows($ability, $dev)) {
                 return false;
             }

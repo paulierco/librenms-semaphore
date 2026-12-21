@@ -11,6 +11,7 @@ if (! function_exists('config')) {
 
 require_once __DIR__.'/../src/Services/ConfigComplianceService.php';
 require_once __DIR__.'/../src/Services/PortAutomationService.php';
+require_once __DIR__.'/../src/Services/SemaphoreClient.php';
 require_once __DIR__.'/../src/Services/ChangeApprovalService.php';
 require_once __DIR__.'/../src/Services/DeviceStateSnapshotService.php';
 require_once __DIR__.'/../src/Services/NacCampaignService.php';

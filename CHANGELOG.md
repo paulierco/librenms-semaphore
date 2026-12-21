@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.36.0
+
+### Security Model Hardening: `--limit` Enforcement, Bound Approvals, `testConnection` SSRF Fix, Live ServiceNow Gate & HTTP Client Hardening
+- **Enforce `allow_override_limit` & Post-Submit Limit Verification:** `TaskService::templates()` exposes `allowLimit` from `task_params.allow_override_limit`. `TaskService::trigger()` refuses templates where `allow_override_limit` is `false`, and stops the task immediately if Semaphore returns a different non-empty `limit` than requested.
+- **Hardened Change Approvals:** `ChangeApprovalService::validateApprovedRecord()` now fails closed on empty `device_ids`, rejects expired `expires_at` approvals, binds consumption to the requester (`requester_user_id`), and verifies the canonical `params_hash` computed by `ExecutionOrchestrator`.
+- **Prevent Saved Token Exfiltration in `testConnection()`:** `SettingsService::testConnection()` only reuses the stored Semaphore API token when the tested URL exactly matches the saved URL, applies `SEMAPHORE_CA_BUNDLE` (failing loudly if unreadable), and disables redirects.
+- **Live ServiceNow Verification & Query Injection Defense:** When `SEMAPHORE_SERVICENOW_URL` and `SEMAPHORE_SERVICENOW_TOKEN` are configured, `ExecutionOrchestrator` runs live `verifyServiceNowTicket()` and fails closed. Ticket strings are validated against strict `/\A[A-Z0-9-]{3,40}\z/` regardless of admin regex, HTTPS is enforced via `SemaphoreClient::validatedBaseUrl()`, and redirects are disabled.
+- **HTTP Client Hardening:** `SemaphoreClient` disables automatic redirects (`allow_redirects: false`) and throws loudly when `SEMAPHORE_CA_BUNDLE` is configured but missing or unreadable.
+- **Settings & AuthZ Fixes:** Fixed `viewData()` to stop calling `env('SEMAPHORE_TOKEN')` at runtime (safe under `config:cache`) and defaulted `manage_project`/`manage_users` fallbacks to `false`. Enforced `read_only_mode` on `createAiProposal` and `ingestAuditTask`; required `canManageTask()` (`device.update`) on `ingestAuditTask`. Batched `userAllowsLimitTokens()` with `whereIn` and added `SEMAPHORE_TARGET_FIELD=ip` support.
+- **Documentation:** Added `docs/security-model.md` covering `--limit` limitations, `--check` dry-run caveats, shared Semaphore token tradeoffs, approval/ServiceNow behavior, HTTP hardening, and protected-port UX boundaries.
+
 ## v0.35.0
 
 ### P3 Performance, Device Tab Focus, Accessibility, Dark Mode & Governance Docs (Resolves #21, #26, #27, #28, #29, #31, #32)

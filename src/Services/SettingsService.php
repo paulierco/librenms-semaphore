@@ -358,7 +358,7 @@ final class SettingsService
     {
         $dbSettings = self::loadRawDbSettings();
         $hasDbToken = ! empty($dbSettings['token_encrypted']);
-        $hasEnvToken = trim((string) env('SEMAPHORE_TOKEN', '')) !== '';
+        $hasEnvToken = ! $hasDbToken && trim((string) config('semaphore.token', '')) !== '';
 
         return [
             'values' => [
@@ -376,8 +376,8 @@ final class SettingsService
                 'show_direct_link' => (bool) config('semaphore.show_direct_link', true),
                 'inventory_enabled' => (bool) config('semaphore.inventory_enabled', false),
                 'target_field' => (string) config('semaphore.target_field', 'hostname'),
-                'manage_project' => (bool) config('semaphore.manage_project', true),
-                'manage_users' => (bool) config('semaphore.manage_users', true),
+                'manage_project' => (bool) config('semaphore.manage_project', false),
+                'manage_users' => (bool) config('semaphore.manage_users', false),
                 'auto_maintenance_minutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
                 'require_maintenance' => (bool) config('semaphore.require_maintenance', false),
                 'exclude_in_maintenance' => (bool) config('semaphore.exclude_in_maintenance', false),
@@ -414,8 +414,14 @@ final class SettingsService
     public function testConnection(string $url, bool $allowHttp, ?string $tokenOverride = null): array
     {
         $base = SemaphoreClient::validatedBaseUrl($url, $allowHttp);
+        $savedUrl = trim((string) config('semaphore.url', ''));
+        $savedBase = $savedUrl !== '' ? rtrim($savedUrl, '/') : '';
         $token = trim((string) ($tokenOverride ?? ''));
         if ($token === '') {
+            // Only reuse the stored token when testing the exact same saved URL (prevents token exfiltration/SSRF).
+            if ($savedBase === '' || $base !== $savedBase) {
+                throw new InvalidArgumentException('Enter the Semaphore API token when testing a new URL (the saved token is only sent to the saved URL).');
+            }
             $token = trim((string) config('semaphore.token', ''));
         }
         if ($token === '') {
@@ -423,7 +429,15 @@ final class SettingsService
         }
 
         $timeout = max(2, min(15, (int) config('semaphore.timeout_seconds', 10)));
-        $http = Http::acceptJson()->withToken($token)->timeout($timeout)->connectTimeout(min(5, $timeout));
+        $options = ['allow_redirects' => false];
+        $caBundle = trim((string) config('semaphore.ca_bundle', ''));
+        if ($caBundle !== '') {
+            if (! is_readable($caBundle)) {
+                throw new InvalidArgumentException("Configured SEMAPHORE_CA_BUNDLE is missing or unreadable: {$caBundle}");
+            }
+            $options['verify'] = $caBundle;
+        }
+        $http = Http::acceptJson()->withToken($token)->withOptions($options)->timeout($timeout)->connectTimeout(min(5, $timeout));
 
         $projResp = $http->get($base.'/api/projects');
         if (! $projResp->successful()) {
