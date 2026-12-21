@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.40.0
+
+### Phase 4: Typed `ExecutionResult` DTO & Experimental Modules Feature Flag
+- **Typed `ExecutionResult` DTO:** Added `src/DTO/ExecutionResult.php` (`success()` / `failure()` / `toArray()`) as the typed contract for `ExecutionOrchestrator` callers (replacing ad-hoc `JsonResponse` inspection).
+- **Experimental Modules Flag:** Added `SEMAPHORE_EXPERIMENTAL_MODULES` (default `false`) in `config/semaphore.php` to gate non-core experimental subsystems (AI proposals, NAC campaigns, Nautobot enrichment, Prometheus metrics).
+
 ## v0.39.0
 
 ### Phase 3: PHPUnit, PHPStan & Composer Metadata

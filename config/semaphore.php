@@ -92,4 +92,6 @@ return [
     'profile' => (string) env('SEMAPHORE_PROFILE', 'custom'),
     // Explicit administrator-defined redundant pairs for rollout anti-affinity (e.g. "core01:core02,fw-east:fw-west").
     'redundant_pairs' => (string) env('SEMAPHORE_REDUNDANT_PAIRS', ''),
+    // Gate non-core experimental modules (AI proposals, NAC campaigns, Nautobot enrichment, Prometheus metrics).
+    'experimental_modules' => (bool) env('SEMAPHORE_EXPERIMENTAL_MODULES', false),
 ];
