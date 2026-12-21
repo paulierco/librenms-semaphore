@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.6
+
+### UI Enhancement: Inline Edit for Saved Template Policies
+- Added an **Edit** button next to **Remove** on every row in **Section 6. Explicit Template Risk & OS/Model Compatibility Policies** (`resources/views/hooks/settings-panel.blade.php`), wired via event delegation in a flex toolbar.
+- Clicking **Edit** pre-fills the policy form (including `project_id`, `template_id`, `risk_level`, `supported_os`, `supported_models`, `max_parallel_hosts`, and requirement checkboxes), updates the button to **Update Template Policy #N**, and provides a **Cancel edit** button.
+
 ## v1.0.5
 
 ### UI Cleanup: Remove Per-Device Plain HTTP Banner & Refine Label

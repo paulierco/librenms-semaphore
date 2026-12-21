@@ -302,12 +302,25 @@
                                     </td>
                                     <td>{{ $pol['max_parallel_hosts'] ?? 'Default' }}</td>
                                     <td class="text-right">
-                                        <form method="POST" action="{{ route('semaphore.policies.destroy', ['template' => $pol['template_id']]) }}" style="display:inline">
-                                            @csrf
-                                            @method('DELETE')
-                                            <input type="hidden" name="project_id" value="{{ $pol['project_id'] ?? 0 }}">
-                                            <button type="submit" class="btn btn-danger btn-xs">Remove</button>
-                                        </form>
+                                        <div style="display:flex;gap:4px;justify-content:flex-end">
+                                            <button type="button" class="btn btn-default btn-xs"
+                                                data-sem-pol-edit
+                                                data-project-id="{{ (int) ($pol['project_id'] ?? 0) }}"
+                                                data-template-id="{{ (int) $pol['template_id'] }}"
+                                                data-risk-level="{{ $pol['risk_level'] }}"
+                                                data-supported-os="{{ !empty($pol['supported_os']) ? implode(',', $pol['supported_os']) : '' }}"
+                                                data-supported-models="{{ !empty($pol['supported_models']) ? implode(',', $pol['supported_models']) : '' }}"
+                                                data-max-parallel="{{ $pol['max_parallel_hosts'] ?? '' }}"
+                                                data-req-maintenance="{{ !empty($pol['require_maintenance']) ? '1' : '0' }}"
+                                                data-req-backup="{{ !empty($pol['require_backup']) ? '1' : '0' }}"
+                                                data-req-approval="{{ !empty($pol['require_approval']) ? '1' : '0' }}">Edit</button>
+                                            <form method="POST" action="{{ route('semaphore.policies.destroy', ['template' => $pol['template_id']]) }}" style="display:inline">
+                                                @csrf
+                                                @method('DELETE')
+                                                <input type="hidden" name="project_id" value="{{ $pol['project_id'] ?? 0 }}">
+                                                <button type="submit" class="btn btn-danger btn-xs">Remove</button>
+                                            </form>
+                                        </div>
                                     </td>
                                 </tr>
                             @endforeach
@@ -315,8 +328,9 @@
                     </table>
                 </div>
             @endif
-            <form method="POST" action="{{ route('semaphore.policies.store') }}">
+            <form method="POST" action="{{ route('semaphore.policies.store') }}" data-sem-pol-form>
                 @csrf
+                <input type="hidden" name="project_id" value="0" data-sem-pol-project-id>
                 <div class="sem-set-grid">
                     <div class="form-group" style="margin-bottom:0">
                         <label style="font-size:12px">Template ID</label>
@@ -354,7 +368,10 @@
                     <label style="font-size:12px">Or paste YAML / JSON policy spec (overrides fields above when non-empty)</label>
                     <textarea name="policy_spec" rows="3" class="form-control input-sm" style="font-family:monospace;font-size:11px" placeholder="template_id: 42&#10;risk: high&#10;supported_os:&#10;  - aos7&#10;  - aos8"></textarea>
                 </div>
-                <button type="submit" class="btn btn-default btn-sm"><i class="fa fa-shield"></i> Save Template Policy</button>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <button type="submit" class="btn btn-default btn-sm" data-sem-pol-submit><i class="fa fa-shield"></i> Save Template Policy</button>
+                    <button type="button" class="btn btn-link btn-xs" data-sem-pol-cancel hidden>Cancel edit</button>
+                </div>
             </form>
         </div>
 
@@ -523,6 +540,47 @@
                 testBtn.disabled = false;
             }
         });
+    }
+
+    // Inline Edit / Cancel support for saved Template Policies (Section 6).
+    const polForm = root.querySelector('[data-sem-pol-form]');
+    const polSubmit = root.querySelector('[data-sem-pol-submit]');
+    const polCancel = root.querySelector('[data-sem-pol-cancel]');
+    const resetPolicyForm = () => {
+        if (!polForm) return;
+        polForm.reset();
+        const projEl = polForm.querySelector('[data-sem-pol-project-id]');
+        if (projEl) projEl.value = '0';
+        const tplEl = polForm.querySelector('[name="template_id"]');
+        if (tplEl) tplEl.readOnly = false;
+        if (polSubmit) polSubmit.textContent = 'Save Template Policy';
+        if (polCancel) polCancel.hidden = true;
+    };
+    root.addEventListener('click', (e) => {
+        const editBtn = e.target && e.target.closest ? e.target.closest('[data-sem-pol-edit]') : null;
+        if (!editBtn || !polForm) return;
+        const setVal = (sel, val) => { const el = polForm.querySelector(sel); if (el) el.value = val; };
+        const setChk = (sel, checked) => { const el = polForm.querySelector(sel); if (el) el.checked = checked; };
+        setVal('[data-sem-pol-project-id]', editBtn.dataset.projectId || '0');
+        setVal('[name="template_id"]', editBtn.dataset.templateId || '');
+        const tplEl = polForm.querySelector('[name="template_id"]');
+        if (tplEl) tplEl.readOnly = true;
+        setVal('[name="risk_level"]', editBtn.dataset.riskLevel || 'low');
+        setVal('[name="supported_os"]', editBtn.dataset.supportedOs || '');
+        setVal('[name="supported_models"]', editBtn.dataset.supportedModels || '');
+        setVal('[name="max_parallel_hosts"]', editBtn.dataset.maxParallel || '');
+        setVal('[name="policy_spec"]', '');
+        setChk('[name="require_maintenance"]', editBtn.dataset.reqMaintenance === '1');
+        setChk('[name="require_backup"]', editBtn.dataset.reqBackup === '1');
+        setChk('[name="require_approval"]', editBtn.dataset.reqApproval === '1');
+        if (polSubmit) polSubmit.textContent = 'Update Template Policy #' + (editBtn.dataset.templateId || '');
+        if (polCancel) polCancel.hidden = false;
+        if (typeof polForm.scrollIntoView === 'function') {
+            polForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    });
+    if (polCancel) {
+        polCancel.addEventListener('click', resetPolicyForm);
     }
 })();
 </script>
