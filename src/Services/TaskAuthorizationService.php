@@ -260,21 +260,41 @@ final class TaskAuthorizationService
             return false;
         }
         $useIp = strtolower((string) config('semaphore.target_field', 'hostname')) === 'ip';
-        $devices = Device::query()
-            ->whereIn('hostname', $tokens)
-            ->when($useIp, static fn ($q) => $q->orWhereIn('ip', $tokens))
-            ->get();
+        if ($useIp) {
+            $packedMap = [];
+            foreach ($tokens as $tok) {
+                $bin = @inet_pton($tok);
+                if ($bin !== false) {
+                    $packedMap[$tok] = $bin;
+                }
+            }
+            if (count($packedMap) !== count($tokens)) {
+                return false;
+            }
+            $devices = Device::query()->whereIn('ip', array_values($packedMap))->get();
+            $byKey = [];
+            foreach ($devices as $dev) {
+                if (! empty($dev->ip)) {
+                    $byKey[(string) $dev->ip] = $dev;
+                }
+            }
+            foreach ($tokens as $tok) {
+                $dev = $byKey[$packedMap[$tok]] ?? null;
+                if ($dev === null || ! Gate::forUser($user)->allows($ability, $dev)) {
+                    return false;
+                }
+            }
 
+            return true;
+        }
+
+        $devices = Device::query()->whereIn('hostname', $tokens)->get();
         $byKey = [];
         foreach ($devices as $dev) {
             if (! empty($dev->hostname)) {
                 $byKey[strtolower((string) $dev->hostname)] = $dev;
             }
-            if ($useIp && ! empty($dev->ip)) {
-                $byKey[strtolower((string) $dev->ip)] = $dev;
-            }
         }
-
         foreach ($tokens as $tok) {
             $dev = $byKey[strtolower($tok)] ?? null;
             if ($dev === null || ! Gate::forUser($user)->allows($ability, $dev)) {

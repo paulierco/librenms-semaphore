@@ -101,6 +101,45 @@ class ChangeApprovalService
         return ['status' => $nextStatus, 'approvals' => $approvals];
     }
 
+    /**
+     * Compute a deterministic, order-independent SHA-256 hash over execution parameters
+     * so approval records and ExecutionOrchestrator always agree on the exact same hash.
+     *
+     * @param array<string,mixed> $params
+     */
+    public static function computeCanonicalParamsHash(array $params): string
+    {
+        $deviceIds = array_values(array_unique(array_filter(
+            array_map('intval', is_array($params['device_ids'] ?? null) ? $params['device_ids'] : []),
+            static fn (int $id): bool => $id > 0
+        )));
+        sort($deviceIds, SORT_NUMERIC);
+
+        $targets = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $t): string => trim((string) $t), is_array($params['targets'] ?? null) ? $params['targets'] : []),
+            static fn (string $t): bool => $t !== ''
+        )));
+        sort($targets, SORT_STRING);
+
+        $survey = is_array($params['survey'] ?? null) ? $params['survey'] : [];
+        ksort($survey);
+
+        $canonical = [
+            'project_id' => (int) ($params['project_id'] ?? 0),
+            'template_id' => (int) ($params['template_id'] ?? 0),
+            'device_ids' => $deviceIds,
+            'targets' => $targets,
+            'dry_run' => (bool) ($params['dry_run'] ?? false),
+            'diff' => (bool) ($params['diff'] ?? false),
+            'tags' => trim((string) ($params['tags'] ?? '')),
+            'skip_tags' => trim((string) ($params['skip_tags'] ?? '')),
+            'git_branch' => trim((string) ($params['git_branch'] ?? '')),
+            'survey' => $survey,
+        ];
+
+        return hash('sha256', (string) json_encode($canonical, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
+
     /** @param array<string,mixed> $data @return array<string,mixed> */
     public function createRequest(array $data): array
     {
@@ -110,8 +149,32 @@ class ChangeApprovalService
         $risk = strtolower((string) ($data['risk_level'] ?? 'high'));
         $reqCount = max(1, (int) ($data['required_approvals'] ?? ($risk === 'critical' ? 2 : 1)));
         $now = now();
+        $payload = is_array($data['payload'] ?? null) ? $data['payload'] : [];
+        $prepared = is_array($payload['prepared_params'] ?? null) ? $payload['prepared_params'] : [];
+        $paramsHash = ! empty($data['params_hash'])
+            ? (string) $data['params_hash']
+            : (! empty($payload['params_hash'])
+                ? (string) $payload['params_hash']
+                : self::computeCanonicalParamsHash([
+                    'project_id' => (int) ($data['project_id'] ?? 0),
+                    'template_id' => (int) ($data['template_id'] ?? 0),
+                    'device_ids' => $payload['device_ids'] ?? [],
+                    'targets' => $prepared['targets'] ?? $payload['targets'] ?? [],
+                    'dry_run' => $prepared['dry_run'] ?? $payload['dry_run'] ?? false,
+                    'diff' => $prepared['diff'] ?? $payload['diff'] ?? false,
+                    'tags' => $prepared['tags'] ?? $payload['tags'] ?? '',
+                    'skip_tags' => $prepared['skip_tags'] ?? $payload['skip_tags'] ?? '',
+                    'git_branch' => $prepared['git_branch'] ?? $payload['git_branch'] ?? '',
+                    'survey' => $prepared['survey'] ?? $payload['survey'] ?? [],
+                ]));
+        $payload['params_hash'] = $paramsHash;
 
-        $id = (int) DB::table(self::TABLE)->insertGetId([
+        $ttlHours = max(1, min(168, (int) ($data['ttl_hours'] ?? (function_exists('config') ? config('semaphore.approval_ttl_hours', 24) : 24))));
+        $expiresAt = ! empty($data['expires_at'])
+            ? (string) $data['expires_at']
+            : gmdate('Y-m-d H:i:s', time() + ($ttlHours * 3600));
+
+        $insert = [
             'project_id' => (int) $data['project_id'],
             'template_id' => (int) $data['template_id'],
             'template_name' => substr((string) ($data['template_name'] ?? ''), 0, 160),
@@ -123,12 +186,16 @@ class ChangeApprovalService
             'approvals_json' => json_encode([]),
             'status' => 'pending',
             'target_summary' => substr((string) ($data['target_summary'] ?? ''), 0, 255),
-            'payload_json' => json_encode($data['payload'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'payload_json' => json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'params_hash' => $paramsHash,
+            'expires_at' => $expiresAt,
             'created_at' => $now,
             'updated_at' => $now,
-        ]);
+        ];
 
-        return $this->find($id) ?? ($data + ['id' => $id, 'status' => 'pending']);
+        $id = (int) DB::table(self::TABLE)->insertGetId($insert);
+
+        return $this->find($id) ?? ($data + ['id' => $id, 'status' => 'pending', 'params_hash' => $paramsHash, 'expires_at' => $expiresAt]);
     }
 
     /** @return ?array<string,mixed> */
@@ -244,14 +311,15 @@ class ChangeApprovalService
             return ['valid' => false, 'reason' => "Approval #{$record['id']} is for a different template."];
         }
 
-        // Check expiration if present
+        // Check expiration — missing or expired timestamp fails closed.
         $expiresAt = trim((string) ($record['expires_at'] ?? ''));
-        if ($expiresAt !== '') {
-            $expTs = strtotime($expiresAt);
-            $now = $nowTs ?? time();
-            if ($expTs !== false && $expTs < $now) {
-                return ['valid' => false, 'reason' => "Approval #{$record['id']} expired at {$expiresAt}."];
-            }
+        if ($expiresAt === '') {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} has no expiration timestamp (failing closed)."];
+        }
+        $expTs = strtotime($expiresAt);
+        $now = $nowTs ?? time();
+        if ($expTs === false || $expTs < $now) {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} expired at {$expiresAt}."];
         }
 
         // Bind consumption to requester when recorded
@@ -274,9 +342,12 @@ class ChangeApprovalService
             }
         }
 
-        // Verify immutable params_hash if stored on the approval payload
-        $storedHash = trim((string) ($payload['params_hash'] ?? ''));
-        if ($paramsHash !== null && $storedHash !== '' && ! hash_equals($storedHash, $paramsHash)) {
+        // Verify immutable params_hash — fail closed if missing on record or mismatched.
+        $storedHash = trim((string) ($record['params_hash'] ?? $payload['params_hash'] ?? ''));
+        if ($storedHash === '') {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} has no bound params_hash (failing closed)."];
+        }
+        if ($paramsHash !== null && ! hash_equals($storedHash, $paramsHash)) {
             return ['valid' => false, 'reason' => "Execution parameters do not match approval #{$record['id']} (params_hash mismatch)."];
         }
 
@@ -287,13 +358,19 @@ class ChangeApprovalService
      * Atomically claim an approved change request before triggering Semaphore so it cannot
      * be replayed by concurrent requests (#3).
      */
-    public function claimApproved(int $id, int $projectId, int $templateId, array $deviceIds): bool
-    {
+    public function claimApproved(
+        int $id,
+        int $projectId,
+        int $templateId,
+        array $deviceIds,
+        int $actorUserId = 0,
+        ?string $paramsHash = null,
+    ): bool {
         if ($id <= 0 || ! $this->ensureTable()) {
             return false;
         }
         $rec = $this->find($id);
-        $check = self::validateApprovedRecord($rec, $projectId, $templateId, $deviceIds);
+        $check = self::validateApprovedRecord($rec, $projectId, $templateId, $deviceIds, $actorUserId, $paramsHash);
         if (! $check['valid']) {
             return false;
         }
@@ -581,6 +658,8 @@ class ChangeApprovalService
             'status' => (string) ($row->status ?? 'pending'),
             'target_summary' => (string) ($row->target_summary ?? ''),
             'payload' => is_array($payload) ? $payload : [],
+            'params_hash' => isset($row->params_hash) ? (string) $row->params_hash : (string) ($payload['params_hash'] ?? ''),
+            'expires_at' => isset($row->expires_at) ? (string) $row->expires_at : null,
             'decision_note' => isset($row->decision_note) ? (string) $row->decision_note : null,
             'task_id' => isset($row->task_id) ? (int) $row->task_id : null,
             'created_at' => (string) ($row->created_at ?? ''),

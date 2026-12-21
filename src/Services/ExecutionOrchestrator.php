@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
 use LibreNMS\Plugins\Semaphore\Exceptions\DeviceLockUnavailableException;
+use LibreNMS\Plugins\Semaphore\Exceptions\LimitMismatchException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreTransportException;
 use RuntimeException;
@@ -171,10 +172,10 @@ final class ExecutionOrchestrator
         }
         if ($req->approvalId !== null) {
             $approvalRec = $approvalSvc?->find($req->approvalId);
-            $paramsHash = hash('sha256', (string) json_encode([
+            $canonicalHash = ChangeApprovalService::computeCanonicalParamsHash([
                 'project_id' => $req->projectId,
                 'template_id' => $tplId,
-                'device_ids' => array_values(array_map('intval', $req->allDeviceIds)),
+                'device_ids' => $req->allDeviceIds,
                 'targets' => $req->targets,
                 'dry_run' => $req->dryRun,
                 'diff' => $req->diff,
@@ -182,14 +183,14 @@ final class ExecutionOrchestrator
                 'skip_tags' => (string) ($req->skipTags ?? ''),
                 'git_branch' => (string) ($req->gitBranch ?? ''),
                 'survey' => $req->survey,
-            ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            ]);
             $val = ChangeApprovalService::validateApprovedRecord(
                 $approvalRec,
                 $req->projectId,
                 $tplId,
                 $req->allDeviceIds,
                 $req->userId,
-                $paramsHash,
+                $canonicalHash,
             );
             if (! $val['valid']) {
                 return [
@@ -472,10 +473,11 @@ final class ExecutionOrchestrator
                 $this->runs->saveOxidizedRevisions($recordId, $oxidizedRevisions);
             }
 
-            // 5b. Atomically claim verified approval before calling Semaphore to prevent replay (#3).
+            // 5b. Atomically claim verified single-use approval before calling Semaphore to prevent replay (#3).
+            // Rollout waves set consumeApproval=false so one rollout-level approval covers all waves.
             $approvalClaimed = false;
-            if ($verifiedApprovalId !== null && $approvalSvc !== null) {
-                $approvalClaimed = $approvalSvc->claimApproved($verifiedApprovalId, $req->projectId, $tplId, $req->allDeviceIds);
+            if ($req->consumeApproval && $verifiedApprovalId !== null && $approvalSvc !== null) {
+                $approvalClaimed = $approvalSvc->claimApproved($verifiedApprovalId, $req->projectId, $tplId, $req->allDeviceIds, $req->userId, $canonicalHash ?? null);
                 if (! $approvalClaimed) {
                     $cleaned = $this->maintenance->cancelCreatedSchedule($maintId);
                     $this->runs->markFailedTrigger($recordId, $cleaned);
@@ -543,6 +545,29 @@ final class ExecutionOrchestrator
                     'runUuid' => $runUuid,
                     'idempotentReplay' => false,
                     'errorResponse' => null,
+                ];
+            } catch (LimitMismatchException $e) {
+                // Keep device lock and maintenance window active — task may still be running!
+                $keepLock = true;
+                $this->runs->markAmbiguousTimeout($recordId, $e->getMessage());
+                if ($e->taskId > 0) {
+                    $this->runs->markSubmitted($recordId, $e->taskId);
+                }
+                AuditLogger::recordMaintenanceCleanup($req->username, $maintId ?? 0, 'CRITICAL limit_violation: '.$e->getMessage());
+
+                return [
+                    'task' => null,
+                    'maintId' => $maintId,
+                    'runUuid' => $runUuid,
+                    'idempotentReplay' => false,
+                    'errorResponse' => response()->json([
+                        'ok' => false,
+                        'error' => $e->getMessage(),
+                        'limit_violation' => true,
+                        'stop_succeeded' => $e->stopSucceeded,
+                        'task_id' => $e->taskId > 0 ? $e->taskId : null,
+                        'run_uuid' => $runUuid,
+                    ], 504),
                 ];
             } catch (SemaphoreTransportException $e) {
                 $this->runs->markAmbiguousTimeout($recordId);

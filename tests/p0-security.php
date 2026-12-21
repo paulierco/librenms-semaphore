@@ -53,7 +53,9 @@ $validRec = [
     'project_id' => 3,
     'template_id' => 7,
     'status' => 'approved',
-    'payload' => ['device_ids' => [100, 101, 102]],
+    'params_hash' => hash('sha256', 'p0-valid'),
+    'expires_at' => gmdate('c', time() + 3600),
+    'payload' => ['device_ids' => [100, 101, 102], 'params_hash' => hash('sha256', 'p0-valid')],
 ];
 assertP0(ChangeApprovalService::validateApprovedRecord($validRec, 3, 7, [100, 101])['valid'] === true,
     '#3 validateApprovedRecord accepts matching approved record covering target devices');

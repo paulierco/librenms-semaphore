@@ -65,6 +65,7 @@ final class FakeSemaphoreClient extends SemaphoreClient
                     'inventory_id' => 2,
                     'environment_id' => 3,
                     'allow_override_branch_in_task' => true,
+                    'task_params' => ['allow_override_limit' => true],
                     'survey_vars' => [
                         ['name' => 'target_version', 'title' => 'Target version', 'type' => 'string', 'required' => true],
                         ['name' => 'api_secret', 'title' => 'API secret', 'type' => 'secret', 'required' => false],

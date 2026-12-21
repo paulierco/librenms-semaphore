@@ -133,6 +133,17 @@ final class RolloutService
             throw new InvalidArgumentException('Selected rollback template is not allowed.');
         }
 
+        $approvalId = ! empty($options['approval_id']) ? (int) $options['approval_id'] : null;
+        $changeTicket = isset($options['change_ticket']) && is_string($options['change_ticket']) && trim($options['change_ticket']) !== ''
+            ? trim($options['change_ticket'])
+            : null;
+        $planHash = hash('sha256', (string) json_encode([
+            'project_id' => $projectId,
+            'template_id' => $templateId,
+            'rollback_template_id' => $rollbackTpl,
+            'waves' => array_map(static fn (array $w): array => ['index' => $w['index'], 'device_ids' => $w['device_ids']], $waves),
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+
         return $this->store->create([
             'project_id' => $projectId,
             'template_id' => $templateId,
@@ -140,6 +151,9 @@ final class RolloutService
             'rollback_template_id' => $rollbackTpl,
             'name' => $cleanName,
             'user_id' => $userId,
+            'approval_id' => $approvalId,
+            'change_ticket' => $changeTicket,
+            'plan_hash' => $planHash,
             'username' => $username,
             'status' => 'planned',
             'current_wave' => 0,
@@ -536,9 +550,10 @@ final class RolloutService
             dryRun: false,
             note: "Rollback of rollout #{$rolloutId} ({$wave['label']})",
             scopeLabel: "rollout #{$rolloutId} rollback",
-            changeTicket: isset($cfg['change_ticket']) && is_string($cfg['change_ticket']) && trim($cfg['change_ticket']) !== '' ? trim($cfg['change_ticket']) : null,
-            approvalId: ! empty($cfg['approval_id']) ? (int) $cfg['approval_id'] : null,
+            changeTicket: isset($rollout['change_ticket']) && is_string($rollout['change_ticket']) && trim($rollout['change_ticket']) !== '' ? trim($rollout['change_ticket']) : null,
+            approvalId: ! empty($rollout['approval_id']) ? (int) $rollout['approval_id'] : null,
             idempotencyKey: "rollout-{$rolloutId}-wave-{$idx}-rollback-{$rbAttempt}",
+            consumeApproval: false,
         ));
 
         if ($exec['errorResponse'] !== null) {
@@ -694,9 +709,10 @@ final class RolloutService
             dryRun: $dryRun,
             note: "Rollout #{$claimed['id']} — {$wave['label']}",
             scopeLabel: "rollout #{$claimed['id']} {$wave['label']}",
-            changeTicket: isset($cfg['change_ticket']) && is_string($cfg['change_ticket']) && trim($cfg['change_ticket']) !== '' ? trim($cfg['change_ticket']) : null,
-            approvalId: ! empty($cfg['approval_id']) ? (int) $cfg['approval_id'] : null,
+            changeTicket: isset($claimed['change_ticket']) && is_string($claimed['change_ticket']) && trim($claimed['change_ticket']) !== '' ? trim($claimed['change_ticket']) : null,
+            approvalId: ! empty($claimed['approval_id']) ? (int) $claimed['approval_id'] : null,
             idempotencyKey: "rollout-{$claimed['id']}-wave-{$idx}-try-{$attempt}",
+            consumeApproval: false,
         ));
 
         if ($exec['errorResponse'] !== null) {

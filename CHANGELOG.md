@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.1
+
+### Round-2 Security Review Fixes: Canonical Approval Binding & Expiry, Fail-Closed `--limit`, Multi-Wave Rollout Approvals & Binary IP Lookup
+- **Real Approval Binding & Expiry:** Added migration `2026_12_08_000017_add_params_hash_expiry_to_semaphore_approvals.php` (`params_hash`, `expires_at`). `ChangeApprovalService::computeCanonicalParamsHash()` sorts `device_ids`, `targets`, and `survey` keys; `createRequest()` persists both fields; `validateApprovedRecord()` and `claimApproved()` now fail closed when either is missing, expired, or mismatched.
+- **Fail-Closed `--limit` & `LimitMismatchException`:** Missing `task_params` is now **denied** (`allowLimit` requires explicit `allow_override_limit: true`). Empty returned `limit` triggers a task re-fetch and throws `LimitMismatchException` if still missing or mismatched. `ExecutionOrchestrator` catches `LimitMismatchException`, keeps device locks and maintenance windows active, records the task ID, marks `ambiguous_timeout`, and reports whether the stop request succeeded.
+- **Rollout Approvals & Tickets End-to-End:** `RolloutStore` persists and hydrates `approval_id`, `change_ticket`, and `plan_hash` columns. `RolloutService` computes `plan_hash`, reads those columns directly, and passes `consumeApproval: false` on `ExecutionRequest` so a single rollout approval covers all waves without breaking wave 2+.
+- **Binary IP Target Lookup:** `TaskAuthorizationService::userAllowsLimitTokens()` now uses `inet_pton()` when `SEMAPHORE_TARGET_FIELD=ip` and queries only the configured field (no mixed `orWhereIn`).
+- **Pre-release Note:** Marked GitHub `v1.0.0` release as pre-release until these round-2 fixes landed.
+
 ## v1.0.0
 
 ### Phase 5: Shared Styles, Modular JS Core & Production Readiness
