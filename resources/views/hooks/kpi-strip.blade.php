@@ -32,6 +32,6 @@
     </div>
     <div style="border:1px solid var(--sem-border);background:var(--sem-stripe);border-radius:7px;padding:8px 11px">
         <div class="sem-sub" style="margin:0;font-size:11px">Active schedules</div>
-        <div style="font-size:18px;font-weight:700;line-height:1.25">{{ $kpiActiveSched }} <span class="sem-sub" style="font-size:12px;font-weight:500">/ {{ $kpiTotalSched }}</span></div>
+        <div style="font-size:18px;font-weight:700;line-height:1.25">{{ $kpiActiveSched }} <span class="sem-sub" style="font-size:12px;font-weight:500">active of {{ $kpiTotalSched }}</span></div>
     </div>
 </div>

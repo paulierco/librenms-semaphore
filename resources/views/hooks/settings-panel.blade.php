@@ -16,7 +16,8 @@
         .sem-set-sub { color:var(--sem-muted); font-size:11px; margin-top:3px; line-height:1.4; }
         .sem-set-check { display:block; position:relative; padding-left:22px; font-size:12px; font-weight:normal; line-height:1.45; margin:6px 0; cursor:pointer; }
         .sem-set-check > input[type="checkbox"] { position:absolute; left:0; top:3px; margin:0; }
-        .sem-set-checks-grid { grid-column:1 / -1; display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:2px 24px; padding-top:4px; }
+        .sem-set-checks-grid { grid-column:1 / -1; display:grid; grid-template-columns:1fr; gap:2px; padding-top:4px; }
+        .sem-settings-wrap label > code { color:var(--sem-muted); background:rgba(127,127,127,.10); font-size:10px; font-weight:500; padding:1px 4px; border-radius:3px; }
     </style>
 
     <div class="sem-set-card">
@@ -265,7 +266,7 @@
             $savedPolicies = is_array($templatePolicies ?? null) ? $templatePolicies : [];
         @endphp
         <div class="sem-set-section" style="margin-top:18px;padding-top:16px">
-            <h4>6. Explicit Template Risk &amp; OS/Model Compatibility Policies (3.9 &amp; 3.10)</h4>
+            <h4>6. Explicit Template Risk &amp; OS/Model Compatibility Policies</h4>
             <div class="sem-set-sub" style="margin-bottom:10px">
                 Classify templates explicitly (<code>read_only</code>, <code>low</code>, <code>medium</code>, <code>high</code>, <code>critical</code>) and restrict execution to approved LibreNMS <code>os</code> and hardware <code>model</code> patterns so an AOS8 playbook can never accidentally run on an AOS6 switch.
             </div>
@@ -361,7 +362,7 @@
             $savedRoles = is_array($rbacRoles ?? null) ? $rbacRoles : [];
         @endphp
         <div class="sem-set-section" style="margin-top:18px;padding-top:16px">
-            <h4>7. Granular Automation RBAC Role Assignments (3.7)</h4>
+            <h4>7. Granular Automation RBAC Role Assignments</h4>
             <div class="sem-set-sub" style="margin-bottom:10px">
                 Assign automation-specific roles (<code>noc</code>, <code>engineer</code>, <code>senior</code>, <code>admin</code>) with optional project, OS, site, and max-risk scopes.
             </div>

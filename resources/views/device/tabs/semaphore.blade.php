@@ -168,6 +168,12 @@
                     @if($inMaintenance)
                         <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="This device is currently covered by an active LibreNMS Scheduled Maintenance window"><i class="fa fa-wrench"></i> In LibreNMS Maintenance</span>
                     @endif
+                    @if((bool) config('semaphore.allow_http', false) && str_starts_with(strtolower((string) config('semaphore.url', '')), 'http://'))
+                        <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_ALLOW_HTTP is enabled — API bearer token is transmitted over unencrypted HTTP">⚠ Plain HTTP — token unencrypted</span>
+                    @endif
+                    @if((bool) config('semaphore.read_only_mode', false))
+                        <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_READ_ONLY_MODE is enabled — playbook triggers and mutations are blocked">⚠ Read-Only Mode</span>
+                    @endif
                     @if($apiReachable)
                         <span class="sem-pill-ok">● Semaphore API reachable</span>
                     @else
@@ -176,8 +182,10 @@
                 </div>
             </div>
 
-            @if($apiReachable)
+            @if($apiReachable && (int) ($stats['total'] ?? 0) > 0)
                 @include('semaphore::hooks.kpi-strip', ['stats' => $stats])
+            @elseif($apiReachable)
+                <div class="sem-sub" style="margin-bottom:10px" data-sem-kpi-empty>No runs yet on this device · {{ (int) ($stats['activeSchedules'] ?? 0) }} active of {{ (int) ($stats['totalSchedules'] ?? 0) }} schedules</div>
             @endif
             @if($runningCount > 0)
                 <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
@@ -198,7 +206,11 @@
                 <div class="alert alert-warning" style="margin-bottom:0">{{ $error }}</div>
             @elseif($canRun && $targetHost !== null)
                 @if(count($templates) === 0)
-                    <div class="alert alert-info" style="margin-bottom:0">No allowlisted Semaphore templates were found in this project.</div>
+                    <div class="alert alert-info" style="margin-bottom:0">
+                        <strong>No usable Semaphore templates in this project.</strong>
+                        Check that templates exist in Semaphore, match <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and have <strong>Allow override limit</strong> (Limit prompt) enabled in Semaphore's template settings.
+                        @if(!empty($canManage)) <a href="{{ route('semaphore.settings') }}" style="margin-left:6px">Open Settings →</a> @endif
+                    </div>
                 @else
                     {{-- Semaphore Views filter pills --}}
                     @if(count($views) > 0)
@@ -472,7 +484,7 @@
                     <button type="button" class="btn btn-default" data-sem-status-filter="success">Success</button>
                     <button type="button" class="btn btn-default" data-sem-status-filter="failed">Failed</button>
                 </div>
-                <input type="search" class="form-control input-sm" data-sem-history-search aria-label="Filter jobs by template, limit, or message" placeholder="Filter jobs by template, limit, or message…" style="width:260px">
+                <input type="search" class="form-control input-sm" data-sem-history-search aria-label="Filter jobs" placeholder="Filter jobs…" style="width:200px">
             </div>
 
             @foreach(['device' => $deviceTasks, 'all' => $allTasks] as $tabKey => $rows)

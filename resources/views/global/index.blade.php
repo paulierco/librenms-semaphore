@@ -104,10 +104,10 @@
     <div class="sem-card">
         <div class="sem-head">
             <div>
-                <h3>Semaphore Automation — Device Group Runner</h3>
+                <h3>Semaphore Automation</h3>
                 <div class="sem-sub">
                     Run allowlisted Ansible playbooks across LibreNMS Device Groups (up to {{ $maxGroupHosts }} hosts per batch)
-                    @if($inventoryEnabled) · Dynamic inventory feed enabled at <code>/plugin/semaphore/inventory</code> @endif
+                    @if($inventoryEnabled && !empty($canManage)) · Dynamic inventory feed enabled at <code>/plugin/semaphore/inventory</code> @endif
                 </div>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -127,6 +127,12 @@
                         $lhCls = $lhSt === 'ok' ? 'sem-pill-ok' : ($lhSt === 'degraded' ? 'sem-badge sem-badge-warn' : 'sem-pill-err');
                     @endphp
                     <span class="{{ $lhCls }}" title="{{ $lockHealth['detail'] ?? '' }}">● Locks: {{ $lockHealth['backend'] ?? 'cache' }}</span>
+                @endif
+                @if((bool) config('semaphore.allow_http', false) && str_starts_with(strtolower((string) config('semaphore.url', '')), 'http://'))
+                    <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_ALLOW_HTTP is enabled — API bearer token is transmitted over unencrypted HTTP">⚠ Plain HTTP — token unencrypted</span>
+                @endif
+                @if((bool) config('semaphore.read_only_mode', false))
+                    <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_READ_ONLY_MODE is enabled — playbook triggers and mutations are blocked">⚠ Read-Only Mode</span>
                 @endif
                 @if($apiReachable)
                     <span class="sem-pill-ok">● Semaphore API reachable</span>
@@ -160,7 +166,11 @@
             @if(count($groups) === 0 && count($adhocDevices ?? []) === 0)
                 <div class="alert alert-info" style="margin-bottom:0">No LibreNMS Device Groups or authorized devices are accessible to your account.</div>
             @elseif(count($templates) === 0)
-                <div class="alert alert-info" style="margin-bottom:0">No allowlisted Semaphore templates were found in the configured project.</div>
+                <div class="alert alert-info" style="margin-bottom:0">
+                    <strong>No usable Semaphore templates in this project.</strong>
+                    Check that templates exist in Semaphore, match <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and have <strong>Allow override limit</strong> (Limit prompt) enabled in Semaphore's template settings.
+                    @if(!empty($canManage)) <a href="{{ route('semaphore.settings') }}" style="margin-left:6px">Open Settings →</a> @endif
+                </div>
             @else
                 <div class="sem-tabs" style="margin-bottom:10px" role="group" aria-label="Target selection mode">
                     <button type="button" aria-selected="{{ count($groups) > 0 ? 'true' : 'false' }}" data-sem-target-mode="group" @if(count($groups) === 0) disabled @endif>LibreNMS Device Group ({{ count($groups) }})</button>
@@ -340,7 +350,13 @@
             <div class="sem-tabs" role="tablist">
                 <button type="button" role="tab" aria-selected="true" data-sem-history-tab="all" data-sem-tab-group="run">Recent jobs (<span data-sem-count-all>{{ count($recentTasks) }}</span>)</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="rollouts" data-sem-tab-group="campaigns">Rolling deployments ({{ count($rollouts ?? []) }})</button>
-                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="firmware" data-sem-tab-group="campaigns">Firmware compliance ({{ number_format((float) ($firmwareReport['compliancePercent'] ?? 0), 0) }}%)</button>
+                @php
+                    $fwTotalPol = (int) ($firmwareReport['totalDevices'] ?? 0);
+                    $fwLabel = $fwTotalPol > 0
+                        ? 'Firmware compliance ('.number_format((float) ($firmwareReport['compliancePercent'] ?? 0), 0).'%)'
+                        : 'Firmware compliance (not configured)';
+                @endphp
+                <button type="button" role="tab" aria-selected="false" data-sem-history-tab="firmware" data-sem-tab-group="campaigns">{{ $fwLabel }}</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="approvals" data-sem-tab-group="campaigns">Approvals ({{ count(array_filter($approvals ?? [], static fn ($a) => ($a['status'] ?? '') === 'pending')) }})</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="schedules" data-sem-tab-group="run">Schedules ({{ count($schedules) }})</button>
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="events" data-sem-tab-group="run">Activity ({{ count($events ?? []) }})</button>
@@ -348,7 +364,9 @@
                     <button type="button" role="tab" aria-selected="false" data-sem-history-tab="manage-templates" data-sem-tab-group="admin">Manage templates ({{ count($templates) }})</button>
                 @endif
                 <button type="button" role="tab" aria-selected="false" data-sem-history-tab="project-info" data-sem-tab-group="admin">Project info</button>
-                <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history"><i class="fa fa-refresh"></i></button>
+                @if(!empty($canManage))
+                    <button type="button" class="btn btn-default btn-xs" data-sem-refresh-history title="Refresh job history" aria-label="Refresh job history"><i class="fa fa-refresh" aria-hidden="true"></i></button>
+                @endif
             </div>
         </div>
         <script>
@@ -382,7 +400,7 @@
                 <button type="button" class="btn btn-default" data-sem-status-filter="success">Success</button>
                 <button type="button" class="btn btn-default" data-sem-status-filter="failed">Failed</button>
             </div>
-            <input type="search" class="form-control input-sm" data-sem-history-search placeholder="Filter jobs by template, limit, or message…" style="width:260px">
+            <input type="search" class="form-control input-sm" data-sem-history-search aria-label="Filter jobs" placeholder="Filter jobs…" style="width:200px">
         </div>
 
         <div data-sem-history-pane="all">

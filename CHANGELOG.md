@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.4
+
+### UX Polish: Security Warning Badges, Actionable Empty States, Muted Env Labels & Cleaner Navigation
+- **Security Warning Badges:** Added amber header badges for `Plain HTTP — token unencrypted` and `Read-Only Mode` on both the global Automation page and device Automation tab.
+- **Actionable Empty State:** Replaced `"No allowlisted Semaphore templates were found"` with clear guidance mentioning `SEMAPHORE_ALLOWED_TEMPLATES` and Semaphore's **Allow override limit** setting (plus an Settings link for admins).
+- **Honest Empty/Unconfigured States:** Device tab collapses 5 zero-value KPI tiles into one line when there are no runs yet; `"Firmware compliance (0%)"` shows `(not configured)` when no policies exist; `"Active schedules 0 / 0"` now reads `"0 active of 0"`.
+- **Settings Page Polish:** Styled env var names in labels as muted grey monospace instead of red, removed internal spec numbers (`(3.9 & 3.10)`, `(3.7)`), and switched checkbox lists to a clean single-column layout.
+- **Header & Filter Cleanup:** Renamed `"Device Group Runner"` to `"Automation"`, hid the dynamic inventory URL from non-admins, and shortened the cut-off filter placeholder to `"Filter jobs…"`.
+
 ## v1.0.3
 
 ### Round-3 Final Fixes: Canonical Approval Hash Parity, Non-AI Approval Endpoint, Raw Binary IP Key & `limit_violation` Ordering
