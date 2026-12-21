@@ -264,6 +264,8 @@
 
         @php
             $savedPolicies = is_array($templatePolicies ?? null) ? $templatePolicies : [];
+            $policyMeta = is_array($templatePolicyMeta ?? null) ? $templatePolicyMeta : [];
+            $policyTemplates = is_array($availableTemplates ?? null) ? $availableTemplates : [];
         @endphp
         <div class="sem-set-section" style="margin-top:18px;padding-top:16px">
             <h4>6. Explicit Template Risk &amp; OS/Model Compatibility Policies</h4>
@@ -275,7 +277,7 @@
                     <table class="table table-condensed table-striped" style="font-size:12px;margin-bottom:0">
                         <thead>
                             <tr>
-                                <th>Template ID</th>
+                                <th>Template</th>
                                 <th>Risk</th>
                                 <th>Supported OS</th>
                                 <th>Supported Models</th>
@@ -286,8 +288,21 @@
                         </thead>
                         <tbody>
                             @foreach($savedPolicies as $pol)
+                                @php
+                                    $polProjectId = (int) ($pol['project_id'] ?? 0);
+                                    $polTemplateId = (int) ($pol['template_id'] ?? 0);
+                                    $polMeta = $policyMeta[$polProjectId][$polTemplateId] ?? null;
+                                @endphp
                                 <tr>
-                                    <td><code>#{{ $pol['template_id'] }}</code>@if(($pol['project_id'] ?? 0) > 0) <small class="text-muted">(proj #{{ $pol['project_id'] }})</small>@endif</td>
+                                    <td>
+                                        <code>#{{ $polTemplateId }}</code>@if($polProjectId > 0) <small class="text-muted">(proj #{{ $polProjectId }})</small>@endif
+                                        @if(is_array($polMeta))
+                                            <div style="margin-top:2px"><strong>{{ ($polMeta['name'] ?? '') !== '' ? $polMeta['name'] : 'Unnamed template' }}</strong></div>
+                                            @if(($polMeta['playbook'] ?? '') !== '')<div><code>{{ $polMeta['playbook'] }}</code></div>@endif
+                                        @elseif($polProjectId > 0)
+                                            <div class="text-muted" style="font-size:11px"><em>Template metadata unavailable</em></div>
+                                        @endif
+                                    </td>
                                     <td><strong>{{ $pol['risk_level'] }}</strong></td>
                                     <td>{{ !empty($pol['supported_os']) ? implode(', ', $pol['supported_os']) : 'Any' }}</td>
                                     <td>{{ !empty($pol['supported_models']) ? implode(', ', $pol['supported_models']) : 'Any' }}</td>
@@ -333,8 +348,25 @@
                 <input type="hidden" name="project_id" value="0" data-sem-pol-project-id>
                 <div class="sem-set-grid">
                     <div class="form-group" style="margin-bottom:0">
-                        <label style="font-size:12px">Template ID</label>
-                        <input type="number" min="1" name="template_id" class="form-control input-sm" placeholder="e.g. 42">
+                        @if(count($policyTemplates) > 0)
+                            <label style="font-size:12px">Semaphore template</label>
+                            <select class="form-control input-sm" data-sem-pol-template-select aria-label="Semaphore template">
+                                <option value="" data-project-id="0" data-template-id="">— Select a template —</option>
+                                @foreach($policyTemplates as $ptpl)
+                                    <option value="{{ $ptpl['project_id'] }}:{{ $ptpl['id'] }}"
+                                            data-project-id="{{ $ptpl['project_id'] }}"
+                                            data-template-id="{{ $ptpl['id'] }}">
+                                        Project #{{ $ptpl['project_id'] }} · #{{ $ptpl['id'] }} — {{ $ptpl['name'] }}@if($ptpl['playbook'] !== '') ({{ $ptpl['playbook'] }})@endif
+                                    </option>
+                                @endforeach
+                            </select>
+                            <input type="hidden" name="template_id" value="" data-sem-pol-template-id>
+                            <div class="sem-set-sub">Loaded from Semaphore API. Selecting a template fills its project and ID automatically.</div>
+                        @else
+                            <label style="font-size:12px">Template ID</label>
+                            <input type="number" min="1" name="template_id" class="form-control input-sm" placeholder="e.g. 42">
+                            <div class="sem-set-sub">Semaphore template list unavailable; enter the numeric template ID manually.</div>
+                        @endif
                     </div>
                     <div class="form-group" style="margin-bottom:0">
                         <label style="font-size:12px">Risk Level</label>
@@ -546,6 +578,18 @@
     const polForm = root.querySelector('[data-sem-pol-form]');
     const polSubmit = root.querySelector('[data-sem-pol-submit]');
     const polCancel = root.querySelector('[data-sem-pol-cancel]');
+    const polTplSel = polForm ? polForm.querySelector('[data-sem-pol-template-select]') : null;
+    const syncPolicyTemplateSelection = () => {
+        if (!polForm || !polTplSel) return;
+        const opt = polTplSel.options[polTplSel.selectedIndex] || null;
+        const projEl = polForm.querySelector('[data-sem-pol-project-id]');
+        const tplEl = polForm.querySelector('[name="template_id"]');
+        if (projEl) projEl.value = (opt && opt.dataset.projectId) ? opt.dataset.projectId : '0';
+        if (tplEl) tplEl.value = (opt && opt.dataset.templateId) ? opt.dataset.templateId : '';
+    };
+    if (polTplSel) {
+        polTplSel.addEventListener('change', syncPolicyTemplateSelection);
+    }
     const resetPolicyForm = () => {
         if (!polForm) return;
         polForm.reset();
@@ -553,6 +597,10 @@
         if (projEl) projEl.value = '0';
         const tplEl = polForm.querySelector('[name="template_id"]');
         if (tplEl) tplEl.readOnly = false;
+        if (polTplSel) {
+            polTplSel.disabled = false;
+            polTplSel.selectedIndex = 0;
+        }
         if (polSubmit) polSubmit.textContent = 'Save Template Policy';
         if (polCancel) polCancel.hidden = true;
     };
@@ -561,8 +609,24 @@
         if (!editBtn || !polForm) return;
         const setVal = (sel, val) => { const el = polForm.querySelector(sel); if (el) el.value = val; };
         const setChk = (sel, checked) => { const el = polForm.querySelector(sel); if (el) el.checked = checked; };
-        setVal('[data-sem-pol-project-id]', editBtn.dataset.projectId || '0');
-        setVal('[name="template_id"]', editBtn.dataset.templateId || '');
+        const editProjectId = editBtn.dataset.projectId || '0';
+        const editTemplateId = editBtn.dataset.templateId || '';
+        setVal('[data-sem-pol-project-id]', editProjectId);
+        setVal('[name="template_id"]', editTemplateId);
+        if (polTplSel) {
+            const targetValue = editProjectId + ':' + editTemplateId;
+            const hasOption = Array.from(polTplSel.options).some(opt => opt.value === targetValue);
+            if (!hasOption) {
+                const missing = document.createElement('option');
+                missing.value = targetValue;
+                missing.dataset.projectId = editProjectId;
+                missing.dataset.templateId = editTemplateId;
+                missing.textContent = 'Project #' + editProjectId + ' · #' + editTemplateId + ' — (template metadata unavailable)';
+                polTplSel.appendChild(missing);
+            }
+            polTplSel.value = targetValue;
+            polTplSel.disabled = true;
+        }
         const tplEl = polForm.querySelector('[name="template_id"]');
         if (tplEl) tplEl.readOnly = true;
         setVal('[name="risk_level"]', editBtn.dataset.riskLevel || 'low');

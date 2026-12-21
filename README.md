@@ -17,6 +17,7 @@ A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — lett
 | Read-only mode (`SEMAPHORE_READ_ONLY_MODE=true`) | Read-only | Read-only (`pause`/`abort` only) | Read-only (`pause`/`abort` only) | Read-only (`pause`/`abort` only) |
 
 ### Device `Automation` Tab
+- **Policy-Aware Template Visibility:** Templates with explicit OS/model policies are filtered per device on the Automation tab, and the Template Policies table in Settings shows each template's name and playbook next to its Semaphore template ID.
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
 - **Semaphore Views & Template Cards:** Category filter pills mirroring your Semaphore UI **Views**, live search, automatic vendor/OS matching badges (RouterOS, Cisco IOS/NX-OS, Arista EOS, Junos, Alcatel AOS, ArubaOS-CX, FortiOS, VyOS), last-run status badges, and one-click **Quick dry run** (`--check --diff`).
 - **Per-Template Inspector & Run History:** Click **Inspect** on any Template Card to view its linked Repository, Inventory, Variable Group, Survey Variables, and recent runs for that template with one-click **View log**.
