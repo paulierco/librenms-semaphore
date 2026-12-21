@@ -1,0 +1,11 @@
+parameters:
+    level: 5
+    paths:
+        - src/DTO
+        - src/Exceptions
+        - src/Services/SemaphorePolicy.php
+        - src/Services/OperationalProfileService.php
+        - src/Services/FailureClassifierService.php
+        - src/Services/StructuredResultService.php
+    ignoreErrors: []
+    reportUnmatchedIgnoredErrors: false

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.39.0
+
+### Phase 3: PHPUnit, PHPStan & Composer Metadata
+- **PHPUnit & PHPStan Scaffolding:** Added `phpunit.xml`, `phpstan.neon.dist` (level 5 starting baseline), `tests/bootstrap.php`, and behavioral unit tests under `tests/Unit/SecurityModelTest.php`.
+- **Composer Metadata:** Added `ext-json`, `require-dev` (`phpunit/phpunit`, `phpstan/phpstan`), `autoload-dev`, `scripts` (`test`, `analyse`, `lint`), and `support` links to `composer.json`.
+
 ## v0.38.0
 
 ### Phase 2: Migrations as Sole Schema Source of Truth
