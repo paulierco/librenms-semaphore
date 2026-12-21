@@ -115,10 +115,10 @@ final class SemaphoreTaskController
                 ], 503);
             }
             if ($eval['blockedByRequire']) {
-                return response()->json([
-                    'ok' => false,
-                    'error' => "LibreNMS Scheduled Maintenance required: '{$device->hostname}' is not in an active maintenance window. Select a Maintenance mode duration (15m–2h) or schedule maintenance in LibreNMS first.",
-                ], 422);
+                return $this->maintenanceRequiredResponse(
+                    "LibreNMS Scheduled Maintenance required: '{$device->hostname}' is not in an active maintenance window. Select a Maintenance mode duration (15m–2h) or schedule maintenance in LibreNMS first.",
+                    ['uncovered_hosts' => [(string) $device->hostname]]
+                );
             }
 
             $user = $request->user();
@@ -274,10 +274,10 @@ final class SemaphoreTaskController
                 return response()->json(['ok' => false, 'error' => 'All selected switches were excluded because they are currently in a LibreNMS maintenance window.'], 422);
             }
             if ($eval['blockedByRequire']) {
-                return response()->json([
-                    'ok' => false,
-                    'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) first.',
-                ], 422);
+                return $this->maintenanceRequiredResponse(
+                    'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) first.',
+                    ['uncovered_count' => count($eval['uncoveredIds'])]
+                );
             }
             if ($requiresConfirm && ! $dryRunBypass && strcasecmp($confirmText, (string) $group->name) !== 0) {
                 return response()->json([
@@ -435,10 +435,10 @@ final class SemaphoreTaskController
                 return response()->json(['ok' => false, 'error' => 'All selected switches were excluded because they are currently in a LibreNMS maintenance window.'], 422);
             }
             if ($eval['blockedByRequire']) {
-                return response()->json([
-                    'ok' => false,
-                    'error' => 'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) first.',
-                ], 422);
+                return $this->maintenanceRequiredResponse(
+                    'LibreNMS Scheduled Maintenance required: '.count($eval['uncoveredIds']).' selected switch(es) are outside an active maintenance window. Select a Maintenance mode duration (15m–2h) first.',
+                    ['uncovered_count' => count($eval['uncoveredIds'])]
+                );
             }
             if ($requiresConfirm && ! $dryRunBypass && strcasecmp($confirmText, 'CONFIRM') !== 0) {
                 return response()->json([
@@ -1295,6 +1295,25 @@ final class SemaphoreTaskController
             approvalState: 'not_required',
             idempotencyKey: $idempKey,
         ));
+    }
+
+    /** @param array<string,mixed> $extra */
+    private function maintenanceRequiredResponse(string $error, array $extra = []): JsonResponse
+    {
+        return response()->json(array_merge([
+            'ok' => false,
+            'error' => $error,
+            'error_code' => 'maintenance_required',
+            'maintenance_required' => true,
+            'suggested_maintenance_minutes' => $this->suggestedMaintenanceMinutes(),
+        ], $extra), 422);
+    }
+
+    private function suggestedMaintenanceMinutes(): int
+    {
+        $configured = SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0));
+
+        return $configured > 0 ? $configured : 60;
     }
 
     private function requestedProject(Request $request): ?int

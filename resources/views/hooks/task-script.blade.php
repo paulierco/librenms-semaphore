@@ -1612,35 +1612,66 @@
         if (submitBtn) submitBtn.disabled = true;
         root.querySelectorAll('[data-sem-quick-dry]').forEach(b => { b.disabled = true; });
         try {
-            const { res, data } = await semFetchJson(runUrl, {
-                method: 'POST',
-                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
-                body: JSON.stringify(payload)
-            });
-            if (!res.ok || !data.ok) {
-                if (data.preflight) renderPreflightReport(data.preflight);
-                if (formError) { formError.textContent = data.error || 'Failed to start Semaphore task.'; formError.hidden = false; }
+            let requestPayload = payload;
+            let maintenancePrompted = false;
+            while (true) {
+                const { res, data } = await semFetchJson(runUrl, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify(requestPayload)
+                });
+                if (!res.ok || !data.ok) {
+                    if (!maintenancePrompted && data.maintenance_required) {
+                        maintenancePrompted = true;
+                        const minutes = Number(data.suggested_maintenance_minutes || 60);
+                        const targetLabel = mode === 'device'
+                            ? (root.dataset.semTargetName || 'this switch')
+                            : 'the selected switch(es)';
+                        const promptText = 'LibreNMS maintenance is required for ' + targetLabel + '.\n\n'
+                            + 'Create a LibreNMS maintenance window automatically for ' + minutes + ' minutes and continue?\n\n'
+                            + 'OK = Yes, create maintenance and continue\nCancel = No, stop';
+                        const approved = (typeof window !== 'undefined' && typeof window.confirm === 'function')
+                            ? window.confirm(promptText)
+                            : false;
+                        if (!approved) {
+                            if (formError) {
+                                formError.textContent = 'Run stopped: no LibreNMS maintenance window was created for ' + targetLabel + '.';
+                                formError.hidden = false;
+                            }
+                            return;
+                        }
+                        const maintSelect = form ? form.querySelector('select[name="maintenance_minutes"]') : null;
+                        if (maintSelect && Array.from(maintSelect.options).some(opt => Number(opt.value) === minutes)) {
+                            maintSelect.value = String(minutes);
+                        }
+                        requestPayload = Object.assign({}, requestPayload, { maintenance_minutes: minutes });
+                        continue;
+                    }
+                    if (data.preflight) renderPreflightReport(data.preflight);
+                    if (formError) { formError.textContent = data.error || 'Failed to start Semaphore task.'; formError.hidden = false; }
+                    return;
+                }
+                if (confirmInput) confirmInput.value = '';
+                activeMaintScheduleId = Number(data.maintenance_schedule_id || 0);
+                if (formNotice) {
+                    const notes = [];
+                    if (Number(data.maintenance_minutes || 0) > 0 && activeMaintScheduleId > 0) {
+                        notes.push('LibreNMS Maintenance Mode scheduled for ' + data.maintenance_minutes + ' minutes (schedule #' + activeMaintScheduleId + ') — alerts silenced during execution.');
+                    }
+                    if (Array.isArray(data.excludedHosts) && data.excludedHosts.length > 0) {
+                        notes.push('Excluded ' + data.excludedHosts.length + ' switch(es) already in LibreNMS maintenance: ' + data.excludedHosts.join(', '));
+                    }
+                    if (notes.length > 0) {
+                        formNotice.textContent = notes.join(' ');
+                        formNotice.hidden = false;
+                    }
+                }
+                const t = data.task || {};
+                const tpl = templatesData.find(x => Number(x.id) === Number(requestPayload.template_id));
+                const tplName = tpl ? tpl.name : ('Template #' + requestPayload.template_id);
+                openLog(t.id, '#' + t.id + ' · ' + tplName);
                 return;
             }
-            if (confirmInput) confirmInput.value = '';
-            activeMaintScheduleId = Number(data.maintenance_schedule_id || 0);
-            if (formNotice) {
-                const notes = [];
-                if (Number(data.maintenance_minutes || 0) > 0 && activeMaintScheduleId > 0) {
-                    notes.push('LibreNMS Maintenance Mode scheduled for ' + data.maintenance_minutes + ' minutes (schedule #' + activeMaintScheduleId + ') — alerts silenced during execution.');
-                }
-                if (Array.isArray(data.excludedHosts) && data.excludedHosts.length > 0) {
-                    notes.push('Excluded ' + data.excludedHosts.length + ' switch(es) already in LibreNMS maintenance: ' + data.excludedHosts.join(', '));
-                }
-                if (notes.length > 0) {
-                    formNotice.textContent = notes.join(' ');
-                    formNotice.hidden = false;
-                }
-            }
-            const t = data.task || {};
-            const tpl = templatesData.find(x => Number(x.id) === Number(payload.template_id));
-            const tplName = tpl ? tpl.name : ('Template #' + payload.template_id);
-            openLog(t.id, '#' + t.id + ' · ' + tplName);
         } catch (err) {
             if (formError) { formError.textContent = 'Request error: ' + String(err); formError.hidden = false; }
         } finally {

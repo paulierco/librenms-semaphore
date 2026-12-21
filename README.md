@@ -58,6 +58,7 @@ Available to read-write/admin users (toggleable via `SEMAPHORE_MANAGE_PROJECT` /
 - Built-in **Test connection & list projects** button that verifies connectivity, shows Semaphore/Ansible versions, and displays clickable project chips to fill in `SEMAPHORE_PROJECT_ID`.
 
 ### LibreNMS-Native Integrations
+- **Maintenance Prompt:** When a template requires maintenance and the target is not covered, the run form offers a yes/no prompt to create a LibreNMS maintenance window automatically and continue; choosing No stops without creating one.
 - **LibreNMS Scheduled Maintenance Sync & Exclusion:**
   - Displays live **In LibreNMS Maintenance** badges on the device Automation tab and `[maint]` tags on switch chips in the Group/Ad-hoc Runner.
   - Supports **Exclude in-maintenance** (`SEMAPHORE_EXCLUDE_IN_MAINTENANCE`, plus per-run checkbox) to skip switches already under maintenance, **Require maintenance window** (`SEMAPHORE_REQUIRE_MAINTENANCE`) for disruptive/upgrade jobs, and default **Auto-Maintenance Mode** (`SEMAPHORE_AUTO_MAINTENANCE_MINUTES` — `15m / 30m / 60m / 2h`, skipping already-covered switches).
