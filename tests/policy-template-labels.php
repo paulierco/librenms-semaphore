@@ -17,6 +17,7 @@ $tabSrc = (string) file_get_contents($root.'/src/Tabs/SemaphoreTab.php');
 $tabBlade = (string) file_get_contents($root.'/resources/views/device/tabs/semaphore.blade.php');
 $settingsSrc = (string) file_get_contents($root.'/src/Services/SettingsService.php');
 $settingsBlade = (string) file_get_contents($root.'/resources/views/hooks/settings-panel.blade.php');
+$taskScript = (string) file_get_contents($root.'/resources/views/hooks/task-script.blade.php');
 
 checkPolicyLabels(
     str_contains($tabSrc, 'checkCompatibility($pol, $compatDevice)')
@@ -53,6 +54,13 @@ checkPolicyLabels(
         && str_contains($settingsBlade, 'Project #{{ $ptpl[\'project_id\'] }} · #{{ $ptpl[\'id\'] }}')
         && str_contains($settingsBlade, 'syncPolicyTemplateSelection'),
     'Template policy form provides a Semaphore template selector with project/ID/name/playbook'
+);
+checkPolicyLabels(
+    str_contains($taskScript, "wrap.style.flex = '1 1 320px'")
+        && str_contains($taskScript, "input.style.width = '100%'")
+        && str_contains($taskScript, "help.className = 'sem-sub'")
+        && str_contains($taskScript, 'help.textContent = sv.description'),
+    'Survey inputs are wide and show visible description/example help text'
 );
 
 echo "All policy template label and selector tests passed.\n";

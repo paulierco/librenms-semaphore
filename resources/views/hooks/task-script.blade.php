@@ -162,6 +162,9 @@
             const wrap = document.createElement('div');
             wrap.className = 'form-group';
             wrap.style.marginBottom = '0';
+            wrap.style.flex = '1 1 320px';
+            wrap.style.minWidth = '280px';
+            wrap.style.maxWidth = '620px';
 
             const fieldId = 'sem-survey-' + String(sv.name || '').replace(/[^a-zA-Z0-9_-]/g, '_');
             const label = document.createElement('label');
@@ -193,13 +196,21 @@
                 input.className = 'form-control input-sm';
                 input.type = sv.type === 'secret' ? 'password' : (sv.type === 'int' || sv.type === 'integer' ? 'number' : 'text');
                 input.placeholder = sv.description || sv.name;
-                input.style.width = '185px';
             }
+            input.style.width = '100%';
             input.id = fieldId;
             if (sv.description) input.setAttribute('aria-label', (sv.title || sv.name) + ': ' + sv.description);
             input.setAttribute('data-sem-survey-field', sv.name);
             input.required = !!sv.required;
             wrap.appendChild(input);
+            if (sv.description) {
+                const help = document.createElement('div');
+                help.className = 'sem-sub';
+                help.style.fontSize = '11px';
+                help.style.marginTop = '3px';
+                help.textContent = sv.description;
+                wrap.appendChild(help);
+            }
             surveyContainer.appendChild(wrap);
         });
     }
