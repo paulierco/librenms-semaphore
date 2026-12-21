@@ -21,12 +21,15 @@ use LibreNMS\Plugins\Semaphore\Services\DeviceLockService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\ExecutionOrchestrator;
 use LibreNMS\Plugins\Semaphore\Services\FirmwarePolicyStore;
+use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\PortAutomationService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyStore;
 
 /**
  * Handles:
@@ -170,26 +173,98 @@ final class SemaphoreComplianceController
                 throw new InvalidArgumentException('Selected port automation template was not found in Semaphore.');
             }
 
+            // Enforce template safety policy, OS/model compatibility, typed confirmation, and maintenance guards (#6).
+            $policy = TemplatePolicyService::resolveEffectivePolicy(
+                $templateId,
+                (string) $tpl['name'],
+                app(TemplatePolicyStore::class)->findForTemplate($proj, $templateId)
+            );
+            $tpl['policy'] = $policy;
+
+            $compat = TemplatePolicyService::checkCompatibility($policy, [[
+                'device_id' => (int) $device->device_id,
+                'hostname' => (string) $device->hostname,
+                'os' => (string) ($device->os ?? ''),
+                'hardware' => (string) ($device->hardware ?? ''),
+            ]]);
+            if (! $compat['compatible']) {
+                $reason = $compat['incompatible'][0]['reason'] ?? 'Device is incompatible with this template policy.';
+
+                return response()->json(['ok' => false, 'error' => "Compatibility check failed: {$reason}", 'compatibility' => $compat], 422);
+            }
+
+            $dryRun = (bool) $request->boolean('dry_run', false);
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            $requiresConfirm = ! empty($policy['requires_confirm']);
+            $confirmText = is_string($request->input('confirm_text')) ? trim($request->input('confirm_text')) : '';
+
+            // Disallow running a non-read_only template disguised under a read-only port action on a protected port.
+            if (! $validated['mutating'] && ($policy['risk_level'] ?? 'medium') !== 'read_only' && ! $dryRunBypass) {
+                $prot = PortAutomationService::evaluatePortProtection($portCtx);
+                if ($prot['protected'] && ! ($forceProtected && $overrideReason !== '')) {
+                    throw new InvalidArgumentException(
+                        "Cannot run non-read-only template '{$tpl['name']}' (risk: {$policy['risk_level']}) on protected port '{$validated['survey']['interface_name']}'."
+                    );
+                }
+            }
+
+            if ($requiresConfirm && ! $dryRunBypass && strcasecmp($confirmText, (string) $device->hostname) !== 0) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => "Confirmation required: type '{$device->hostname}' to run '{$tpl['name']}'.",
+                ], 422);
+            }
+
             $target = SemaphorePolicy::deviceTarget($device);
             if ($target === null) {
                 throw new InvalidArgumentException('Device does not have a valid Ansible target.');
             }
 
+            $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+            $requireMaint = (bool) config('semaphore.require_maintenance', false) || ! empty($policy['require_maintenance']);
+            $maintenance = app(MaintenanceService::class);
+            $maintState = $maintenance->deviceMaintenanceState($device);
+            $eval = MaintenanceService::evaluateTargets(
+                [['device_id' => (int) $device->device_id, 'target' => $target, 'maintenance_state' => $maintState]],
+                false,
+                $requireMaint,
+                $maintMinutes,
+                $requiresConfirm || ! empty($policy['require_maintenance']),
+                $dryRunBypass
+            );
+            if ($eval['blockedByUnknown']) {
+                return response()->json(['ok' => false, 'error' => "Could not verify LibreNMS maintenance status for '{$device->hostname}'."], 503);
+            }
+            if ($eval['blockedByRequire']) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => "LibreNMS Scheduled Maintenance required for '{$device->hostname}'. Select a maintenance duration or schedule maintenance first.",
+                ], 422);
+            }
+
             $user = $request->user();
             $username = (string) ($user?->username ?: 'user');
+            $approvalId = is_numeric($request->input('approval_id')) ? (int) $request->input('approval_id') : null;
+            $changeTicket = is_string($request->input('change_ticket')) && trim($request->input('change_ticket')) !== ''
+                ? trim($request->input('change_ticket'))
+                : null;
             $exec = $orchestrator->execute(new ExecutionRequest(
                 projectId: $proj,
                 template: $tpl,
                 targets: [$target],
                 allDeviceIds: [(int) $device->device_id],
-                uncoveredIds: [(int) $device->device_id],
-                maintenanceMinutes: 0,
+                uncoveredIds: $eval['uncoveredIds'],
+                maintenanceMinutes: $maintMinutes,
                 userId: (int) ($user?->user_id ?? 0),
                 username: $username,
-                dryRun: ! $validated['mutating'] && (bool) $request->boolean('dry_run', false),
+                dryRun: $dryRun,
                 note: "Port action '{$validated['action']}' on {$validated['survey']['interface_name']}",
                 scopeLabel: "{$device->hostname}:{$validated['survey']['interface_name']}",
                 survey: $validated['survey'],
+                auditDevice: $device,
+                changeTicket: $changeTicket,
+                approvalId: $approvalId,
+                approvalState: 'not_required',
             ));
 
             if ($exec['errorResponse'] !== null) {

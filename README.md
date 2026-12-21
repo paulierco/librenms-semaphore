@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v0.31.0`)
+## Features (up to `v0.32.0`)
 
 ### Device `Automation` Tab
 - **KPI Summary Strip:** Displays **Recent runs**, **Success rate (%)**, **Failed**, **Running now**, and **Active schedules** at a glance.
@@ -103,7 +103,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 0.31.0
+./lnms plugin:add community/librenms-semaphore 0.32.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -139,8 +139,8 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_SHOW_LINK` | `true` | Show direct links to tasks in Semaphore UI |
 | `SEMAPHORE_INVENTORY_ENABLED` | `false` | Enable the Sanctum-authenticated `/plugin/semaphore/inventory` dynamic inventory endpoint |
 | `SEMAPHORE_TARGET_FIELD` | `hostname` | Map LibreNMS devices to Ansible `--limit` using `hostname` or `ip` |
-| `SEMAPHORE_MANAGE_PROJECT` | `true` | Allow read-write/admin users to create, edit, and delete Semaphore templates, views, repos, inventories, variable groups, integrations, runners, and keys from LibreNMS |
-| `SEMAPHORE_MANAGE_USERS` | `true` | Allow read-write/admin users to create/delete global Semaphore users and generate/revoke API tokens from LibreNMS |
+| `SEMAPHORE_MANAGE_PROJECT` | `false` | Allow **plugin admins** (`plugin.admin`) to create, edit, and delete Semaphore templates, views, repos, inventories, variable groups, integrations, runners, and keys from LibreNMS |
+| `SEMAPHORE_MANAGE_USERS` | `false` | Allow **plugin admins** (`plugin.admin`) to create/delete global Semaphore users and generate/revoke API tokens from LibreNMS |
 | `SEMAPHORE_AUTO_MAINTENANCE_MINUTES` | `0` | Default Auto-Maintenance duration (`0`, `15`, `30`, `60`, `120` min) pre-selected on Run forms |
 | `SEMAPHORE_REQUIRE_MAINTENANCE` | `false` | Require an active LibreNMS Scheduled Maintenance window (or Auto-Maintenance > 0) for disruptive/upgrade jobs |
 | `SEMAPHORE_EXCLUDE_IN_MAINTENANCE` | `false` | Exclude switches already in an active LibreNMS maintenance window by default during Group/Ad-hoc runs |

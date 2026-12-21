@@ -217,12 +217,90 @@ class ChangeApprovalService
         return $this->find($id) ?? $rec;
     }
 
+    /**
+     * Pure validation helper verifying an approval record matches the requested execution scope (#3).
+     *
+     * @param ?array<string,mixed> $record
+     * @param list<int> $deviceIds
+     * @return array{valid:bool,reason:string}
+     */
+    public static function validateApprovedRecord(?array $record, int $projectId, int $templateId, array $deviceIds): array
+    {
+        if ($record === null) {
+            return ['valid' => false, 'reason' => 'Approval record not found.'];
+        }
+        $status = strtolower(trim((string) ($record['status'] ?? '')));
+        if ($status !== 'approved') {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} is in '{$status}' state (must be 'approved' and unconsumed)."];
+        }
+        if ((int) ($record['project_id'] ?? 0) !== $projectId) {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} belongs to a different Semaphore project."];
+        }
+        if ((int) ($record['template_id'] ?? 0) !== $templateId) {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} is for a different template."];
+        }
+
+        $payload = is_array($record['payload'] ?? null) ? $record['payload'] : [];
+        $approvedIds = is_array($payload['device_ids'] ?? null)
+            ? array_values(array_unique(array_map('intval', $payload['device_ids'])))
+            : [];
+        if ($approvedIds !== [] && $deviceIds !== []) {
+            $missing = array_values(array_diff(array_map('intval', $deviceIds), $approvedIds));
+            if ($missing !== []) {
+                return ['valid' => false, 'reason' => "Approval #{$record['id']} does not cover target device ID(s): ".implode(', ', $missing).'.'];
+            }
+        }
+
+        return ['valid' => true, 'reason' => 'Approval verified.'];
+    }
+
+    /**
+     * Atomically claim an approved change request before triggering Semaphore so it cannot
+     * be replayed by concurrent requests (#3).
+     */
+    public function claimApproved(int $id, int $projectId, int $templateId, array $deviceIds): bool
+    {
+        if ($id <= 0 || ! $this->ensureTable()) {
+            return false;
+        }
+        $rec = $this->find($id);
+        $check = self::validateApprovedRecord($rec, $projectId, $templateId, $deviceIds);
+        if (! $check['valid']) {
+            return false;
+        }
+
+        $affected = DB::table(self::TABLE)
+            ->where('id', $id)
+            ->where('status', 'approved')
+            ->update([
+                'status' => 'executing',
+                'updated_at' => now(),
+            ]);
+
+        return $affected === 1;
+    }
+
+    /** Release an atomically claimed approval back to 'approved' if Semaphore definitively rejected submission. */
+    public function releaseClaim(int $id): void
+    {
+        if ($id <= 0 || ! $this->ensureTable()) {
+            return;
+        }
+        DB::table(self::TABLE)
+            ->where('id', $id)
+            ->where('status', 'executing')
+            ->update([
+                'status' => 'approved',
+                'updated_at' => now(),
+            ]);
+    }
+
     public function markExecuted(int $id, int $taskId): void
     {
         if ($id <= 0 || ! $this->ensureTable()) {
             return;
         }
-        DB::table(self::TABLE)->where('id', $id)->update([
+        DB::table(self::TABLE)->where('id', $id)->whereIn('status', ['approved', 'executing'])->update([
             'status' => 'executed',
             'task_id' => $taskId,
             'updated_at' => now(),

@@ -40,6 +40,9 @@ final class SemaphoreTab implements DeviceTab
         abort_unless($this->visible($device), 404);
 
         $canRun = Gate::allows('update', $device);
+        $isAdmin = Gate::allows('plugin.admin');
+        $canManage = $isAdmin && (bool) config('semaphore.manage_project', false);
+        $canManageUsers = $canManage && (bool) config('semaphore.manage_users', false);
         $targetHost = SemaphorePolicy::deviceTarget($device);
         $deviceOs = (string) ($device->os ?? '');
         $requestedProject = $request->query('project');
@@ -76,7 +79,7 @@ final class SemaphoreTab implements DeviceTab
             $schedules = $service->schedules($templates, $activeProjectId);
             $views = $service->views($activeProjectId);
             $events = $service->events(40, $activeProjectId);
-            $projectInfo = $service->projectInfo($activeProjectId);
+            $projectInfo = $service->projectInfo($activeProjectId, false);
             $warnings = $service->warnings();
             $stats = TaskService::computeStats($deviceTasks, $schedules);
             $runningCount = $stats['running'];
@@ -110,8 +113,8 @@ final class SemaphoreTab implements DeviceTab
 
         return [
             'canRun' => $canRun,
-            'canManage' => $canRun && (bool) config('semaphore.manage_project', true),
-            'canManageUsers' => $canRun && (bool) config('semaphore.manage_project', true) && (bool) config('semaphore.manage_users', true),
+            'canManage' => $canManage,
+            'canManageUsers' => $canManageUsers,
             'inMaintenance' => app(MaintenanceService::class)->isDeviceInMaintenance($device),
             'defaultMaintMinutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
             'requireMaintenance' => (bool) config('semaphore.require_maintenance', false),

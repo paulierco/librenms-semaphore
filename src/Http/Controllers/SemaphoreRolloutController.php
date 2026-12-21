@@ -19,6 +19,7 @@ use LibreNMS\Plugins\Semaphore\Services\OxidizedService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
+use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
 use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
 use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyStore;
@@ -159,53 +160,85 @@ final class SemaphoreRolloutController
 
     public function advance(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
-        return $this->runAction($request, fn (string $u): array => $rollouts->advance($rollout, $u), 'rollout.advance');
+        return $this->runAction($rollout, $request, fn (string $u): array => $rollouts->advance($rollout, $u), 'rollout.advance');
     }
 
     public function approve(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
-        return $this->runAction($request, fn (string $u): array => $rollouts->approveNextWave($rollout, $u), 'rollout.approve');
+        return $this->runAction(
+            $rollout,
+            $request,
+            fn (string $u, int $uid, bool $isAdmin): array => $rollouts->approveNextWave($rollout, $u, $uid, $isAdmin),
+            'rollout.approve'
+        );
     }
 
     public function pause(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
-        return $this->runAction($request, fn (string $u): array => $rollouts->pause($rollout, "Paused by {$u}"), 'rollout.pause');
+        return $this->runAction($rollout, $request, fn (string $u): array => $rollouts->pause($rollout, "Paused by {$u}"), 'rollout.pause');
     }
 
     public function resume(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
-        return $this->runAction($request, fn (string $u): array => $rollouts->resume($rollout, $u), 'rollout.resume');
+        return $this->runAction($rollout, $request, fn (string $u): array => $rollouts->resume($rollout, $u), 'rollout.resume');
     }
 
     public function retry(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
-        return $this->runAction($request, fn (string $u): array => $rollouts->retryFailedWave($rollout, $u), 'rollout.retry');
+        return $this->runAction($rollout, $request, fn (string $u): array => $rollouts->retryFailedWave($rollout, $u), 'rollout.retry');
     }
 
     public function skip(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
-        return $this->runAction($request, fn (string $u): array => $rollouts->skipFailedWave($rollout, $u), 'rollout.skip');
+        return $this->runAction($rollout, $request, fn (string $u): array => $rollouts->skipFailedWave($rollout, $u), 'rollout.skip');
     }
 
     public function abort(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
-        return $this->runAction($request, fn (string $u): array => $rollouts->abort($rollout, $u), 'rollout.abort');
+        return $this->runAction($rollout, $request, fn (string $u): array => $rollouts->abort($rollout, $u), 'rollout.abort');
     }
 
     public function rollback(int $rollout, Request $request, RolloutService $rollouts): JsonResponse
     {
-        return $this->runAction($request, fn (string $u): array => $rollouts->triggerRollback($rollout, $u), 'rollout.rollback');
+        return $this->runAction($rollout, $request, fn (string $u): array => $rollouts->triggerRollback($rollout, $u), 'rollout.rollback');
     }
 
-    /** @param callable(string):array<string,mixed> $fn */
-    private function runAction(Request $request, callable $fn, string $action): JsonResponse
+    /** @param callable(string,int,bool):array<string,mixed> $fn */
+    private function runAction(int $rolloutId, Request $request, callable $fn, string $action): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('update', Device::class);
 
+        $user = $request->user();
+        $isAdmin = Gate::forUser($user)->allows('plugin.admin');
+        $store = app(RolloutStore::class);
+        $record = $store->find($rolloutId);
+        if ($record === null) {
+            return response()->json(['ok' => false, 'error' => "Rolling deployment #{$rolloutId} not found."], 404);
+        }
+
+        // Per-device authorization (prevent IDOR across limited-scope engineers — #7).
+        if (! $isAdmin) {
+            $allIds = [];
+            foreach ((array) ($record['waves'] ?? []) as $w) {
+                foreach ((array) ($w['device_ids'] ?? []) as $did) {
+                    if ((int) $did > 0) {
+                        $allIds[(int) $did] = (int) $did;
+                    }
+                }
+            }
+            if ($allIds !== [] && ! app(TaskAuthorizationService::class)->userAllowsAllDeviceIds($user, array_values($allIds), 'update')) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'You are not authorized to control this rolling deployment because it targets devices outside your update scope.',
+                ], 403);
+            }
+        }
+
         try {
-            $username = (string) ($request->user()?->username ?: 'user');
-            $res = $fn($username);
+            $username = (string) ($user?->username ?: 'user');
+            $userId = (int) ($user?->user_id ?? 0);
+            $res = $fn($username, $userId, $isAdmin);
 
             return response()->json(['ok' => true, 'rollout' => $res]);
         } catch (InvalidArgumentException $e) {

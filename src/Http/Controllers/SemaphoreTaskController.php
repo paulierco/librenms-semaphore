@@ -1205,7 +1205,7 @@ final class SemaphoreTaskController
     public function projectBackup(Request $request, TaskService $service): Response
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
-        Gate::authorize('update', Device::class);
+        Gate::authorize('plugin.admin');
 
         $proj = $service->resolveProjectId($this->requestedProject($request));
         $backup = $service->projectBackup($proj);
@@ -1285,7 +1285,8 @@ final class SemaphoreTaskController
             auditDevice: $auditDevice,
             changeTicket: $changeTicket,
             approvalId: $approvalId,
-            approvalState: $approvalId !== null ? 'approved' : 'not_required',
+            // Never trust client-supplied approval_state; ExecutionOrchestrator verifies approval_id server-side (#3).
+            approvalState: 'not_required',
             idempotencyKey: $idempKey,
         ));
     }

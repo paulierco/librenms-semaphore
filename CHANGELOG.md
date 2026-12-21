@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.32.0
+
+### P0 Security & Authorization Hardening (Resolves #1 – #7)
+- **Admin-Only Semaphore Management (#1, #5):** Gated all project/resource/user/token CRUD endpoints in `SemaphoreManageController` and `SemaphoreTaskController::projectBackup()` behind `plugin.admin` instead of `device.update`. Changed `SEMAPHORE_MANAGE_PROJECT` and `SEMAPHORE_MANAGE_USERS` defaults to `false`.
+- **Stop Token & Global User Leaks on Device Page (#2):** `TaskService::projectInfo()` now omits `secretStorages`, `allUsers`, and `apiTokens` unless explicitly requested by a `plugin.admin` with `manage_users=true`. Device tab Blade now serializes only minimal `safeProjectInfo` (repository/inventory/environment names & IDs).
+- **Enforce Server-Side Change Approvals (#3):** `SemaphoreTaskController` no longer trusts client-supplied `approval_id` or sets `approval_state='approved'`. Added `ChangeApprovalService::validateApprovedRecord()`, `claimApproved()`, and `releaseClaim()`. `ExecutionOrchestrator` now verifies approval status, project, template, and device scope server-side, atomically claims approvals to prevent replay, and marks them `executed` upon submission.
+- **Enforce Granular RBAC & ServiceNow Ticket Rules (#4):** Wired `SEMAPHORE_RBAC_ENABLED` (`AutomationRbacService::evaluate()` + `actionForRiskLevel()`) and `SEMAPHORE_SERVICENOW_REQUIRE_TICKET` (`ChangeApprovalService::validateTicketFormat()`) directly into `ExecutionOrchestrator::execute()`.
+- **Harden Per-Port Automation (#6):** `SemaphoreComplianceController::runPortAction()` now resolves template safety policy, enforces OS/model compatibility, blocks non-`read_only` templates disguised under read-only port actions on protected ports, enforces typed confirmation, and enforces LibreNMS maintenance checks.
+- **Harden Rollout Actions (#7):** `SemaphoreRolloutController::runAction()` now verifies `update` permission on every device in the rollout (`TaskAuthorizationService::userAllowsAllDeviceIds()`). `RolloutService::approveNextWave()` enforces separation of duties (creator cannot self-approve) and RBAC `approve_changes`, and `launchWave()` attributes runs to the acting user.
+
 ## v0.31.0
 
 ### NAC Rollout Campaigns, Campaign Auto-Pause Guards, Change Evidence Reports, Failure Classification & Delegated Operations

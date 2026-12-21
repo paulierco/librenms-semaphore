@@ -62,11 +62,12 @@ expectTrue(str_contains($invCtrl, 'hasAccess($user)') && str_contains($invCtrl, 
     'SemaphoreInventoryController is opt-in and enforces per-device view authorization');
 
 $mgmtCtrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreManageController.php');
-expectTrue(str_contains($mgmtCtrlSrc, "Gate::authorize('update', Device::class)")
-    && str_contains($mgmtCtrlSrc, "config('semaphore.manage_project', true)")
-    && str_contains($mgmtCtrlSrc, "config('semaphore.manage_users', true)")
+expectTrue(str_contains($mgmtCtrlSrc, "Gate::authorize('plugin.admin')")
+    && ! str_contains($mgmtCtrlSrc, "Gate::authorize('update', Device::class)")
+    && str_contains($mgmtCtrlSrc, "config('semaphore.manage_project', false)")
+    && str_contains($mgmtCtrlSrc, "config('semaphore.manage_users', false)")
     && str_contains($mgmtCtrlSrc, "'Cache-Control', 'no-store, private'"),
-    'SemaphoreManageController enforces update RBAC, manage_project/manage_users guards, and no-store on tokens');
+    'SemaphoreManageController enforces plugin.admin RBAC, default-false manage_project/manage_users guards, and no-store on tokens');
 
 $settingsCtrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreSettingsController.php');
 expectTrue(str_contains($settingsCtrlSrc, "Gate::authorize('plugin.admin')")

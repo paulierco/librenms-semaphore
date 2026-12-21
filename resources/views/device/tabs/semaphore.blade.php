@@ -360,8 +360,15 @@
                         <div class="alert alert-success" data-sem-form-notice hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                         <div class="alert alert-danger" data-sem-form-error hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                     </form>
+                    @php
+                        $safeProjectInfo = [
+                            'repositories' => array_map(static fn ($r) => ['id' => (int) ($r['id'] ?? 0), 'name' => (string) ($r['name'] ?? '')], $projectInfo['repositories'] ?? []),
+                            'inventories' => array_map(static fn ($r) => ['id' => (int) ($r['id'] ?? 0), 'name' => (string) ($r['name'] ?? '')], $projectInfo['inventories'] ?? []),
+                            'environments' => array_map(static fn ($r) => ['id' => (int) ($r['id'] ?? 0), 'name' => (string) ($r['name'] ?? '')], $projectInfo['environments'] ?? []),
+                        ];
+                    @endphp
                     <script type="application/json" data-sem-templates-payload>@json($templates)</script>
-                    <script type="application/json" data-sem-project-info-payload>@json($projectInfo)</script>
+                    <script type="application/json" data-sem-project-info-payload>@json($safeProjectInfo)</script>
                 @endif
             @elseif(!$canRun)
                 <div class="alert alert-info" style="margin-bottom:0">You have read-only access to this device. You can inspect job history, schedules, and console logs below, but only read-write/admin users can trigger or stop Ansible jobs.</div>

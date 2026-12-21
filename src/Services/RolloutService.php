@@ -366,15 +366,28 @@ final class RolloutService
         return $rollout;
     }
 
-    /** Approve a rollout waiting at a manual or critical-tier wave gate and launch the next wave. */
-    public function approveNextWave(int $rolloutId, string $actorUsername): array
+    /**
+     * Approve a rollout waiting at a manual or critical-tier wave gate and launch the next wave (#7).
+     * Enforces separation of duties (creator cannot self-approve) and RBAC approve_changes when enabled.
+     */
+    public function approveNextWave(int $rolloutId, string $actorUsername, int $actorUserId = 0, bool $isAdmin = false): array
     {
         $rollout = $this->requireRollout($rolloutId);
         if ($rollout['status'] !== 'awaiting_approval') {
             throw new InvalidArgumentException('Rollout is not awaiting approval.');
         }
+        if ($actorUserId > 0 && $actorUserId === (int) ($rollout['user_id'] ?? 0)) {
+            throw new InvalidArgumentException('Separation of duties: rollout creator cannot self-approve their own wave.');
+        }
+        if (! $isAdmin && (bool) config('semaphore.rbac_enabled', false)) {
+            $rbac = new AutomationRbacService();
+            $roleRec = $actorUserId > 0 ? $rbac->findForUser($actorUserId) : null;
+            if ($roleRec === null || AutomationRbacService::evaluate($roleRec['role'], 'approve_changes')['decision'] !== 'allow') {
+                throw new InvalidArgumentException('Your automation role is not permitted to approve rollout waves.');
+            }
+        }
 
-        return $this->launchWave($rollout, (int) $rollout['current_wave'], $actorUsername);
+        return $this->launchWave($rollout, (int) $rollout['current_wave'], $actorUsername, $actorUserId);
     }
 
     public function pause(int $rolloutId, string $reason = 'Paused by operator'): array
@@ -593,7 +606,7 @@ final class RolloutService
     }
 
     /** @param array<string,mixed> $rollout @return array<string,mixed> */
-    private function launchWave(array $rollout, int $idx, string $actorUsername): array
+    private function launchWave(array $rollout, int $idx, string $actorUsername, int $actorUserId = 0): array
     {
         // Atomic pending -> submitting claim prevents duplicate waves during concurrent requests (2.6).
         $claimed = $this->store->claimWaveTransition((int) $rollout['id'], $idx, 'pending', 'submitting');
@@ -609,6 +622,7 @@ final class RolloutService
         $maintMins = (int) ($cfg['maintenance_minutes'] ?? 0);
         $dryRun = ! empty($cfg['dry_run']);
         $attempt = max(1, (int) ($wave['attempts'] ?? 1));
+        $effectiveUserId = $actorUserId > 0 ? $actorUserId : (int) $claimed['user_id'];
 
         // Route wave execution through the unified ExecutionOrchestrator (2.5) for full safety guarantees.
         $exec = $this->orchestrator->execute(new ExecutionRequest(
@@ -618,7 +632,7 @@ final class RolloutService
             allDeviceIds: $wave['device_ids'],
             uncoveredIds: $wave['device_ids'],
             maintenanceMinutes: $dryRun ? 0 : $maintMins,
-            userId: (int) $claimed['user_id'],
+            userId: $effectiveUserId,
             username: $actorUsername,
             dryRun: $dryRun,
             note: "Rollout #{$claimed['id']} — {$wave['label']}",

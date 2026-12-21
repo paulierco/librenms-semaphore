@@ -35,6 +35,9 @@ final class SemaphoreGlobalController
 
         $user = $request->user();
         $canRun = Gate::allows('update', Device::class);
+        $isAdmin = Gate::allows('plugin.admin');
+        $canManage = $isAdmin && (bool) config('semaphore.manage_project', false);
+        $canManageUsers = $canManage && (bool) config('semaphore.manage_users', false);
         $requestedProject = $request->query('project');
         $requestedProjectId = is_scalar($requestedProject) && ctype_digit((string) $requestedProject) ? (int) $requestedProject : null;
 
@@ -148,7 +151,7 @@ final class SemaphoreGlobalController
             $schedules = $service->schedules($templates, $activeProjectId);
             $views = $service->views($activeProjectId);
             $events = $service->events(40, $activeProjectId);
-            $projectInfo = $service->projectInfo($activeProjectId);
+            $projectInfo = $service->projectInfo($activeProjectId, $canManageUsers);
             $warnings = $service->warnings();
             $stats = TaskService::computeStats($recentTasks, $schedules);
             $runningCount = $stats['running'];
@@ -158,8 +161,8 @@ final class SemaphoreGlobalController
 
         return view('semaphore::global.index', [
             'canRun' => $canRun,
-            'canManage' => $canRun && (bool) config('semaphore.manage_project', true),
-            'canManageUsers' => $canRun && (bool) config('semaphore.manage_project', true) && (bool) config('semaphore.manage_users', true),
+            'canManage' => $canManage,
+            'canManageUsers' => $canManageUsers,
             'defaultMaintMinutes' => SemaphorePolicy::validateMaintenanceMinutes(config('semaphore.auto_maintenance_minutes', 0)),
             'requireMaintenance' => (bool) config('semaphore.require_maintenance', false),
             'defaultExcludeInMaintenance' => (bool) config('semaphore.exclude_in_maintenance', false),

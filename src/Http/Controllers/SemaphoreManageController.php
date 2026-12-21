@@ -570,10 +570,10 @@ final class SemaphoreManageController
         abort_unless(
             SemaphoreServiceProvider::isEnabled()
                 && SemaphoreServiceProvider::isConfigured()
-                && (bool) config('semaphore.manage_project', true),
+                && (bool) config('semaphore.manage_project', false),
             404
         );
-        Gate::authorize('update', Device::class);
+        Gate::authorize('plugin.admin');
     }
 
     private function authorizeManageUsers(): void
@@ -581,11 +581,11 @@ final class SemaphoreManageController
         abort_unless(
             SemaphoreServiceProvider::isEnabled()
                 && SemaphoreServiceProvider::isConfigured()
-                && (bool) config('semaphore.manage_project', true)
-                && (bool) config('semaphore.manage_users', true),
+                && (bool) config('semaphore.manage_project', false)
+                && (bool) config('semaphore.manage_users', false),
             404
         );
-        Gate::authorize('update', Device::class);
+        Gate::authorize('plugin.admin');
     }
 
     private function requestedProject(Request $request): ?int

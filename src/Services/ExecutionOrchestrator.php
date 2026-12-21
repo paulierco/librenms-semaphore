@@ -31,6 +31,9 @@ final class ExecutionOrchestrator
         private readonly RunRecordStore $runs,
         private readonly DeviceLockService $locks,
         private readonly DeviceStateSnapshotService $snapshots,
+        private readonly ?ChangeApprovalService $approvals = null,
+        private readonly ?AutomationRbacService $rbac = null,
+        private readonly ?TemplatePolicyStore $policyStore = null,
     ) {}
 
     /** Compute a deterministic parameter fingerprint for idempotency binding (2.4). */
@@ -63,6 +66,107 @@ final class ExecutionOrchestrator
     public function execute(ExecutionRequest $req): array
     {
         $paramsHash = self::computeParamsHash($req);
+
+        // 0. Server-side Policy, Granular RBAC (#4), ServiceNow Ticket (#4) & Change Approval (#3) gates.
+        $tplId = (int) ($req->template['id'] ?? 0);
+        $tplPolicy = is_array($req->template['policy'] ?? null)
+            ? $req->template['policy']
+            : TemplatePolicyService::resolveEffectivePolicy(
+                $tplId,
+                (string) ($req->template['name'] ?? ''),
+                $this->policyStore?->findForTemplate($req->projectId, $tplId)
+            );
+        $riskLevel = strtolower((string) ($tplPolicy['risk_level'] ?? 'medium'));
+        $dryRunBypass = $req->dryRun && ! empty($tplPolicy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($tplId);
+
+        $requiresApproval = ! $dryRunBypass && ! empty($tplPolicy['require_approval']);
+        $effectiveApprovalState = 'not_required';
+        $verifiedApprovalId = null;
+
+        // 0a. Granular Automation RBAC (when SEMAPHORE_RBAC_ENABLED=true)
+        if ((bool) config('semaphore.rbac_enabled', false)) {
+            $rbacService = $this->rbac ?? (class_exists(AutomationRbacService::class) ? new AutomationRbacService() : null);
+            $roleRec = $rbacService?->findForUser($req->userId);
+            if ($roleRec === null) {
+                return [
+                    'task' => null,
+                    'maintId' => null,
+                    'runUuid' => null,
+                    'idempotentReplay' => false,
+                    'errorResponse' => response()->json([
+                        'ok' => false,
+                        'error' => 'Granular RBAC is enabled and your user has no assigned automation role.',
+                    ], 403),
+                ];
+            }
+            $action = AutomationRbacService::actionForRiskLevel($riskLevel);
+            $eval = AutomationRbacService::evaluate($roleRec['role'], $action, $roleRec['scope'], [
+                'project_id' => $req->projectId,
+                'risk_level' => $riskLevel,
+            ]);
+            if ($eval['decision'] === 'deny') {
+                return [
+                    'task' => null,
+                    'maintId' => null,
+                    'runUuid' => null,
+                    'idempotentReplay' => false,
+                    'errorResponse' => response()->json(['ok' => false, 'error' => $eval['reason']], 403),
+                ];
+            }
+            if ($eval['decision'] === 'approval' && ! $dryRunBypass) {
+                $requiresApproval = true;
+            }
+        }
+
+        // 0b. ServiceNow Change Ticket enforcement (when SEMAPHORE_SERVICENOW_REQUIRE_TICKET=true)
+        if ((bool) config('semaphore.servicenow_require_ticket', false)
+            && ! $dryRunBypass
+            && in_array($riskLevel, ['high', 'critical'], true)
+        ) {
+            try {
+                ChangeApprovalService::validateTicketFormat($req->changeTicket);
+            } catch (InvalidArgumentException $e) {
+                return [
+                    'task' => null,
+                    'maintId' => null,
+                    'runUuid' => null,
+                    'idempotentReplay' => false,
+                    'errorResponse' => response()->json(['ok' => false, 'error' => $e->getMessage()], 422),
+                ];
+            }
+        }
+
+        // 0c. Server-side Change Approval verification (never trust client-supplied approval_id or approval_state)
+        $approvalSvc = $this->approvals;
+        if ($approvalSvc === null && ($requiresApproval || $req->approvalId !== null) && class_exists(ChangeApprovalService::class)) {
+            $approvalSvc = new ChangeApprovalService();
+        }
+        if ($req->approvalId !== null) {
+            $approvalRec = $approvalSvc?->find($req->approvalId);
+            $val = ChangeApprovalService::validateApprovedRecord($approvalRec, $req->projectId, $tplId, $req->allDeviceIds);
+            if (! $val['valid']) {
+                return [
+                    'task' => null,
+                    'maintId' => null,
+                    'runUuid' => null,
+                    'idempotentReplay' => false,
+                    'errorResponse' => response()->json(['ok' => false, 'error' => $val['reason']], 403),
+                ];
+            }
+            $verifiedApprovalId = $req->approvalId;
+            $effectiveApprovalState = 'approved';
+        } elseif ($requiresApproval) {
+            return [
+                'task' => null,
+                'maintId' => null,
+                'runUuid' => null,
+                'idempotentReplay' => false,
+                'errorResponse' => response()->json([
+                    'ok' => false,
+                    'error' => 'Change approval is required for this template/role before execution.',
+                ], 403),
+            ];
+        }
 
         // 1. Execution idempotency (2.4): covers pending, submitted, running, success, AND ambiguous_timeout.
         if ($req->idempotencyKey !== null && trim($req->idempotencyKey) !== '') {
@@ -291,8 +395,8 @@ final class ExecutionOrchestrator
                     'instance_id' => $req->instanceId,
                     'git_ref' => $req->gitBranch,
                     'change_ticket' => $req->changeTicket,
-                    'approval_id' => $req->approvalId,
-                    'approval_state' => $req->approvalState,
+                    'approval_id' => $verifiedApprovalId,
+                    'approval_state' => $effectiveApprovalState,
                     'idempotency_key' => $req->idempotencyKey,
                     'params_hash' => $paramsHash,
                 ]
@@ -321,6 +425,27 @@ final class ExecutionOrchestrator
                 $this->runs->saveOxidizedRevisions($recordId, $oxidizedRevisions);
             }
 
+            // 5b. Atomically claim verified approval before calling Semaphore to prevent replay (#3).
+            $approvalClaimed = false;
+            if ($verifiedApprovalId !== null && $approvalSvc !== null) {
+                $approvalClaimed = $approvalSvc->claimApproved($verifiedApprovalId, $req->projectId, $tplId, $req->allDeviceIds);
+                if (! $approvalClaimed) {
+                    $cleaned = $this->maintenance->cancelCreatedSchedule($maintId);
+                    $this->runs->markFailedTrigger($recordId, $cleaned);
+
+                    return [
+                        'task' => null,
+                        'maintId' => null,
+                        'runUuid' => null,
+                        'idempotentReplay' => false,
+                        'errorResponse' => response()->json([
+                            'ok' => false,
+                            'error' => "Approval #{$verifiedApprovalId} was already consumed or is no longer valid.",
+                        ], 409),
+                    ];
+                }
+            }
+
             // 6. Trigger Semaphore task with compensating cleanup on definitive rejection.
             try {
                 $task = $this->tasks->trigger(
@@ -338,7 +463,11 @@ final class ExecutionOrchestrator
                     $req->gitBranch,
                     $req->survey
                 );
-                $this->runs->markSubmitted($recordId, (int) ($task['id'] ?? 0));
+                $taskId = (int) ($task['id'] ?? 0);
+                $this->runs->markSubmitted($recordId, $taskId);
+                if ($approvalClaimed && $verifiedApprovalId !== null && $approvalSvc !== null) {
+                    $approvalSvc->markExecuted($verifiedApprovalId, $taskId);
+                }
                 // Retain the execution reservation lock until Semaphore reports a terminal task state.
                 $keepLock = true;
 
@@ -369,6 +498,9 @@ final class ExecutionOrchestrator
                     ),
                 ];
             } catch (InvalidArgumentException|SemaphoreHttpException $e) {
+                if ($approvalClaimed && $verifiedApprovalId !== null && $approvalSvc !== null) {
+                    $approvalSvc->releaseClaim($verifiedApprovalId);
+                }
                 $cleaned = $this->maintenance->cancelCreatedSchedule($maintId);
                 $this->runs->markFailedTrigger($recordId, $cleaned);
                 if ($cleaned && $maintId !== null) {

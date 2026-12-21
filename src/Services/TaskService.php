@@ -673,7 +673,7 @@ final class TaskService
      * (never emits secret values or environment JSON payloads).
      * @return array{repositories:list<array<string,mixed>>,inventories:list<array<string,mixed>>,environments:list<array<string,mixed>>}
      */
-    public function projectInfo(?int $projectId = null): array
+    public function projectInfo(?int $projectId = null, bool $includeSensitive = false): array
     {
         $proj = $this->resolveProjectId($projectId);
         $safeGet = function (string $path, ?string $section = null): array {
@@ -779,42 +779,44 @@ final class TaskService
         $rawRole = $safeGet("project/{$proj}/role");
         $currentRole = trim((string) ($rawRole['role'] ?? ''));
 
+        // Secret storages, global Semaphore users, and API tokens are ONLY fetched for plugin admins
+        // with SEMAPHORE_MANAGE_USERS=true (#2).
         $secretStorages = [];
-        foreach ($safeGet("project/{$proj}/secret_storages") as $ss) {
-            if (! is_array($ss)) { continue; }
-            $secretStorages[] = [
-                'id' => (int) ($ss['id'] ?? 0),
-                'name' => trim((string) ($ss['name'] ?? '')),
-                'type' => trim((string) ($ss['type'] ?? '')),
-            ];
-        }
-
-        // Global Semaphore users (only available when the API token belongs to a Semaphore admin).
         $allUsers = [];
-        foreach ($safeGet('users') as $su) {
-            if (! is_array($su)) { continue; }
-            $suId = (int) ($su['id'] ?? 0);
-            if ($suId <= 0) { continue; }
-            $allUsers[] = [
-                'id' => $suId,
-                'name' => trim((string) ($su['name'] ?? '')),
-                'username' => trim((string) ($su['username'] ?? '')),
-                'email' => trim((string) ($su['email'] ?? '')),
-                'admin' => ! empty($su['admin']),
-            ];
-        }
-
-        // API tokens for the authenticated Semaphore user (never exposes secrets beyond ID/status).
         $apiTokens = [];
-        foreach ($safeGet('user/tokens') as $tok) {
-            if (! is_array($tok)) { continue; }
-            $tid = trim((string) ($tok['id'] ?? ''));
-            if ($tid === '') { continue; }
-            $apiTokens[] = [
-                'id' => $tid,
-                'created' => trim((string) ($tok['created'] ?? '')),
-                'expired' => ! empty($tok['expired']),
-            ];
+        if ($includeSensitive) {
+            foreach ($safeGet("project/{$proj}/secret_storages") as $ss) {
+                if (! is_array($ss)) { continue; }
+                $secretStorages[] = [
+                    'id' => (int) ($ss['id'] ?? 0),
+                    'name' => trim((string) ($ss['name'] ?? '')),
+                    'type' => trim((string) ($ss['type'] ?? '')),
+                ];
+            }
+
+            foreach ($safeGet('users') as $su) {
+                if (! is_array($su)) { continue; }
+                $suId = (int) ($su['id'] ?? 0);
+                if ($suId <= 0) { continue; }
+                $allUsers[] = [
+                    'id' => $suId,
+                    'name' => trim((string) ($su['name'] ?? '')),
+                    'username' => trim((string) ($su['username'] ?? '')),
+                    'email' => trim((string) ($su['email'] ?? '')),
+                    'admin' => ! empty($su['admin']),
+                ];
+            }
+
+            foreach ($safeGet('user/tokens') as $tok) {
+                if (! is_array($tok)) { continue; }
+                $tid = trim((string) ($tok['id'] ?? ''));
+                if ($tid === '') { continue; }
+                $apiTokens[] = [
+                    'id' => $tid,
+                    'created' => trim((string) ($tok['created'] ?? '')),
+                    'expired' => ! empty($tok['expired']),
+                ];
+            }
         }
 
         return [

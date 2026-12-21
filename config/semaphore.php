@@ -31,10 +31,10 @@ return [
     'inventory_enabled' => (bool) env('SEMAPHORE_INVENTORY_ENABLED', false),
     // How LibreNMS device hostnames map to Ansible inventory hostnames: 'hostname' or 'ip'.
     'target_field' => (string) env('SEMAPHORE_TARGET_FIELD', 'hostname'),
-    // Allow read-write/admin users to create, edit, and delete Semaphore templates and project resources from LibreNMS.
-    'manage_project' => (bool) env('SEMAPHORE_MANAGE_PROJECT', true),
-    // Allow read-write/admin users to manage global Semaphore users and API tokens from LibreNMS.
-    'manage_users' => (bool) env('SEMAPHORE_MANAGE_USERS', true),
+    // Allow plugin admins to create, edit, and delete Semaphore templates and project resources from LibreNMS (default false for safety).
+    'manage_project' => (bool) env('SEMAPHORE_MANAGE_PROJECT', false),
+    // Allow plugin admins to manage global Semaphore users and API tokens from LibreNMS (default false for safety).
+    'manage_users' => (bool) env('SEMAPHORE_MANAGE_USERS', false),
     // Default Auto-Maintenance duration in minutes (0, 15, 30, 60, 120) pre-selected on non-dry-run jobs.
     'auto_maintenance_minutes' => (int) env('SEMAPHORE_AUTO_MAINTENANCE_MINUTES', 0),
     // Require an active LibreNMS Scheduled Maintenance window (or Auto-Maintenance > 0) for disruptive/upgrade jobs.

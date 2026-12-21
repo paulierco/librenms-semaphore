@@ -215,7 +215,14 @@ $service->deleteSchedule(15, 3);
 assertOk(end($client->calls)['method'] === 'DELETE' && end($client->calls)['path'] === 'project/3/schedules/15',
     'deleteSchedule() deletes schedule via Semaphore API');
 
-$info = $service->projectInfo(3);
+// #2: default projectInfo() omits sensitive admin fields (secretStorages, allUsers, apiTokens)
+$infoPublic = $service->projectInfo(3);
+assertOk($infoPublic['secretStorages'] === []
+    && $infoPublic['allUsers'] === []
+    && $infoPublic['apiTokens'] === [],
+    'projectInfo() omits secretStorages, allUsers, and apiTokens by default (#2)');
+
+$info = $service->projectInfo(3, true);
 assertOk(count($info['repositories']) === 1 && $info['repositories'][0]['git_branch'] === 'main'
     && count($info['inventories']) === 1 && $info['inventories'][0]['type'] === 'file'
     && count($info['environments']) === 1 && ! array_key_exists('json', $info['environments'][0])
@@ -228,7 +235,7 @@ assertOk(count($info['repositories']) === 1 && $info['repositories'][0]['git_bra
     && count($info['secretStorages']) === 1 && ! array_key_exists('params', $info['secretStorages'][0])
     && count($info['allUsers']) === 2 && $info['allUsers'][1]['username'] === 'bob'
     && count($info['apiTokens']) === 1 && $info['apiTokens'][0]['id'] === 'tok_existing_123456',
-    'projectInfo() returns full project metadata, team, role, secret storages, global users, and API tokens without leaking secrets');
+    'projectInfo(proj, true) returns full metadata, secret storages, global users, and API tokens only when explicitly requested for plugin.admin');
 
 $views = $service->views(3);
 assertOk(count($views) === 2 && $views[0]['title'] === 'Backups' && $views[1]['title'] === 'Upgrades',
