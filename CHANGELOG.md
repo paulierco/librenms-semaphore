@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.0
+
+### Phase 5: Shared Styles, Modular JS Core & Production Readiness
+- **Shared Light/Dark CSS Partial:** Added `resources/views/hooks/shared-styles.blade.php` unifying CSS variables, status badges, `.dark .sem-pill-err`, and `.sem-members-box`.
+- **Reusable Frontend Core Asset:** Added `public/js/semaphore-core.js` (`window.SemaphoreCore`) providing `copyText()` (plain-HTTP fallback), `fetchJson()` (419/HTML aware), and `confirm()` with zero `innerHTML`.
+- **Production Hardening Milestone Complete:** Consolidates P0–P3 security fixes (`v0.32.0`–`v0.35.0`), `--limit`/approval/ServiceNow/SSRF hardening (`v0.36.0`), rollout approvals & live owner re-checks (`v0.37.0`), zero runtime DDL (`v0.38.0`), PHPUnit/PHPStan scaffolding (`v0.39.0`), and `ExecutionResult` DTO + `experimental_modules` flag (`v0.40.0`).
+
 ## v0.40.0
 
 ### Phase 4: Typed `ExecutionResult` DTO & Experimental Modules Feature Flag
