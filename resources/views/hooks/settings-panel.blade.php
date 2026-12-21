@@ -70,7 +70,7 @@
                     <div class="sem-set-checks-grid" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-top:2px">
                         <label class="sem-set-check" style="margin:0">
                             <input type="checkbox" name="allow_http" value="1" @checked((bool) old('allow_http', !empty($v['allow_http']))) data-sem-set-http>
-                            Allow plain HTTP (<code>SEMAPHORE_ALLOW_HTTP</code>) — lab/internal only
+                            Allow plain HTTP (<code>SEMAPHORE_ALLOW_HTTP</code>) — internal only
                         </label>
                         <button type="button" class="btn btn-default btn-xs" data-sem-test-btn><i class="fa fa-plug"></i> Test connection &amp; list projects</button>
                     </div>

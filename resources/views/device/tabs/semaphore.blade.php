@@ -168,9 +168,6 @@
                     @if($inMaintenance)
                         <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="This device is currently covered by an active LibreNMS Scheduled Maintenance window"><i class="fa fa-wrench"></i> In LibreNMS Maintenance</span>
                     @endif
-                    @if((bool) config('semaphore.allow_http', false) && str_starts_with(strtolower((string) config('semaphore.url', '')), 'http://'))
-                        <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_ALLOW_HTTP is enabled — API bearer token is transmitted over unencrypted HTTP">⚠ Plain HTTP — token unencrypted</span>
-                    @endif
                     @if((bool) config('semaphore.read_only_mode', false))
                         <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_READ_ONLY_MODE is enabled — playbook triggers and mutations are blocked">⚠ Read-Only Mode</span>
                     @endif

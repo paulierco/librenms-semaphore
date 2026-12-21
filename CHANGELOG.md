@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.5
+
+### UI Cleanup: Remove Per-Device Plain HTTP Banner & Refine Label
+- Removed the `Plain HTTP — token unencrypted` warning badge from the device Automation tab and global Automation page headers (the option remains documented in Plugin Settings).
+- Updated the `SEMAPHORE_ALLOW_HTTP` checkbox label in Settings from `lab/internal only` to `internal only`.
+
 ## v1.0.4
 
 ### UX Polish: Security Warning Badges, Actionable Empty States, Muted Env Labels & Cleaner Navigation
