@@ -264,6 +264,7 @@
 
         @php
             $savedPolicies = is_array($templatePolicies ?? null) ? $templatePolicies : [];
+            $policyMeta = is_array($templatePolicyMeta ?? null) ? $templatePolicyMeta : [];
         @endphp
         <div class="sem-set-section" style="margin-top:18px;padding-top:16px">
             <h4>6. Explicit Template Risk &amp; OS/Model Compatibility Policies</h4>
@@ -275,7 +276,7 @@
                     <table class="table table-condensed table-striped" style="font-size:12px;margin-bottom:0">
                         <thead>
                             <tr>
-                                <th>Template ID</th>
+                                <th>Template</th>
                                 <th>Risk</th>
                                 <th>Supported OS</th>
                                 <th>Supported Models</th>
@@ -286,8 +287,21 @@
                         </thead>
                         <tbody>
                             @foreach($savedPolicies as $pol)
+                                @php
+                                    $polProjectId = (int) ($pol['project_id'] ?? 0);
+                                    $polTemplateId = (int) ($pol['template_id'] ?? 0);
+                                    $polMeta = $policyMeta[$polProjectId][$polTemplateId] ?? null;
+                                @endphp
                                 <tr>
-                                    <td><code>#{{ $pol['template_id'] }}</code>@if(($pol['project_id'] ?? 0) > 0) <small class="text-muted">(proj #{{ $pol['project_id'] }})</small>@endif</td>
+                                    <td>
+                                        <code>#{{ $polTemplateId }}</code>@if($polProjectId > 0) <small class="text-muted">(proj #{{ $polProjectId }})</small>@endif
+                                        @if(is_array($polMeta))
+                                            <div style="margin-top:2px"><strong>{{ ($polMeta['name'] ?? '') !== '' ? $polMeta['name'] : 'Unnamed template' }}</strong></div>
+                                            @if(($polMeta['playbook'] ?? '') !== '')<div><code>{{ $polMeta['playbook'] }}</code></div>@endif
+                                        @elseif($polProjectId > 0)
+                                            <div class="text-muted" style="font-size:11px"><em>Template metadata unavailable</em></div>
+                                        @endif
+                                    </td>
                                     <td><strong>{{ $pol['risk_level'] }}</strong></td>
                                     <td>{{ !empty($pol['supported_os']) ? implode(', ', $pol['supported_os']) : 'Any' }}</td>
                                     <td>{{ !empty($pol['supported_models']) ? implode(', ', $pol['supported_models']) : 'Any' }}</td>

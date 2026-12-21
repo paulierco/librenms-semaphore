@@ -354,11 +354,56 @@ final class SettingsService
      *
      * @return array<string,mixed>
      */
+    /** @return array<int,array<int,array{name:string,playbook:string}>> */
+    private function templateMetadataForPolicies(array $policies): array
+    {
+        $projectIds = [];
+        foreach ($policies as $policy) {
+            $projectId = (int) ($policy['project_id'] ?? 0);
+            if ($projectId > 0) {
+                $projectIds[$projectId] = true;
+            }
+        }
+        if ($projectIds === []) {
+            return [];
+        }
+
+        $metadata = [];
+        try {
+            $client = app(SemaphoreClient::class);
+            foreach (array_keys($projectIds) as $projectId) {
+                try {
+                    $rows = $client->get("project/{$projectId}/templates");
+                } catch (\Throwable) {
+                    continue;
+                }
+                foreach ($rows as $row) {
+                    if (! is_array($row)) {
+                        continue;
+                    }
+                    $templateId = (int) ($row['id'] ?? 0);
+                    if ($templateId <= 0) {
+                        continue;
+                    }
+                    $metadata[$projectId][$templateId] = [
+                        'name' => trim((string) ($row['name'] ?? '')),
+                        'playbook' => trim((string) ($row['playbook'] ?? '')),
+                    ];
+                }
+            }
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return $metadata;
+    }
+
     public function viewData(): array
     {
         $dbSettings = self::loadRawDbSettings();
         $hasDbToken = ! empty($dbSettings['token_encrypted']);
         $hasEnvToken = ! $hasDbToken && trim((string) config('semaphore.token', '')) !== '';
+        $templatePolicies = app(TemplatePolicyStore::class)->all();
 
         return [
             'values' => [
@@ -401,7 +446,8 @@ final class SettingsService
             'hasDbToken' => $hasDbToken,
             'hasEnvToken' => $hasEnvToken,
             'tokenSource' => $hasDbToken ? 'database (encrypted)' : ($hasEnvToken ? '.env' : 'not set'),
-            'templatePolicies' => app(TemplatePolicyStore::class)->all(),
+            'templatePolicies' => $templatePolicies,
+            'templatePolicyMeta' => $this->templateMetadataForPolicies($templatePolicies),
             'rbacRoles' => app(AutomationRbacService::class)->all(),
         ];
     }

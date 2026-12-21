@@ -14,6 +14,10 @@
     $projects = $data['projects'] ?? [];
     $activeProjectId = (int) ($data['activeProjectId'] ?? 0);
     $templates = $data['templates'] ?? [];
+    $compatibleTemplates = array_values(array_filter(
+        $templates,
+        static fn (array $t): bool => ! array_key_exists('compatible', $t) || ! empty($t['compatible'])
+    ));
     $deviceTasks = $data['deviceTasks'] ?? [];
     $allTasks = $data['allTasks'] ?? [];
     $schedules = $data['schedules'] ?? [];
@@ -26,7 +30,7 @@
     $apiReachable = !empty($data['apiReachable']);
     $error = $data['error'] ?? null;
     $hasOsMatch = false;
-    foreach ($templates as $t) {
+    foreach ($compatibleTemplates as $t) {
         if (!empty($t['matchesOs'])) {
             $hasOsMatch = true;
             break;
@@ -208,6 +212,12 @@
                         Check that templates exist in Semaphore, match <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and have <strong>Allow override limit</strong> (Limit prompt) enabled in Semaphore's template settings.
                         @if(!empty($canManage)) <a href="{{ route('semaphore.settings') }}" style="margin-left:6px">Open Settings →</a> @endif
                     </div>
+                @elseif(count($compatibleTemplates) === 0)
+                    <div class="alert alert-info" style="margin-bottom:0">
+                        <strong>No compatible Semaphore templates for this device.</strong>
+                        OS: <code>{{ $device->os }}</code> · Hardware model: <code>{{ $device->hardware ?: 'unknown' }}</code>.
+                        Incompatible templates are hidden based on template OS/model policies.
+                    </div>
                 @else
                     {{-- Semaphore Views filter pills --}}
                     @if(count($views) > 0)
@@ -229,11 +239,11 @@
                                 </label>
                             @endif
                         </div>
-                        <span class="sem-sub">{{ count($templates) }} template{{ count($templates) === 1 ? '' : 's' }} available</span>
+                        <span class="sem-sub">{{ count($compatibleTemplates) }} template{{ count($compatibleTemplates) === 1 ? '' : 's' }} available</span>
                     </div>
 
                     <div class="sem-tpl-grid" data-sem-tpl-grid>
-                        @foreach($templates as $tpl)
+                        @foreach($compatibleTemplates as $tpl)
                             @php
                                 $hasReqSurvey = false;
                                 foreach (($tpl['surveyVars'] ?? []) as $sv) {
@@ -298,7 +308,7 @@
                             <div class="form-group" style="margin-bottom:0;min-width:260px">
                                 <label for="sem-template" style="display:block;font-size:12px">Selected template</label>
                                 <select id="sem-template" name="template_id" class="form-control input-sm" data-sem-template style="min-width:260px">
-                                    @foreach($templates as $tpl)
+                                    @foreach($compatibleTemplates as $tpl)
                                         <option value="{{ $tpl['id'] }}"
                                                 data-requires-confirm="{{ $tpl['requiresConfirm'] ? '1' : '0' }}"
                                                 data-safe-dry-run="{{ !empty($tpl['safeDryRun']) ? '1' : '0' }}"

@@ -92,14 +92,26 @@ final class SemaphoreTab implements DeviceTab
                     $lastByTemplate[$tid] = $t['status'];
                 }
             }
+            $compatDevice = [[
+                'device_id' => (int) $device->device_id,
+                'hostname' => (string) $device->hostname,
+                'os' => $deviceOs,
+                'hardware' => (string) ($device->hardware ?? ''),
+            ]];
             $explicitPolicies = app(TemplatePolicyStore::class)->forProject($activeProjectId);
             foreach ($templates as $idx => $tpl) {
                 $pol = TemplatePolicyService::resolveEffectivePolicy((int) $tpl['id'], (string) $tpl['name'], $explicitPolicies[$tpl['id']] ?? null);
+                $compat = TemplatePolicyService::checkCompatibility($pol, $compatDevice);
                 $templates[$idx]['policy'] = $pol;
                 $templates[$idx]['riskLevel'] = $pol['risk_level'];
                 $templates[$idx]['riskLabel'] = $pol['risk_label'];
                 $templates[$idx]['requiresConfirm'] = ! empty($pol['requires_confirm']);
                 $templates[$idx]['safeDryRun'] = ! empty($pol['safe_dry_run']);
+                $templates[$idx]['compatible'] = (bool) $compat['compatible'];
+                $templates[$idx]['compatibilityReasons'] = array_values(array_map(
+                    static fn (array $row): string => (string) ($row['reason'] ?? ''),
+                    $compat['incompatible']
+                ));
                 $templates[$idx]['matchesOs'] = SemaphorePolicy::templateMatchesOs($tpl, $deviceOs);
                 $templates[$idx]['deviceLastStatus'] = $lastByTemplate[$tpl['id']] ?? $tpl['lastStatus'];
             }
