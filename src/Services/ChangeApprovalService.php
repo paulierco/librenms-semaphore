@@ -115,20 +115,33 @@ class ChangeApprovalService
         )));
         sort($deviceIds, SORT_NUMERIC);
 
-        $targets = array_values(array_unique(array_filter(
-            array_map(static fn (mixed $t): string => trim((string) $t), is_array($params['targets'] ?? null) ? $params['targets'] : []),
-            static fn (string $t): bool => $t !== ''
-        )));
-        sort($targets, SORT_STRING);
-
-        $survey = is_array($params['survey'] ?? null) ? $params['survey'] : [];
+        // Normalize survey values identically for createRequest() and ExecutionOrchestrator:
+        // trim strings, cast scalars to canonical string, drop empty/null optional entries.
+        $rawSurvey = is_array($params['survey'] ?? null) ? $params['survey'] : [];
+        $survey = [];
+        foreach ($rawSurvey as $k => $v) {
+            $key = trim((string) $k);
+            if ($key === '' || $v === null) {
+                continue;
+            }
+            if (is_bool($v)) {
+                $val = $v ? 'true' : 'false';
+            } elseif (is_scalar($v)) {
+                $val = trim((string) $v);
+            } else {
+                $val = (string) json_encode($v, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            }
+            if ($val === '') {
+                continue;
+            }
+            $survey[$key] = $val;
+        }
         ksort($survey);
 
         $canonical = [
             'project_id' => (int) ($params['project_id'] ?? 0),
             'template_id' => (int) ($params['template_id'] ?? 0),
             'device_ids' => $deviceIds,
-            'targets' => $targets,
             'dry_run' => (bool) ($params['dry_run'] ?? false),
             'diff' => (bool) ($params['diff'] ?? false),
             'tags' => trim((string) ($params['tags'] ?? '')),

@@ -274,8 +274,14 @@ final class TaskAuthorizationService
             $devices = Device::query()->whereIn('ip', array_values($packedMap))->get();
             $byKey = [];
             foreach ($devices as $dev) {
-                if (! empty($dev->ip)) {
-                    $byKey[(string) $dev->ip] = $dev;
+                $rawIp = method_exists($dev, 'getRawOriginal') ? (string) $dev->getRawOriginal('ip') : '';
+                if ($rawIp !== '') {
+                    $byKey[$rawIp] = $dev;
+                } elseif (! empty($dev->ip)) {
+                    $bin = @inet_pton((string) $dev->ip);
+                    if ($bin !== false) {
+                        $byKey[$bin] = $dev;
+                    }
                 }
             }
             foreach ($tokens as $tok) {

@@ -112,6 +112,8 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     // Granular Automation RBAC (3.7) & Change Approval Workflow (3.8)
     Route::get('/plugin/semaphore/approvals', [SemaphoreApprovalController::class, 'index'])
         ->name('semaphore.approvals.index');
+    Route::post('/plugin/semaphore/approvals', [SemaphoreApprovalController::class, 'store'])
+        ->name('semaphore.approvals.store');
     Route::post('/plugin/semaphore/approvals/{approval}/approve', [SemaphoreApprovalController::class, 'approve'])
         ->whereNumber('approval')
         ->name('semaphore.approvals.approve');

@@ -549,11 +549,12 @@ final class ExecutionOrchestrator
             } catch (LimitMismatchException $e) {
                 // Keep device lock and maintenance window active — task may still be running!
                 $keepLock = true;
-                $this->runs->markAmbiguousTimeout($recordId, $e->getMessage());
                 if ($e->taskId > 0) {
                     $this->runs->markSubmitted($recordId, $e->taskId);
                 }
-                AuditLogger::recordMaintenanceCleanup($req->username, $maintId ?? 0, 'CRITICAL limit_violation: '.$e->getMessage());
+                // Call markAmbiguousTimeout AFTER markSubmitted so ambiguous/limit_violation status is preserved.
+                $this->runs->markAmbiguousTimeout($recordId);
+                AuditLogger::recordResourceChange($req->username, 'CRITICAL limit_violation: '.$e->getMessage(), 'task', $e->taskId);
 
                 return [
                     'task' => null,

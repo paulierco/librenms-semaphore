@@ -14,11 +14,91 @@ use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
 use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
-use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
+use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
+use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
+use LibreNMS\Plugins\Semaphore\Services\TaskService;
 
 final class SemaphoreApprovalController
 {
+    public function store(Request $request, TaskService $tasks, ChangeApprovalService $approvals): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        if ((bool) config('semaphore.read_only_mode', false)) {
+            return response()->json(['ok' => false, 'error' => 'Semaphore plugin is in Read-Only Mode.'], 423);
+        }
+        Gate::authorize('update', Device::class);
+
+        try {
+            $user = $request->user();
+            $rawProj = $request->input('project_id', $request->query('project'));
+            $proj = $tasks->resolveProjectId(is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null);
+            $templateId = (int) $request->input('template_id', 0);
+            if ($templateId <= 0 || ! SemaphorePolicy::isTemplateAllowed($templateId)) {
+                throw new InvalidArgumentException('Selected template is invalid or not allowed.');
+            }
+
+            $tpl = null;
+            foreach ($tasks->templates($proj) as $t) {
+                if ((int) $t['id'] === $templateId) {
+                    $tpl = $t;
+                    break;
+                }
+            }
+            if ($tpl === null) {
+                throw new InvalidArgumentException('Selected template was not found in Semaphore.');
+            }
+
+            $ids = SemaphorePolicy::parseSelectedDeviceIds($request->input('device_ids'), true) ?? [];
+            $authorizedIds = [];
+            foreach (Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname']) as $d) {
+                if (Gate::forUser($user)->allows('update', $d)) {
+                    $authorizedIds[] = (int) $d->device_id;
+                }
+            }
+            if ($authorizedIds === []) {
+                throw new InvalidArgumentException('No authorized target devices found for approval request.');
+            }
+
+            $rawSurvey = is_array($request->input('survey')) ? $request->input('survey') : [];
+            $survey = SemaphorePolicy::validateSurveyVars($tpl['surveyVars'] ?? [], $rawSurvey);
+            $gitBranch = SemaphorePolicy::validateGitBranch((string) $request->input('git_branch', ''));
+            $tags = SemaphorePolicy::validateTags((string) $request->input('tags', ''));
+            $skipTags = SemaphorePolicy::validateTags((string) $request->input('skip_tags', ''));
+
+            $username = (string) ($user?->username ?: 'user');
+            $userId = (int) ($user?->user_id ?? 0);
+            $created = $approvals->createRequest([
+                'project_id' => $proj,
+                'template_id' => $templateId,
+                'template_name' => (string) $tpl['name'],
+                'risk_level' => (string) $request->input('risk_level', 'high'),
+                'change_ticket' => $request->input('change_ticket'),
+                'requester_user_id' => $userId,
+                'requester_username' => $username,
+                'target_summary' => count($authorizedIds).' device(s)',
+                'payload' => [
+                    'device_ids' => $authorizedIds,
+                    'prepared_params' => [
+                        'dry_run' => (bool) $request->boolean('dry_run', false),
+                        'diff' => (bool) $request->boolean('diff', false),
+                        'tags' => $tags,
+                        'skip_tags' => $skipTags,
+                        'git_branch' => $gitBranch,
+                        'survey' => $survey,
+                    ],
+                ],
+            ]);
+            AuditLogger::recordResourceChange($username, 'requested change approval', 'approval', (int) ($created['id'] ?? 0));
+
+            return response()->json(['ok' => true, 'approval' => $created], 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to create change approval request.', 502, ['action' => 'approval.store']);
+        }
+    }
+
     public function index(Request $request, ChangeApprovalService $approvals, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);

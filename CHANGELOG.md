@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.3
+
+### Round-3 Final Fixes: Canonical Approval Hash Parity, Non-AI Approval Endpoint, Raw Binary IP Key & `limit_violation` Ordering
+- **Approval Hash Parity (`createRequest` == `ExecutionOrchestrator`):** Removed `targets` (hostnames) from `ChangeApprovalService::computeCanonicalParamsHash()` so hashes bind immutable sorted `device_ids`, and normalized `survey` values (trim strings, cast scalars to canonical string, drop empty/null optional entries) identically on both creation and execution.
+- **Standard Approval Request Endpoint:** Added `POST /plugin/semaphore/approvals` (`SemaphoreApprovalController::store()`) with `read_only_mode`, `device.update`, and `validateSurveyVars()` checks so engineers can request approvals without using `/ai/proposals`.
+- **Binary IP Map Key Fix:** `TaskAuthorizationService::userAllowsLimitTokens()` now keys the device lookup map with `$dev->getRawOriginal('ip')` (falling back to `@inet_pton((string) $dev->ip)`), matching packed binary `inet_pton()` lookup keys even when LibreNMS's `getIpAttribute()` accessor converts IPs to text.
+- **Preserve `limit_violation` Status:** In `ExecutionOrchestrator`, `markSubmitted()` is now called *before* `markAmbiguousTimeout($recordId)` when handling `LimitMismatchException`, and violations are logged via `AuditLogger::recordResourceChange()` instead of `recordMaintenanceCleanup()`.
+
 ## v1.0.2
 
 ### UI Fix: Settings Page Checkbox Label Wrapping & Grid Alignment
