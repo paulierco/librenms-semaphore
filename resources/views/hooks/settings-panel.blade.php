@@ -12,9 +12,11 @@
         .sem-set-card { border:1px solid var(--sem-border); background:var(--sem-card); border-radius:9px; padding:16px 18px; margin-bottom:14px; }
         .sem-set-section { border:1px solid var(--sem-border); background:var(--sem-stripe); border-radius:7px; padding:12px 14px; margin-bottom:12px; }
         .sem-set-section h4 { margin:0 0 10px; font-size:13px; font-weight:650; }
-        .sem-set-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:10px 14px; }
-        .sem-set-sub { color:var(--sem-muted); font-size:11px; margin-top:3px; }
-        .sem-set-check { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:normal; margin:4px 0; cursor:pointer; }
+        .sem-set-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px 16px; align-items:start; }
+        .sem-set-sub { color:var(--sem-muted); font-size:11px; margin-top:3px; line-height:1.4; }
+        .sem-set-check { display:block; position:relative; padding-left:22px; font-size:12px; font-weight:normal; line-height:1.45; margin:6px 0; cursor:pointer; }
+        .sem-set-check > input[type="checkbox"] { position:absolute; left:0; top:3px; margin:0; }
+        .sem-set-checks-grid { grid-column:1 / -1; display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:2px 24px; padding-top:4px; }
     </style>
 
     <div class="sem-set-card">
@@ -64,14 +66,12 @@
                         <input id="sem-set-project" name="project_id" type="text" class="form-control input-sm" value="{{ old('project_id', $v['project_id'] ?? '0') }}" placeholder="1 or 1,2,3 or auto" data-sem-set-project>
                         <div class="sem-set-sub">Single ID (<code>1</code>), comma-separated (<code>1,2</code>), or <code>auto</code> for all accessible projects.</div>
                     </div>
-                    <div class="form-group" style="margin-bottom:0;display:flex;flex-direction:column;justify-content:flex-end">
-                        <label class="sem-set-check">
+                    <div class="sem-set-checks-grid" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-top:2px">
+                        <label class="sem-set-check" style="margin:0">
                             <input type="checkbox" name="allow_http" value="1" @checked((bool) old('allow_http', !empty($v['allow_http']))) data-sem-set-http>
                             Allow plain HTTP (<code>SEMAPHORE_ALLOW_HTTP</code>) — lab/internal only
                         </label>
-                        <div style="margin-top:6px">
-                            <button type="button" class="btn btn-default btn-xs" data-sem-test-btn><i class="fa fa-plug"></i> Test connection &amp; list projects</button>
-                        </div>
+                        <button type="button" class="btn btn-default btn-xs" data-sem-test-btn><i class="fa fa-plug"></i> Test connection &amp; list projects</button>
                     </div>
                 </div>
                 <div class="alert alert-info" data-sem-test-out hidden style="margin:10px 0 0;padding:8px 10px;font-size:12px"></div>
@@ -80,7 +80,7 @@
             <div class="sem-set-section">
                 <h4>2. UI, Caching &amp; Timeouts</h4>
                 <div class="sem-set-grid">
-                    <div>
+                    <div class="sem-set-checks-grid">
                         <label class="sem-set-check">
                             <input type="checkbox" name="device_tab" value="1" @checked((bool) old('device_tab', !empty($v['device_tab'])))>
                             Show <strong>Automation</strong> tab on device pages (<code>SEMAPHORE_DEVICE_TAB</code>)
@@ -125,7 +125,7 @@
                         <label for="sem-set-maxhosts" style="font-size:12px">Max hosts per group batch (<code>1–200</code>)</label>
                         <input id="sem-set-maxhosts" name="max_group_hosts" type="number" min="1" max="200" class="form-control input-sm" value="{{ old('max_group_hosts', $v['max_group_hosts'] ?? 50) }}">
                     </div>
-                    <div>
+                    <div class="sem-set-checks-grid">
                         <label class="sem-set-check">
                             <input type="checkbox" name="manage_project" value="1" @checked((bool) old('manage_project', !empty($v['manage_project'])))>
                             Allow Project &amp; Template CRUD inside LibreNMS (<code>SEMAPHORE_MANAGE_PROJECT</code>)
@@ -163,7 +163,7 @@
                         <input id="sem-set-pf-rules" type="text" name="preflight_rules" class="form-control input-sm" value="{{ old('preflight_rules', $v['preflight_rules'] ?? '') }}" placeholder="e.g. 2:snmp,ssh,storage,alerts,maintenance,jobs; 1:snmp,jobs">
                         <div class="sem-set-sub">Optional <code>templateId:checks</code> rules (<code>snmp,ssh,storage,alerts,maintenance,jobs</code>). Empty uses smart defaults.</div>
                     </div>
-                    <div>
+                    <div class="sem-set-checks-grid">
                         <label class="sem-set-check">
                             <input type="checkbox" name="preflight_enforce" value="1" @checked((bool) old('preflight_enforce', !empty($v['preflight_enforce'])))>
                             Hard-block job execution when Pre-flight checks report blockers (<code>SEMAPHORE_PREFLIGHT_ENFORCE</code>)

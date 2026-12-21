@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.2
+
+### UI Fix: Settings Page Checkbox Label Wrapping & Grid Alignment
+- Fixed `.sem-set-check` in `resources/views/hooks/settings-panel.blade.php` from `display: flex` (which broke inline `<code>`/`<strong>` tags into vertical columns) to block-level layout with hanging checkbox alignment.
+- Placed checkbox groups in full-width responsive `.sem-set-checks-grid` rows with `align-items: start` on `.sem-set-grid` for clean alignment across Sections 1–5.
+
 ## v1.0.1
 
 ### Round-2 Security Review Fixes: Canonical Approval Binding & Expiry, Fail-Closed `--limit`, Multi-Wave Rollout Approvals & Binary IP Lookup
