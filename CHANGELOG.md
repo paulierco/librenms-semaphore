@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.38.0
+
+### Phase 2: Migrations as Sole Schema Source of Truth
+- **Removed Runtime DDL From All 10 Services:** Eliminated every `Schema::create()` and `Schema::table()` call from `ChangeApprovalService`, `RunRecordStore`, `RolloutStore`, `DeviceLockService`, `FirmwarePolicyStore`, `TemplatePolicyStore`, `SiteCalendarService`, `ImmutablePlanService`, `AutomationRbacService`, and `ConfigComplianceService`.
+- **Read-Only Table Checks:** `ensureTable()` now performs only a cached `Schema::hasTable()` check and logs a clear `"table missing — run php artisan migrate"` warning when a table is absent, preserving fail-closed behavior for locks, approvals, rollouts, and run records.
+
 ## v0.37.0
 
 ### Phase 1: Rollout Approvals, Change Tickets & Live Owner Permission Re-Checks

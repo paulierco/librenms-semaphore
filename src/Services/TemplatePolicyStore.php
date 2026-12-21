@@ -26,21 +26,9 @@ class TemplatePolicyStore
         }
         try {
             if (! Schema::hasTable(self::TABLE)) {
-                Schema::create(self::TABLE, static function (Blueprint $table): void {
-                    $table->bigIncrements('id');
-                    $table->unsignedInteger('project_id')->default(0);
-                    $table->unsignedInteger('template_id');
-                    $table->string('risk_level', 16)->default('low');
-                    $table->json('supported_os')->nullable();
-                    $table->json('supported_models')->nullable();
-                    $table->boolean('require_maintenance')->default(false);
-                    $table->boolean('require_backup')->default(false);
-                    $table->boolean('require_approval')->default(false);
-                    $table->unsignedInteger('max_parallel_hosts')->nullable();
-                    $table->timestamps();
+                Log::warning('Semaphore plugin: table missing — run php artisan migrate', ['table' => self::TABLE]);
 
-                    $table->unique(['project_id', 'template_id'], 'semaphore_tpl_pol_proj_tpl_uq');
-                });
+                return false;
             }
             self::$tableChecked = true;
 

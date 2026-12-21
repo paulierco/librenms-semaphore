@@ -26,60 +26,9 @@ class FirmwarePolicyStore
         }
         try {
             if (! Schema::hasTable(self::TABLE)) {
-                Schema::create(self::TABLE, static function (Blueprint $table): void {
-                    $table->bigIncrements('id');
-                    $table->string('os', 64);
-                    $table->string('platform_label', 100)->default('');
-                    $table->string('model_pattern', 100)->default('*');
-                    $table->string('approved_version', 80);
-                    $table->string('min_supported_version', 80)->default('');
-                    $table->string('image_filename', 180)->default('');
-                    $table->string('image_sha256', 64)->default('');
-                    $table->string('end_of_sale_date', 10)->nullable();
-                    $table->string('end_of_support_date', 10)->nullable();
-                    $table->string('end_of_security_date', 10)->nullable();
-                    $table->string('approved_branches', 160)->default('');
-                    $table->string('prohibited_versions', 255)->default('');
-                    $table->string('cve_severity', 16)->default('none');
-                    $table->string('required_intermediate_version', 80)->default('');
-                    $table->string('min_bootloader_version', 80)->default('');
-                    $table->string('local_image_location', 255)->default('');
-                    $table->boolean('checksum_verified')->default(false);
-                    $table->text('cve_notes')->nullable();
-                    $table->unsignedInteger('upgrade_template_id')->nullable();
-                    $table->timestamps();
+                Log::warning('Semaphore plugin: table missing — run php artisan migrate', ['table' => self::TABLE]);
 
-                    $table->unique(['os', 'model_pattern'], 'semaphore_fw_os_model_uq');
-                });
-            } else {
-                Schema::table(self::TABLE, static function (Blueprint $table): void {
-                    foreach (['end_of_sale_date', 'end_of_support_date', 'end_of_security_date'] as $dCol) {
-                        if (! Schema::hasColumn(self::TABLE, $dCol)) {
-                            $table->string($dCol, 10)->nullable();
-                        }
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'approved_branches')) {
-                        $table->string('approved_branches', 160)->default('');
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'prohibited_versions')) {
-                        $table->string('prohibited_versions', 255)->default('');
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'cve_severity')) {
-                        $table->string('cve_severity', 16)->default('none');
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'required_intermediate_version')) {
-                        $table->string('required_intermediate_version', 80)->default('');
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'min_bootloader_version')) {
-                        $table->string('min_bootloader_version', 80)->default('');
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'local_image_location')) {
-                        $table->string('local_image_location', 255)->default('');
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'checksum_verified')) {
-                        $table->boolean('checksum_verified')->default(false);
-                    }
-                });
+                return false;
             }
             self::$tableChecked = true;
 

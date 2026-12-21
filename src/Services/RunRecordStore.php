@@ -29,76 +29,9 @@ class RunRecordStore
         }
         try {
             if (! Schema::hasTable(self::TABLE)) {
-                Schema::create(self::TABLE, static function (Blueprint $table): void {
-                    $table->bigIncrements('id');
-                    $table->string('run_uuid', 36)->nullable();
-                    $table->unsignedInteger('instance_id')->nullable();
-                    $table->unsignedInteger('project_id');
-                    $table->unsignedBigInteger('task_id')->nullable();
-                    $table->unsignedInteger('template_id')->default(0);
-                    $table->unsignedBigInteger('user_id')->default(0);
-                    $table->string('username', 100)->default('');
-                    $table->json('device_ids');
-                    $table->string('git_ref', 120)->nullable();
-                    $table->unsignedBigInteger('maintenance_schedule_id')->nullable();
-                    $table->string('change_ticket', 64)->nullable();
-                    $table->unsignedBigInteger('approval_id')->nullable();
-                    $table->string('approval_state', 24)->default('not_required');
-                    $table->string('status', 32)->default('pending');
-                    $table->string('validation_state', 24)->default('not_run');
-                    $table->string('idempotency_key', 64)->nullable();
-                    $table->string('params_hash', 64)->nullable();
-                    $table->unsignedInteger('duration_seconds')->nullable();
-                    $table->json('before_snapshot')->nullable();
-                    $table->json('after_snapshot')->nullable();
-                    $table->json('validation_result')->nullable();
-                    $table->timestamps();
+                Log::warning('Semaphore plugin: table missing — run php artisan migrate', ['table' => self::TABLE]);
 
-                    $table->index('run_uuid', 'semaphore_runs_uuid_idx');
-                    $table->index('idempotency_key', 'semaphore_runs_idemp_idx');
-                    $table->index(['project_id', 'task_id'], 'semaphore_runs_proj_task_idx');
-                    $table->index('maintenance_schedule_id', 'semaphore_runs_maint_idx');
-                    $table->index('user_id', 'semaphore_runs_user_idx');
-                });
-            } else {
-                // Zero-friction schema upgrade for existing v0.12-v0.19 installations.
-                Schema::table(self::TABLE, static function (Blueprint $table): void {
-                    foreach (['before_snapshot', 'after_snapshot', 'validation_result', 'device_results', 'oxidized_revisions'] as $jsonCol) {
-                        if (! Schema::hasColumn(self::TABLE, $jsonCol)) {
-                            $table->json($jsonCol)->nullable();
-                        }
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'run_uuid')) {
-                        $table->string('run_uuid', 36)->nullable();
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'instance_id')) {
-                        $table->unsignedInteger('instance_id')->nullable();
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'git_ref')) {
-                        $table->string('git_ref', 120)->nullable();
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'change_ticket')) {
-                        $table->string('change_ticket', 64)->nullable();
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'approval_id')) {
-                        $table->unsignedBigInteger('approval_id')->nullable();
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'approval_state')) {
-                        $table->string('approval_state', 24)->default('not_required');
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'validation_state')) {
-                        $table->string('validation_state', 24)->default('not_run');
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'idempotency_key')) {
-                        $table->string('idempotency_key', 64)->nullable();
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'params_hash')) {
-                        $table->string('params_hash', 64)->nullable();
-                    }
-                    if (! Schema::hasColumn(self::TABLE, 'duration_seconds')) {
-                        $table->unsignedInteger('duration_seconds')->nullable();
-                    }
-                });
+                return false;
             }
             self::$tableChecked = true;
 

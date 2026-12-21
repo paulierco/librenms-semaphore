@@ -46,22 +46,9 @@ class ConfigComplianceService
         }
         try {
             if (! Schema::hasTable(self::TABLE)) {
-                Schema::create(self::TABLE, static function (Blueprint $table): void {
-                    $table->bigIncrements('id');
-                    $table->unsignedBigInteger('device_id');
-                    $table->string('hostname', 160)->default('');
-                    $table->string('rule_key', 64);
-                    $table->string('rule_label', 120)->default('');
-                    $table->string('status', 24)->default('unknown');
-                    $table->string('detail', 255)->default('');
-                    $table->unsignedInteger('remediation_template_id')->nullable();
-                    $table->unsignedBigInteger('task_id')->nullable();
-                    $table->timestamp('audited_at')->nullable();
-                    $table->timestamps();
+                Log::warning('Semaphore plugin: table missing — run php artisan migrate', ['table' => self::TABLE]);
 
-                    $table->unique(['device_id', 'rule_key'], 'semaphore_cfg_comp_dev_rule_uq');
-                    $table->index(['rule_key', 'status'], 'semaphore_cfg_comp_rule_status_idx');
-                });
+                return false;
             }
             self::$tableChecked = true;
 

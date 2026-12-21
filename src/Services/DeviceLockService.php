@@ -296,12 +296,7 @@ class DeviceLockService
         }
         try {
             if (! Schema::hasTable(self::TABLE)) {
-                Schema::create(self::TABLE, static function (Blueprint $table): void {
-                    $table->unsignedBigInteger('device_id')->primary();
-                    $table->string('owner', 64);
-                    $table->unsignedBigInteger('expires_at');
-                    $table->index('expires_at', 'semaphore_dev_locks_exp_idx');
-                });
+                return false;
             }
             self::$tableChecked = true;
 

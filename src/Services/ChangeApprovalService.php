@@ -33,27 +33,9 @@ class ChangeApprovalService
         }
         try {
             if (! Schema::hasTable(self::TABLE)) {
-                Schema::create(self::TABLE, static function (Blueprint $table): void {
-                    $table->bigIncrements('id');
-                    $table->unsignedInteger('project_id');
-                    $table->unsignedInteger('template_id');
-                    $table->string('template_name', 160)->default('');
-                    $table->string('risk_level', 16)->default('high');
-                    $table->string('change_ticket', 64)->nullable();
-                    $table->unsignedBigInteger('requester_user_id')->default(0);
-                    $table->string('requester_username', 100)->default('');
-                    $table->unsignedInteger('required_approvals')->default(1);
-                    $table->json('approvals_json')->nullable();
-                    $table->string('status', 24)->default('pending');
-                    $table->string('target_summary', 255)->default('');
-                    $table->json('payload_json')->nullable();
-                    $table->string('decision_note', 255)->nullable();
-                    $table->unsignedBigInteger('task_id')->nullable();
-                    $table->timestamps();
+                Log::warning('Semaphore plugin: table missing — run php artisan migrate', ['table' => self::TABLE]);
 
-                    $table->index(['project_id', 'status'], 'semaphore_approvals_proj_status_idx');
-                    $table->index('requester_user_id', 'semaphore_approvals_req_idx');
-                });
+                return false;
             }
             self::$tableChecked = true;
 

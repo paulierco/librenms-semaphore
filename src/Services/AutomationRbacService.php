@@ -110,14 +110,9 @@ class AutomationRbacService
         }
         try {
             if (! Schema::hasTable(self::TABLE)) {
-                Schema::create(self::TABLE, static function (Blueprint $table): void {
-                    $table->bigIncrements('id');
-                    $table->unsignedBigInteger('user_id')->unique();
-                    $table->string('username', 100)->default('');
-                    $table->string('role', 24)->default('noc');
-                    $table->json('scope_json')->nullable();
-                    $table->timestamps();
-                });
+                Log::warning('Semaphore plugin: table missing — run php artisan migrate', ['table' => self::TABLE]);
+
+                return false;
             }
             self::$tableChecked = true;
 

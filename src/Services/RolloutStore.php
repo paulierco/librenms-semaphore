@@ -26,28 +26,9 @@ class RolloutStore
         }
         try {
             if (! Schema::hasTable(self::TABLE)) {
-                Schema::create(self::TABLE, static function (Blueprint $table): void {
-                    $table->bigIncrements('id');
-                    $table->unsignedInteger('project_id');
-                    $table->unsignedInteger('template_id');
-                    $table->string('template_name', 160)->default('');
-                    $table->unsignedInteger('rollback_template_id')->nullable();
-                    $table->string('name', 160);
-                    $table->unsignedBigInteger('user_id')->default(0);
-                    $table->string('username', 100)->default('');
-                    $table->string('status', 32)->default('planned');
-                    $table->unsignedInteger('current_wave')->default(0);
-                    $table->unsignedInteger('total_devices')->default(0);
-                    $table->unsignedInteger('completed_devices')->default(0);
-                    $table->unsignedInteger('failed_devices')->default(0);
-                    $table->string('pause_reason', 255)->nullable();
-                    $table->json('config_json');
-                    $table->json('waves_json');
-                    $table->timestamps();
+                Log::warning('Semaphore plugin: table missing — run php artisan migrate', ['table' => self::TABLE]);
 
-                    $table->index(['project_id', 'status'], 'semaphore_rollouts_proj_status_idx');
-                    $table->index('user_id', 'semaphore_rollouts_user_idx');
-                });
+                return false;
             }
             self::$tableChecked = true;
 
