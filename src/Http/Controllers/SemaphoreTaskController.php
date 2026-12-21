@@ -1011,15 +1011,21 @@ final class SemaphoreTaskController
                 return response()->json(['ok' => true, 'hostname' => $host, 'from' => $fromOid, 'to' => $toOid, 'changed' => false, 'diff' => '']);
             }
 
+            $dev = Device::query()->where('hostname', $host)->first();
+            if ($dev !== null && ! Gate::allows('configBackupView', $dev)) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to view configuration diffs for this device.'], 403);
+            }
+
             $diff = $oxidized->getDiff($host, $fromOid, $toOid);
+            $redactedDiff = $diff !== null ? SemaphorePolicy::redactSensitiveOutput($diff) : '';
 
             return response()->json([
                 'ok' => true,
                 'hostname' => $host,
                 'from' => $fromOid,
                 'to' => $toOid,
-                'changed' => $diff !== null && trim($diff) !== '',
-                'diff' => $diff ?? '',
+                'changed' => trim($redactedDiff) !== '',
+                'diff' => $redactedDiff,
             ]);
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);

@@ -627,6 +627,19 @@ final class RolloutService
         $effectiveUserId = $actorUserId > 0 ? $actorUserId : (int) $claimed['user_id'];
 
         // Route wave execution through the unified ExecutionOrchestrator (2.5) for full safety guarantees.
+        $calCheck = $this->checkWaveSiteCalendars($claimed, $wave);
+        if (! $calCheck['allowed']) {
+            $waves[$idx]['status'] = 'pending';
+            $waves[$idx]['error'] = $calCheck['reason'];
+
+            return $this->store->update((int) $claimed['id'], [
+                'status' => 'paused',
+                'current_wave' => $idx,
+                'pause_reason' => substr("Site change calendar blocked {$wave['label']}: {$calCheck['reason']}", 0, 255),
+                'waves' => $waves,
+            ]) ?? $claimed;
+        }
+
         $exec = $this->orchestrator->execute(new ExecutionRequest(
             projectId: $projId,
             template: ['id' => $tplId, 'name' => (string) ($claimed['template_name'] ?: "Template #{$tplId}"), 'requiresConfirm' => true],
@@ -862,7 +875,8 @@ final class RolloutService
                     return ['allowed' => false, 'reason' => $eval['reason']];
                 }
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            return ['allowed' => false, 'reason' => 'Site change calendar check unavailable — failing closed: '.$e->getMessage()];
         }
 
         return ['allowed' => true, 'reason' => 'Within site maintenance windows.'];

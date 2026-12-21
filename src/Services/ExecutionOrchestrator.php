@@ -478,6 +478,25 @@ final class ExecutionOrchestrator
                     $req->survey
                 );
                 $taskId = (int) ($task['id'] ?? 0);
+                if ($taskId <= 0) {
+                    // Missing or 0 task ID after 2xx POST is ambiguous — retain lock and maintenance (#16).
+                    $this->runs->markAmbiguousTimeout($recordId);
+                    $keepLock = true;
+
+                    return [
+                        'task' => null,
+                        'maintId' => $maintId,
+                        'runUuid' => $runUuid,
+                        'idempotentReplay' => false,
+                        'errorResponse' => response()->json([
+                            'ok' => false,
+                            'error' => 'Semaphore returned a response without a valid task ID — outcome is ambiguous. Reconcile in Semaphore before resubmitting.',
+                            'ambiguous' => true,
+                            'maintenance_schedule_id' => $maintId,
+                            'run_uuid' => $runUuid,
+                        ], 504),
+                    ];
+                }
                 $this->runs->markSubmitted($recordId, $taskId);
                 if ($approvalClaimed && $verifiedApprovalId !== null && $approvalSvc !== null) {
                     $approvalSvc->markExecuted($verifiedApprovalId, $taskId);
@@ -512,6 +531,25 @@ final class ExecutionOrchestrator
                     ),
                 ];
             } catch (InvalidArgumentException|SemaphoreHttpException $e) {
+                // Reverse-proxy 502/503/504 on POST may have already started the task — treat as ambiguous (#16).
+                if ($e instanceof SemaphoreHttpException && in_array($e->statusCode, [502, 503, 504], true)) {
+                    $this->runs->markAmbiguousTimeout($recordId);
+                    $keepLock = true;
+
+                    return [
+                        'task' => null,
+                        'maintId' => $maintId,
+                        'runUuid' => $runUuid,
+                        'idempotentReplay' => false,
+                        'errorResponse' => ErrorSanitizer::json(
+                            $e,
+                            "Semaphore returned HTTP {$e->statusCode} during task submission — outcome is ambiguous. Reconcile in Semaphore before resubmitting.",
+                            504,
+                            ['action' => 'trigger', 'template_id' => $req->template['id'], 'status_code' => $e->statusCode],
+                            ['ambiguous' => true, 'maintenance_schedule_id' => $maintId, 'run_uuid' => $runUuid]
+                        ),
+                    ];
+                }
                 if ($approvalClaimed && $verifiedApprovalId !== null && $approvalSvc !== null) {
                     $approvalSvc->releaseClaim($verifiedApprovalId);
                 }

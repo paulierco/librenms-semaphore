@@ -208,6 +208,27 @@ final class TaskAuthorizationService
         }
     }
 
+    /**
+     * Check whether $user may view a record targeting $deviceIds (plans, rollouts, approvals, reports).
+     * Admins and global-read users may view all; scoped users must have `view` on every device ID.
+     *
+     * @param list<int> $deviceIds
+     */
+    public function canViewDeviceIds(object $user, array $deviceIds, int $ownerUserId = 0): bool
+    {
+        if ($this->isGlobalAdmin($user) || $this->hasGlobalRead($user)) {
+            return true;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $deviceIds), static fn (int $id): bool => $id > 0)));
+        if ($ids === []) {
+            $uid = (int) ($user->user_id ?? 0);
+
+            return $uid > 0 && $ownerUserId > 0 && $uid === $ownerUserId;
+        }
+
+        return $this->userAllowsAllDeviceIds($user, $ids, 'view');
+    }
+
     /** @param list<int> $deviceIds */
     public function userAllowsAllDeviceIds(object $user, array $deviceIds, string $ability): bool
     {

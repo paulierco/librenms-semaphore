@@ -360,18 +360,23 @@ final class SemaphoreComplianceController
     }
 
     /** Export change audit report as CSV, print-ready HTML (for Save as PDF), or JSON. */
-    public function changeReport(Request $request): Response|JsonResponse
+    public function changeReport(Request $request, TaskAuthorizationService $taskAuth): Response|JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         $format = strtolower(trim((string) $request->query('format', 'csv')));
         $limit = max(1, min(1000, (int) $request->query('limit', 200)));
+        $user = $request->user();
         $rows = [];
         try {
             if (Schema::hasTable(RunRecordStore::TABLE)) {
                 foreach (DB::table(RunRecordStore::TABLE)->orderByDesc('id')->limit($limit)->get() as $r) {
                     $devIds = is_string($r->device_ids ?? null) ? (json_decode($r->device_ids, true) ?: []) : [];
+                    $ownerId = (int) ($r->user_id ?? 0);
+                    if ($user === null || ! $taskAuth->canViewDeviceIds($user, is_array($devIds) ? $devIds : [], $ownerId)) {
+                        continue;
+                    }
                     $rows[] = [
                         'run_uuid' => (string) ($r->run_uuid ?? ''),
                         'created_at' => (string) ($r->created_at ?? ''),

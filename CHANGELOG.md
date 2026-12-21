@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.34.0
+
+### P2 Device Scoping, Injection Defense, Lock/Calendar Fail-Closed, Migrations, UX & CI Hardening (Resolves #9, #10, #16, #17, #18, #20, #23, #24, #25, #30)
+- **Jinja Injection Defense (#9):** `SemaphorePolicy` now rejects `{{`, `{%`, and `{#` template delimiters in non-secret string survey variable values.
+- **Device Scoping & Oxidized Diff Redaction (#10):** Added `TaskAuthorizationService::canViewDeviceIds()` and enforced it on `plans`, `approvals`, `rollouts`, and `changeReport` listings. `oxidizedDiff` and `evidenceReport` now enforce `configBackupView` and redact diffs via `SemaphorePolicy::redactSensitiveOutput()`.
+- **Ambiguous Submission Handling (#16):** `ExecutionOrchestrator` treats HTTP `502`/`503`/`504` and missing/`0` task IDs after 2xx POST as ambiguous (`ambiguous_timeout`, HTTP `504`), keeping device locks and maintenance windows active for safe reconciliation.
+- **Lock Backend Health (#17):** `DeviceLockService::health()` now flags non-shared cache drivers (`file`, `array`, `null`, `none`) as `degraded`.
+- **Site Calendar Fail-Closed (#18):** Moved `checkWaveSiteCalendars()` into `RolloutService::launchWave()` so `approveNextWave()` and `retryFailedWave()` enforce site calendars too, and changed exception handling to fail closed.
+- **Migration Index & Unique Idempotency Key (#20):** Added idempotent migration `2026_12_08_000015_ensure_semaphore_runs_indexes.php` creating missing columns, `semaphore_runs_run_uuid_idx`, and unique `semaphore_runs_idemp_uniq`.
+- **Confirmations, Safe Fetch & Plain-HTTP Clipboard (#23, #24, #25):** Added confirmations on rollout (`approve`/`skip`/`rollback`/`abort`), approval (`approve`/`reject`), and firmware campaign launches (showing targets, canary, wave sizes, soak, maintenance). Added `semFetchJson()` (handles 419/HTML responses without `SyntaxError`), global `runInFlight` guard against duplicate runs, and `semCopyText()` with `<textarea>` + `execCommand('copy')` fallback plus a Copy button on the new API token box.
+- **CI Least-Privilege Permissions (#30):** Added `permissions: contents: read` to `.github/workflows/tests.yml` and `.github/workflows/release-check.yml`.
+
 ## v0.33.0
 
 ### P1 Core Correctness, Secret Redaction, Read-Only Mode & Rollout/Lock Reliability (Resolves #8, #11, #12, #13, #14, #15, #19, #22)

@@ -327,7 +327,15 @@
             const act = btn.dataset.semRoAct;
             const id = btn.dataset.semRoId;
             if (!act || !id || !actionBase) return;
-            if (act === 'rollback' && typeof confirm === 'function' && !confirm('Trigger rollback template for rollout #' + id + '?')) return;
+            if (typeof confirm === 'function') {
+                const confirmPrompts = {
+                    rollback: 'Trigger rollback template for rollout #' + id + '?',
+                    approve: 'Approve and launch the next wave for rollout #' + id + '?',
+                    skip: 'Skip the current failed wave for rollout #' + id + '?',
+                    abort: 'Permanently abort rollout #' + id + '? Pending waves will be cancelled.'
+                };
+                if (confirmPrompts[act] && !confirm(confirmPrompts[act])) return;
+            }
             btn.disabled = true;
             try {
                 const res = await fetch(actionBase + '/' + id + '/' + act, {

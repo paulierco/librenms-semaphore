@@ -1273,16 +1273,60 @@
         });
     }
 
-    if (copyBtn) {
-        copyBtn.addEventListener('click', async () => {
+    // Plain-HTTP clipboard helper with textarea fallback (#25).
+    async function semCopyText(text, btn, defaultLabel) {
+        let ok = false;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+                ok = true;
+            }
+        } catch (e) {}
+        if (!ok) {
             try {
-                const plain = lastLines.map(l => String(l.output || '')).join('\n');
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(plain);
-                    copyBtn.textContent = 'Copied';
-                    setTimeout(() => { copyBtn.textContent = 'Copy log'; }, 1500);
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.select();
+                ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+            } catch (e) {}
+        }
+        if (btn) {
+            btn.textContent = ok ? '\u2713 Copied' : 'Copy failed';
+            setTimeout(() => { btn.textContent = defaultLabel; }, 1500);
+        }
+        return ok;
+    }
+
+    // Safe JSON fetch wrapper handling 419/500 HTML responses without throwing SyntaxError (#24).
+    async function semFetchJson(url, opts) {
+        const res = await fetch(url, opts);
+        const ct = (res.headers && res.headers.get('content-type')) || '';
+        if (res.status === 419) {
+            return { res, data: { ok: false, error: 'Session expired (CSRF 419) — please reload the page.' } };
+        }
+        if (ct === '' || ct.indexOf('application/json') !== -1) {
+            try {
+                if (typeof res.json === 'function') {
+                    return { res, data: await res.json() };
                 }
             } catch (e) {}
+        }
+        const text = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
+        return {
+            res,
+            data: { ok: false, error: res.ok ? 'Unexpected non-JSON response.' : ('HTTP ' + res.status + (text ? ': ' + text.slice(0, 140) : '')) }
+        };
+    }
+
+    if (copyBtn) {
+        copyBtn.addEventListener('click', async () => {
+            const plain = lastLines.map(l => String(l.output || '')).join('\n');
+            await semCopyText(plain, copyBtn, 'Copy log');
         });
     }
 
@@ -1545,7 +1589,10 @@
         });
     }
 
+    let runInFlight = false;
     async function triggerRun(payload) {
+        if (runInFlight) return;
+        runInFlight = true;
         if (formError) { formError.hidden = true; formError.textContent = ''; }
         if (formNotice) { formNotice.hidden = true; formNotice.textContent = ''; }
         let runUrl = root.dataset.semRunUrl || '';
@@ -1556,16 +1603,16 @@
                 runUrl = groupRunUrlTpl.replace('999999', String(groupSelect.value));
             }
         }
-        if (!runUrl) return;
+        if (!runUrl) { runInFlight = false; return; }
 
         if (submitBtn) submitBtn.disabled = true;
+        root.querySelectorAll('[data-sem-quick-dry]').forEach(b => { b.disabled = true; });
         try {
-            const res = await fetch(runUrl, {
+            const { res, data } = await semFetchJson(runUrl, {
                 method: 'POST',
                 headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
                 body: JSON.stringify(payload)
             });
-            const data = await res.json();
             if (!res.ok || !data.ok) {
                 if (data.preflight) renderPreflightReport(data.preflight);
                 if (formError) { formError.textContent = data.error || 'Failed to start Semaphore task.'; formError.hidden = false; }
@@ -1593,7 +1640,9 @@
         } catch (err) {
             if (formError) { formError.textContent = 'Request error: ' + String(err); formError.hidden = false; }
         } finally {
+            runInFlight = false;
             if (submitBtn) submitBtn.disabled = false;
+            root.querySelectorAll('[data-sem-quick-dry]').forEach(b => { b.disabled = false; });
         }
     }
 
@@ -1968,7 +2017,25 @@
                 }
                 const tokId = data.token ? (data.token.id || '') : '';
                 if (newTokenBox) {
-                    newTokenBox.textContent = 'New API token (copy now — shown once): ' + tokId;
+                    newTokenBox.textContent = '';
+                    const wrap = document.createElement('div');
+                    wrap.style.display = 'flex';
+                    wrap.style.gap = '6px';
+                    wrap.style.alignItems = 'center';
+                    wrap.style.flexWrap = 'wrap';
+                    const lbl = document.createElement('span');
+                    lbl.textContent = 'New API token (copy now — shown once): ';
+                    const code = document.createElement('code');
+                    code.textContent = tokId;
+                    const cBtn = document.createElement('button');
+                    cBtn.type = 'button';
+                    cBtn.className = 'btn btn-xs btn-default';
+                    cBtn.textContent = 'Copy';
+                    cBtn.addEventListener('click', () => { semCopyText(tokId, cBtn, 'Copy'); });
+                    wrap.appendChild(lbl);
+                    wrap.appendChild(code);
+                    wrap.appendChild(cBtn);
+                    newTokenBox.appendChild(wrap);
                     newTokenBox.hidden = false;
                 }
             } finally {

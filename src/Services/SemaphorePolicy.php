@@ -532,6 +532,10 @@ final class SemaphorePolicy
                 }
                 $clean[$name] = $val;
             } else {
+                // Reject Jinja2 template injection delimiters in free-text survey vars (#9).
+                if ($type !== 'secret' && preg_match('/(\{\{|\{%|\{#)/', $val)) {
+                    throw new InvalidArgumentException("Survey field '{$title}' must not contain Jinja template delimiters ({{, {%, {#).");
+                }
                 $clean[$name] = $val;
             }
         }

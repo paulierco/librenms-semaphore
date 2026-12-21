@@ -78,6 +78,10 @@
             const act = btn.dataset.semApprAct;
             const id = btn.dataset.semApprId;
             if (!act || !id || !base) return;
+            if (typeof confirm === 'function') {
+                const verb = act === 'approve' ? 'Approve' : (act === 'reject' ? 'Reject' : act);
+                if (!confirm(verb + ' change request #' + id + '?')) return;
+            }
             if (err) { err.hidden = true; err.textContent = ''; }
             btn.disabled = true;
             try {

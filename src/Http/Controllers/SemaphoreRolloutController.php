@@ -27,15 +27,32 @@ use LibreNMS\Plugins\Semaphore\Services\TopologyPlannerService;
 
 final class SemaphoreRolloutController
 {
-    public function index(Request $request, RolloutStore $store): JsonResponse
+    public function index(Request $request, RolloutStore $store, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         $rawProj = $request->query('project');
         $proj = is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null;
+        $user = $request->user();
+        $visible = array_values(array_filter(
+            $store->recentForProject($proj, 25),
+            static function (array $r) use ($taskAuth, $user): bool {
+                $ids = [];
+                foreach (is_array($r['waves'] ?? null) ? $r['waves'] : [] as $w) {
+                    if (is_array($w['device_ids'] ?? null)) {
+                        foreach ($w['device_ids'] as $id) {
+                            $ids[] = (int) $id;
+                        }
+                    }
+                }
+                $owner = (int) ($r['user_id'] ?? 0);
 
-        return response()->json(['ok' => true, 'rollouts' => $store->recentForProject($proj, 25)]);
+                return $user !== null && $taskAuth->canViewDeviceIds($user, $ids, $owner);
+            }
+        ));
+
+        return response()->json(['ok' => true, 'rollouts' => $visible]);
     }
 
     public function preview(Request $request, TopologyPlannerService $topology): JsonResponse

@@ -177,11 +177,28 @@ class DeviceLockService
      */
     public function health(): array
     {
+        $driver = '';
+        if (function_exists('config')) {
+            try {
+                $driver = strtolower((string) config('cache.default', ''));
+            } catch (\Throwable) {
+                $driver = '';
+            }
+        }
+        $nonShared = in_array($driver, ['file', 'array', 'null', 'none'], true);
+
         if (class_exists(Cache::class)) {
             try {
                 $probeKey = 'librenms-semaphore-lock-health:'.bin2hex(random_bytes(4));
                 if (Cache::add($probeKey, 'ok', 5)) {
                     Cache::forget($probeKey);
+                    if ($nonShared) {
+                        return [
+                            'status' => 'degraded',
+                            'backend' => "cache ({$driver})",
+                            'detail' => "Cache driver '{$driver}' is not shared across hosts; configure Redis or database locks for multi-node safety.",
+                        ];
+                    }
 
                     return ['status' => 'ok', 'backend' => 'cache', 'detail' => 'Shared cache lock backend operational'];
                 }

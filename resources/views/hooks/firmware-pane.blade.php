@@ -177,6 +177,20 @@
             let ids = [];
             try { ids = JSON.parse(idsEl.textContent || '[]'); } catch (e) { ids = []; }
             if (!ids.length) return;
+            const canarySize = Math.min(2, ids.length);
+            const waveSizes = '10,40,150';
+            const soakMinutes = 10;
+            const maintMinutes = 30;
+            if (typeof confirm === 'function') {
+                const summary = 'Launch rolling firmware upgrade campaign?\n\n'
+                    + '• Target devices: ' + ids.length + '\n'
+                    + '• Canary size: ' + canarySize + '\n'
+                    + '• Wave sizes: ' + waveSizes + '\n'
+                    + '• Soak timer: ' + soakMinutes + ' min\n'
+                    + '• Maintenance window: ' + maintMinutes + ' min\n'
+                    + '• Manual approval between waves: Yes';
+                if (!confirm(summary)) return;
+            }
             if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
             btn.disabled = true;
             try {
@@ -188,13 +202,13 @@
                         template_id: Number(tplSel ? tplSel.value : 0),
                         name: 'Firmware Compliance Campaign (' + ids.length + ' devices)',
                         selected_device_ids: ids,
-                        canary_size: Math.min(2, ids.length),
-                        wave_sizes: '10,40,150',
-                        soak_minutes: 10,
+                        canary_size: canarySize,
+                        wave_sizes: waveSizes,
+                        soak_minutes: soakMinutes,
                         manual_approval: true,
                         leaf_first: true,
                         protect_redundant_pairs: true,
-                        maintenance_minutes: 30
+                        maintenance_minutes: maintMinutes
                     })
                 });
                 const data = await res.json();

@@ -24,6 +24,7 @@ use LibreNMS\Plugins\Semaphore\Services\NacCampaignService;
 use LibreNMS\Plugins\Semaphore\Services\OxidizedService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
+use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\StructuredResultService;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
@@ -35,15 +36,25 @@ use LibreNMS\Plugins\Semaphore\Services\TaskService;
  */
 final class SemaphorePlanController
 {
-    public function index(Request $request, ImmutablePlanService $plans): JsonResponse
+    public function index(Request $request, ImmutablePlanService $plans, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         $rawProj = $request->query('project');
         $proj = is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null;
+        $user = $request->user();
+        $visible = array_values(array_filter(
+            $plans->recent($proj, 25),
+            static function (array $p) use ($taskAuth, $user): bool {
+                $ids = is_array($p['device_ids'] ?? null) ? $p['device_ids'] : [];
+                $owner = (int) ($p['user_id'] ?? 0);
 
-        return response()->json(['ok' => true, 'plans' => $plans->recent($proj, 25)]);
+                return $user !== null && $taskAuth->canViewDeviceIds($user, $ids, $owner);
+            }
+        ));
+
+        return response()->json(['ok' => true, 'plans' => $visible]);
     }
 
     public function store(Request $request, TaskService $tasks, ImmutablePlanService $plans): JsonResponse
@@ -202,7 +213,11 @@ final class SemaphorePlanController
                 $from = (string) ($revs[$firstHost]['before'] ?? '');
                 $to = (string) ($revs[$firstHost]['after'] ?? '');
                 if ($from !== '' && $to !== '' && $from !== $to) {
-                    $oxDiff = (string) ($ox->getDiff($firstHost, $from, $to) ?? '');
+                    $dev = Device::query()->where('hostname', $firstHost)->first();
+                    if ($dev === null || Gate::allows('configBackupView', $dev)) {
+                        $rawDiff = (string) ($ox->getDiff($firstHost, $from, $to) ?? '');
+                        $oxDiff = SemaphorePolicy::redactSensitiveOutput($rawDiff);
+                    }
                 }
             }
 

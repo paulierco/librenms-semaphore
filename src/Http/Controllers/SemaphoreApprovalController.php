@@ -14,19 +14,30 @@ use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
 use LibreNMS\Plugins\Semaphore\Services\AutomationRbacService;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
+use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 
 final class SemaphoreApprovalController
 {
-    public function index(Request $request, ChangeApprovalService $approvals): JsonResponse
+    public function index(Request $request, ChangeApprovalService $approvals, TaskAuthorizationService $taskAuth): JsonResponse
     {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         $rawProj = $request->query('project');
         $proj = is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null;
+        $user = $request->user();
+        $visible = array_values(array_filter(
+            $approvals->recent($proj, 40),
+            static function (array $a) use ($taskAuth, $user): bool {
+                $ids = is_array($a['device_ids'] ?? null) ? $a['device_ids'] : [];
+                $owner = (int) ($a['requester_user_id'] ?? $a['user_id'] ?? 0);
 
-        return response()->json(['ok' => true, 'approvals' => $approvals->recent($proj, 40)]);
+                return $user !== null && $taskAuth->canViewDeviceIds($user, $ids, $owner);
+            }
+        ));
+
+        return response()->json(['ok' => true, 'approvals' => $visible]);
     }
 
     public function approve(int $approval, Request $request, ChangeApprovalService $approvals, AutomationRbacService $rbac): JsonResponse
