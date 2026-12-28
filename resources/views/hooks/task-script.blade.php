@@ -508,7 +508,7 @@
         if (!list.length) {
             const tr = document.createElement('tr');
             const td = document.createElement('td');
-            td.colSpan = 5;
+            td.colSpan = 7;
             td.className = 'text-muted';
             td.textContent = 'No switches match the current OS / Location filter.';
             tr.appendChild(td);
@@ -536,6 +536,12 @@
             tdHost.className = 'sem-device-host';
             tdHost.textContent = d.hostname;
             if (d.display && d.display !== d.hostname) tdHost.title = d.display;
+            const tdVersion = document.createElement('td');
+            tdVersion.className = 'sem-device-version';
+            tdVersion.textContent = d.version || '—';
+            const tdUptime = document.createElement('td');
+            tdUptime.className = 'sem-device-uptime';
+            tdUptime.textContent = d.uptime || '—';
             const tdOs = document.createElement('td');
             tdOs.textContent = d.os || 'unknown';
             const tdLoc = document.createElement('td');
@@ -553,6 +559,8 @@
             }
             tr.appendChild(tdPick);
             tr.appendChild(tdHost);
+            tr.appendChild(tdVersion);
+            tr.appendChild(tdUptime);
             tr.appendChild(tdOs);
             tr.appendChild(tdLoc);
             tr.appendChild(tdMaint);

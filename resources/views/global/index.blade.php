@@ -128,6 +128,7 @@
         .sem-device-table tbody tr:last-child td { border-bottom:0; }
         .sem-device-table .sem-device-pick-cell { width:30px; text-align:center; padding-right:4px; }
         .sem-device-table .sem-device-host { font-weight:600; color:var(--sem-ink); }
+        .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime { white-space:nowrap; }
         .sem-device-table .sem-device-loc { color:var(--sem-muted); }
         .sem-device-table .sem-device-maint { white-space:nowrap; }
         .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
@@ -315,6 +316,8 @@
                                     <tr>
                                         <th class="sem-device-pick-cell"><span class="sr-only">Select</span></th>
                                         <th>Hostname</th>
+                                        <th>Version</th>
+                                        <th>Uptime</th>
                                         <th>OS</th>
                                         <th>Location</th>
                                         <th>Maintenance</th>

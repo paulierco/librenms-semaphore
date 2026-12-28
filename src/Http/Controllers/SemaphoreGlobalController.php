@@ -86,7 +86,7 @@ final class SemaphoreGlobalController
                 ->with(['location' => static fn ($q) => $q->select(['id', 'location'])])
                 ->orderBy('hostname')
                 ->limit(500)
-                ->get(['device_id', 'hostname', 'display', 'os', 'ip', 'location_id']);
+                ->get(['device_id', 'hostname', 'display', 'os', 'ip', 'location_id', 'version', 'uptime', 'status', 'last_polled']);
             foreach ($rawDevices as $dev) {
                 if (! Gate::forUser($user)->allows('update', $dev)) {
                     continue;
@@ -101,11 +101,15 @@ final class SemaphoreGlobalController
                 if ($locName !== '') {
                     $locSet[$locName] = true;
                 }
+                $status = (int) ($dev->status ?? 0);
                 $adhocDevices[] = [
                     'device_id' => (int) $dev->device_id,
                     'hostname' => (string) $dev->hostname,
                     'display' => (string) ($dev->display ?: $dev->hostname),
                     'os' => $osName,
+                    'version' => trim((string) ($dev->version ?? '')),
+                    'uptime' => $status === 1 ? $dev->formatDownUptime(true) : 'Down',
+                    'status' => $status,
                     'location' => $locName,
                     'target' => $target,
                     'inMaintenance' => $maintenance->isDeviceInMaintenance($dev),
