@@ -495,6 +495,52 @@
     let adhocSortKey = '';
     let adhocSortDir = 1;
 
+    function policyPatternMatches(value, pattern, caseSensitive) {
+        let v = String(value || '');
+        let p = String(pattern || '');
+        if (!caseSensitive) {
+            v = v.toLowerCase();
+            p = p.toLowerCase();
+        }
+        if (p === '') return false;
+        const escaped = p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+        try {
+            return new RegExp('^' + escaped + '$').test(v);
+        } catch (e) {
+            return v === p;
+        }
+    }
+    function selectedTemplatePolicy() {
+        if (!tplSelect) return null;
+        const tpl = templatesData.find(t => Number(t.id) === Number(tplSelect.value));
+        return (tpl && tpl.policy && typeof tpl.policy === 'object') ? tpl.policy : null;
+    }
+    function adhocDeviceCompatible(device) {
+        const policy = selectedTemplatePolicy();
+        if (!policy) return true;
+        const osPatterns = Array.isArray(policy.supported_os) ? policy.supported_os : [];
+        const modelPatterns = Array.isArray(policy.supported_models) ? policy.supported_models : [];
+        const devOs = String(device.os || '');
+        const devModel = String(device.hardware || '');
+        if (osPatterns.length && (!devOs || !osPatterns.some(pat => policyPatternMatches(devOs, pat, false)))) {
+            return false;
+        }
+        if (modelPatterns.length && (!devModel || !modelPatterns.some(pat => policyPatternMatches(devModel, pat, true)))) {
+            return false;
+        }
+        return true;
+    }
+    function pruneAdhocSelectionForTemplate() {
+        if (!adhocSelected.size) return;
+        const byId = new Map();
+        adhocDevicesData.forEach(d => byId.set(Number(d.device_id), d));
+        Array.from(adhocSelected).forEach(id => {
+            const dev = byId.get(Number(id));
+            if (!dev || !adhocDeviceCompatible(dev)) {
+                adhocSelected.delete(Number(id));
+            }
+        });
+    }
     function updateAdhocSortHeaders() {
         adhocSortHeaders.forEach(th => {
             const active = th.getAttribute('data-sem-adhoc-sort') === adhocSortKey;
@@ -517,9 +563,10 @@
         const locVal = adhocLoc ? adhocLoc.value : '';
         const q = adhocSearch ? adhocSearch.value.trim().toLowerCase() : '';
         const list = adhocDevicesData.filter(d => {
+            if (!adhocDeviceCompatible(d)) return false;
             if (osVal && d.os !== osVal) return false;
             if (locVal && d.location !== locVal) return false;
-            if (q && (String(d.hostname || '') + ' ' + String(d.display || '') + ' ' + String(d.os || '') + ' ' + String(d.location || '')).toLowerCase().indexOf(q) === -1) return false;
+            if (q && (String(d.hostname || '') + ' ' + String(d.display || '') + ' ' + String(d.os || '') + ' ' + String(d.location || '') + ' ' + String(d.version || '') + ' ' + String(d.hardware || '')).toLowerCase().indexOf(q) === -1) return false;
             return true;
         });
         if (adhocSortKey) {
@@ -537,14 +584,18 @@
         const list = filteredAdhocDevices();
         adhocList.textContent = '';
         if (adhocCount) {
-            adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
+            const visibleSelected = list.filter(d => adhocSelected.has(Number(d.device_id))).length;
+            const hiddenSelected = Math.max(0, adhocSelected.size - visibleSelected);
+            adhocCount.textContent = adhocSelected.size + ' selected'
+                + (hiddenSelected > 0 ? ' (' + hiddenSelected + ' hidden by filters)' : '')
+                + ' · ' + list.length + ' shown';
         }
         if (!list.length) {
             const tr = document.createElement('tr');
             const td = document.createElement('td');
             td.colSpan = 7;
             td.className = 'text-muted';
-            td.textContent = 'No switches match the current OS / Location filter.';
+            td.textContent = 'No compatible switches match the selected template and OS / Location filter.';
             tr.appendChild(td);
             adhocList.appendChild(tr);
             return;
@@ -563,7 +614,13 @@
             cb.addEventListener('change', () => {
                 if (cb.checked) adhocSelected.add(Number(d.device_id));
                 else adhocSelected.delete(Number(d.device_id));
-                if (adhocCount) adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
+                if (adhocCount) {
+                    const visibleSelected = list.filter(x => adhocSelected.has(Number(x.device_id))).length;
+                    const hiddenSelected = Math.max(0, adhocSelected.size - visibleSelected);
+                    adhocCount.textContent = adhocSelected.size + ' selected'
+                        + (hiddenSelected > 0 ? ' (' + hiddenSelected + ' hidden by filters)' : '')
+                        + ' · ' + list.length + ' shown';
+                }
             });
             tdPick.appendChild(cb);
             const tdHost = document.createElement('td');
@@ -601,6 +658,12 @@
             frag.appendChild(tr);
         });
         adhocList.appendChild(frag);
+    }
+    if (tplSelect) {
+        tplSelect.addEventListener('change', () => {
+            pruneAdhocSelectionForTemplate();
+            renderAdhocList();
+        });
     }
     if (adhocOs) adhocOs.addEventListener('change', renderAdhocList);
     if (adhocLoc) adhocLoc.addEventListener('change', renderAdhocList);
@@ -660,6 +723,7 @@
             syncFormState();
         });
     });
+    pruneAdhocSelectionForTemplate();
     if (targetMode === 'adhoc') renderAdhocList();
 
     // Template card search + OS-match filter + Semaphore Views pills + Select / Quick Dry Run / Re-run / Inspect buttons.
