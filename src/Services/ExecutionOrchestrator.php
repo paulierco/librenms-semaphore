@@ -172,26 +172,37 @@ final class ExecutionOrchestrator
         }
         if ($req->approvalId !== null) {
             $approvalRec = $approvalSvc?->find($req->approvalId);
-            $canonicalHash = ChangeApprovalService::computeCanonicalParamsHash([
-                'project_id' => $req->projectId,
-                'template_id' => $tplId,
-                'device_ids' => $req->allDeviceIds,
-                'targets' => $req->targets,
-                'dry_run' => $req->dryRun,
-                'diff' => $req->diff,
-                'tags' => (string) ($req->tags ?? ''),
-                'skip_tags' => (string) ($req->skipTags ?? ''),
-                'git_branch' => (string) ($req->gitBranch ?? ''),
-                'survey' => $req->survey,
-            ]);
-            $val = ChangeApprovalService::validateApprovedRecord(
-                $approvalRec,
-                $req->projectId,
-                $tplId,
-                $req->allDeviceIds,
-                $req->userId,
-                $canonicalHash,
-            );
+            if ($req->rolloutId !== null && $req->rolloutId > 0) {
+                $val = ChangeApprovalService::validateClaimedRolloutApproval(
+                    $approvalRec,
+                    $req->rolloutId,
+                    $req->projectId,
+                    $tplId,
+                    $req->allDeviceIds,
+                    (string) ($req->rolloutPlanHash ?? ''),
+                    $req->userId,
+                );
+            } else {
+                $canonicalHash = ChangeApprovalService::computeCanonicalParamsHash([
+                    'project_id' => $req->projectId,
+                    'template_id' => $tplId,
+                    'device_ids' => $req->allDeviceIds,
+                    'dry_run' => $req->dryRun,
+                    'diff' => $req->diff,
+                    'tags' => (string) ($req->tags ?? ''),
+                    'skip_tags' => (string) ($req->skipTags ?? ''),
+                    'git_branch' => (string) ($req->gitBranch ?? ''),
+                    'survey' => $req->survey,
+                ]);
+                $val = ChangeApprovalService::validateApprovedRecord(
+                    $approvalRec,
+                    $req->projectId,
+                    $tplId,
+                    $req->allDeviceIds,
+                    $req->userId,
+                    $canonicalHash,
+                );
+            }
             if (! $val['valid']) {
                 return [
                     'task' => null,
@@ -474,9 +485,9 @@ final class ExecutionOrchestrator
             }
 
             // 5b. Atomically claim verified single-use approval before calling Semaphore to prevent replay (#3).
-            // Rollout waves set consumeApproval=false so one rollout-level approval covers all waves.
+            // Rollout approvals are already claimed (`status='in_use'`) once when the rollout is created.
             $approvalClaimed = false;
-            if ($req->consumeApproval && $verifiedApprovalId !== null && $approvalSvc !== null) {
+            if ($req->rolloutId === null && $verifiedApprovalId !== null && $approvalSvc !== null) {
                 $approvalClaimed = $approvalSvc->claimApproved($verifiedApprovalId, $req->projectId, $tplId, $req->allDeviceIds, $req->userId, $canonicalHash ?? null);
                 if (! $approvalClaimed) {
                     $cleaned = $this->maintenance->cancelCreatedSchedule($maintId);

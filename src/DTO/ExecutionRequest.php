@@ -41,6 +41,7 @@ final class ExecutionRequest
         public readonly ?int $approvalId = null,
         public readonly string $approvalState = 'not_required',
         public readonly ?string $idempotencyKey = null,
-        public readonly bool $consumeApproval = true,
+        public readonly ?int $rolloutId = null,
+        public readonly ?string $rolloutPlanHash = null,
     ) {}
 }

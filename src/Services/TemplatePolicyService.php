@@ -60,6 +60,7 @@ final class TemplatePolicyService
                 'require_maintenance' => ! empty($explicit['require_maintenance']),
                 'require_backup' => ! empty($explicit['require_backup']),
                 'require_approval' => ! empty($explicit['require_approval']),
+                'required_approvals' => $risk === self::RISK_CRITICAL ? 2 : 1,
                 'max_parallel_hosts' => isset($explicit['max_parallel_hosts']) && is_numeric($explicit['max_parallel_hosts'])
                     ? max(1, (int) $explicit['max_parallel_hosts'])
                     : null,
@@ -84,6 +85,7 @@ final class TemplatePolicyService
             'require_maintenance' => false,
             'require_backup' => false,
             'require_approval' => false,
+            'required_approvals' => 1,
             'max_parallel_hosts' => null,
         ];
     }

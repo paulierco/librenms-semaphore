@@ -24,7 +24,16 @@ class ChangeApprovalService
 {
     public const TABLE = 'semaphore_approvals';
 
+    public const TYPE_SINGLE = 'single';
+    public const TYPE_ROLLOUT = 'rollout';
+
     private static bool $tableChecked = false;
+
+    /** Reset static table-checked cache (used in unit/integration tests switching DB connections). */
+    public static function resetTableCheckCache(): void
+    {
+        self::$tableChecked = false;
+    }
 
     public function ensureTable(): bool
     {
@@ -153,17 +162,87 @@ class ChangeApprovalService
         return hash('sha256', (string) json_encode($canonical, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     }
 
+    /**
+     * Validate and resolve authoritative approval request metadata from template policy,
+     * rejecting unauthorized device IDs (never silently dropping) and validating ticket format.
+     *
+     * @param array<string,mixed> $policy Resolved from TemplatePolicyService::resolveEffectivePolicy()
+     * @param list<int> $requestedDeviceIds
+     * @param list<int> $authorizedDeviceIds
+     * @return array{
+     *   risk_level:string,
+     *   required_approvals:int,
+     *   device_ids:list<int>,
+     *   change_ticket:?string
+     * }
+     */
+    public static function resolveRequestMetadata(
+        array $policy,
+        array $requestedDeviceIds,
+        array $authorizedDeviceIds,
+        ?string $changeTicket = null,
+    ): array {
+        $reqIds = array_values(array_unique(array_filter(array_map('intval', $requestedDeviceIds), static fn (int $id): bool => $id > 0)));
+        $authIds = array_values(array_unique(array_filter(array_map('intval', $authorizedDeviceIds), static fn (int $id): bool => $id > 0)));
+
+        if ($reqIds === []) {
+            throw new InvalidArgumentException('At least one target device ID is required for an approval request.');
+        }
+
+        $rejectedIds = array_values(array_diff($reqIds, $authIds));
+        if ($rejectedIds !== []) {
+            throw new InvalidArgumentException(
+                'Not authorized to request approval for device ID(s): '.implode(', ', $rejectedIds).'.'
+            );
+        }
+
+        $risk = TemplatePolicyService::normalizeRisk((string) ($policy['risk_level'] ?? TemplatePolicyService::RISK_HIGH), true);
+        $minRequired = $risk === TemplatePolicyService::RISK_CRITICAL ? 2 : 1;
+        $policyRequired = isset($policy['required_approvals']) ? (int) $policy['required_approvals'] : $minRequired;
+        $requiredApprovals = max($minRequired, $policyRequired);
+
+        $cleanTicket = null;
+        if ($changeTicket !== null && trim($changeTicket) !== '') {
+            $cleanTicket = self::validateTicketFormat($changeTicket);
+        }
+
+        return [
+            'risk_level' => $risk,
+            'required_approvals' => $requiredApprovals,
+            'device_ids' => $authIds,
+            'change_ticket' => $cleanTicket,
+        ];
+    }
+
     /** @param array<string,mixed> $data @return array<string,mixed> */
     public function createRequest(array $data): array
     {
         if (! $this->ensureTable()) {
             throw new RuntimeException('Approvals table is unavailable.');
         }
-        $risk = strtolower((string) ($data['risk_level'] ?? 'high'));
-        $reqCount = max(1, (int) ($data['required_approvals'] ?? ($risk === 'critical' ? 2 : 1)));
+        $risk = TemplatePolicyService::normalizeRisk((string) ($data['risk_level'] ?? TemplatePolicyService::RISK_HIGH), true);
+        $minRequired = $risk === TemplatePolicyService::RISK_CRITICAL ? 2 : 1;
+        $reqCount = max($minRequired, (int) ($data['required_approvals'] ?? $minRequired));
+
+        $approvalType = strtolower(trim((string) ($data['approval_type'] ?? self::TYPE_SINGLE)));
+        if (! in_array($approvalType, [self::TYPE_SINGLE, self::TYPE_ROLLOUT], true)) {
+            throw new InvalidArgumentException("Invalid approval_type '{$approvalType}'. Expected 'single' or 'rollout'.");
+        }
+
+        $cleanTicket = null;
+        if (isset($data['change_ticket']) && is_string($data['change_ticket']) && trim($data['change_ticket']) !== '') {
+            $cleanTicket = self::validateTicketFormat($data['change_ticket']);
+        }
+
         $now = now();
         $payload = is_array($data['payload'] ?? null) ? $data['payload'] : [];
         $prepared = is_array($payload['prepared_params'] ?? null) ? $payload['prepared_params'] : [];
+        $planHash = trim((string) ($data['plan_hash'] ?? $payload['plan_hash'] ?? ''));
+
+        if ($approvalType === self::TYPE_ROLLOUT && $planHash === '') {
+            throw new InvalidArgumentException('Rollout approvals must include a non-empty plan_hash.');
+        }
+
         $paramsHash = ! empty($data['params_hash'])
             ? (string) $data['params_hash']
             : (! empty($payload['params_hash'])
@@ -172,7 +251,6 @@ class ChangeApprovalService
                     'project_id' => (int) ($data['project_id'] ?? 0),
                     'template_id' => (int) ($data['template_id'] ?? 0),
                     'device_ids' => $payload['device_ids'] ?? [],
-                    'targets' => $prepared['targets'] ?? $payload['targets'] ?? [],
                     'dry_run' => $prepared['dry_run'] ?? $payload['dry_run'] ?? false,
                     'diff' => $prepared['diff'] ?? $payload['diff'] ?? false,
                     'tags' => $prepared['tags'] ?? $payload['tags'] ?? '',
@@ -181,8 +259,19 @@ class ChangeApprovalService
                     'survey' => $prepared['survey'] ?? $payload['survey'] ?? [],
                 ]));
         $payload['params_hash'] = $paramsHash;
+        if ($planHash !== '') {
+            $payload['plan_hash'] = $planHash;
+        }
+        $payload['approval_type'] = $approvalType;
 
-        $ttlHours = max(1, min(168, (int) ($data['ttl_hours'] ?? (function_exists('config') ? config('semaphore.approval_ttl_hours', 24) : 24))));
+        if ($approvalType === self::TYPE_ROLLOUT) {
+            $defaultTtl = function_exists('config') ? (int) config('semaphore.rollout_approval_ttl_hours', 168) : 168;
+            $ttlHours = max(1, min(720, (int) ($data['ttl_hours'] ?? $defaultTtl)));
+        } else {
+            $defaultTtl = function_exists('config') ? (int) config('semaphore.approval_ttl_hours', 24) : 24;
+            $ttlHours = max(1, min(168, (int) ($data['ttl_hours'] ?? $defaultTtl)));
+        }
+
         $expiresAt = ! empty($data['expires_at'])
             ? (string) $data['expires_at']
             : gmdate('Y-m-d H:i:s', time() + ($ttlHours * 3600));
@@ -192,15 +281,17 @@ class ChangeApprovalService
             'template_id' => (int) $data['template_id'],
             'template_name' => substr((string) ($data['template_name'] ?? ''), 0, 160),
             'risk_level' => substr($risk, 0, 16),
-            'change_ticket' => ! empty($data['change_ticket']) ? substr((string) $data['change_ticket'], 0, 64) : null,
+            'change_ticket' => $cleanTicket !== null ? substr($cleanTicket, 0, 64) : null,
             'requester_user_id' => (int) ($data['requester_user_id'] ?? 0),
             'requester_username' => substr((string) ($data['requester_username'] ?? ''), 0, 100),
             'required_approvals' => $reqCount,
             'approvals_json' => json_encode([]),
             'status' => 'pending',
+            'approval_type' => $approvalType,
             'target_summary' => substr((string) ($data['target_summary'] ?? ''), 0, 255),
             'payload_json' => json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             'params_hash' => $paramsHash,
+            'plan_hash' => $planHash !== '' ? substr($planHash, 0, 64) : null,
             'expires_at' => $expiresAt,
             'created_at' => $now,
             'updated_at' => $now,
@@ -208,7 +299,16 @@ class ChangeApprovalService
 
         $id = (int) DB::table(self::TABLE)->insertGetId($insert);
 
-        return $this->find($id) ?? ($data + ['id' => $id, 'status' => 'pending', 'params_hash' => $paramsHash, 'expires_at' => $expiresAt]);
+        return $this->find($id) ?? ($data + [
+            'id' => $id,
+            'status' => 'pending',
+            'approval_type' => $approvalType,
+            'risk_level' => $risk,
+            'required_approvals' => $reqCount,
+            'params_hash' => $paramsHash,
+            'plan_hash' => $planHash !== '' ? $planHash : null,
+            'expires_at' => $expiresAt,
+        ]);
     }
 
     /** @return ?array<string,mixed> */
@@ -317,6 +417,10 @@ class ChangeApprovalService
         if ($status !== 'approved') {
             return ['valid' => false, 'reason' => "Approval #{$record['id']} is in '{$status}' state (must be 'approved' and unconsumed)."];
         }
+        $approvalType = strtolower(trim((string) ($record['approval_type'] ?? self::TYPE_SINGLE)));
+        if ($approvalType !== self::TYPE_SINGLE) {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} is a '{$approvalType}' approval and cannot be used for a single execution."];
+        }
         if ((int) ($record['project_id'] ?? 0) !== $projectId) {
             return ['valid' => false, 'reason' => "Approval #{$record['id']} belongs to a different Semaphore project."];
         }
@@ -365,6 +469,220 @@ class ChangeApprovalService
         }
 
         return ['valid' => true, 'reason' => 'Approval verified.'];
+    }
+
+    /**
+     * Validate a rollout-level approval before claiming it for a new rollout.
+     * Enforces approval_type='rollout', exact plan_hash match, full device coverage,
+     * requester binding, unexpired TTL, and unconsumed status.
+     *
+     * @param ?array<string,mixed> $record
+     * @param list<int> $allDeviceIds
+     * @return array{valid:bool,reason:string}
+     */
+    public static function validateRolloutApproval(
+        ?array $record,
+        int $projectId,
+        int $templateId,
+        array $allDeviceIds,
+        string $planHash,
+        int $actorUserId = 0,
+        ?int $nowTs = null,
+    ): array {
+        if ($record === null) {
+            return ['valid' => false, 'reason' => 'Rollout approval record not found.'];
+        }
+        $status = strtolower(trim((string) ($record['status'] ?? '')));
+        if ($status !== 'approved') {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} is in '{$status}' state (must be 'approved' and unclaimed)."];
+        }
+        $approvalType = strtolower(trim((string) ($record['approval_type'] ?? self::TYPE_SINGLE)));
+        if ($approvalType !== self::TYPE_ROLLOUT) {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} is not a rollout approval (approval_type='{$approvalType}')."];
+        }
+        if (! empty($record['rollout_id'])) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} is already claimed by rollout #{$record['rollout_id']}."];
+        }
+        if ((int) ($record['project_id'] ?? 0) !== $projectId) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} belongs to a different Semaphore project."];
+        }
+        if ((int) ($record['template_id'] ?? 0) !== $templateId) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} is for a different template."];
+        }
+
+        $expiresAt = trim((string) ($record['expires_at'] ?? ''));
+        if ($expiresAt === '') {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} has no expiration timestamp (failing closed)."];
+        }
+        $expTs = strtotime($expiresAt);
+        $now = $nowTs ?? time();
+        if ($expTs === false || $expTs < $now) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} expired at {$expiresAt}."];
+        }
+
+        $requesterId = (int) ($record['requester_user_id'] ?? 0);
+        if ($actorUserId > 0 && $requesterId > 0 && $actorUserId !== $requesterId) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} belongs to a different requester."];
+        }
+
+        $payload = is_array($record['payload'] ?? null) ? $record['payload'] : [];
+        $storedPlanHash = trim((string) ($record['plan_hash'] ?? $payload['plan_hash'] ?? ''));
+        if ($storedPlanHash === '' || $planHash === '' || ! hash_equals($storedPlanHash, $planHash)) {
+            return ['valid' => false, 'reason' => "Rollout plan_hash does not match approval #{$record['id']}."];
+        }
+
+        $approvedIds = is_array($payload['device_ids'] ?? null)
+            ? array_values(array_unique(array_filter(array_map('intval', $payload['device_ids']), static fn (int $id): bool => $id > 0)))
+            : [];
+        if ($approvedIds === []) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} has an empty device scope (failing closed)."];
+        }
+        $reqIds = array_values(array_unique(array_filter(array_map('intval', $allDeviceIds), static fn (int $id): bool => $id > 0)));
+        if ($reqIds === []) {
+            return ['valid' => false, 'reason' => 'Rollout has no target devices.'];
+        }
+        $missing = array_values(array_diff($reqIds, $approvedIds));
+        if ($missing !== []) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} does not cover device ID(s): ".implode(', ', $missing).'.'];
+        }
+
+        return ['valid' => true, 'reason' => 'Rollout approval verified.'];
+    }
+
+    /**
+     * Validate an already-claimed rollout approval (`status='in_use'`) during wave execution.
+     * Binds wave execution to the specific `rollout_id`, `plan_hash`, wave device subset,
+     * requester, and rollout max duration TTL.
+     *
+     * @param ?array<string,mixed> $record
+     * @param list<int> $waveDeviceIds
+     * @return array{valid:bool,reason:string}
+     */
+    public static function validateClaimedRolloutApproval(
+        ?array $record,
+        int $rolloutId,
+        int $projectId,
+        int $templateId,
+        array $waveDeviceIds,
+        string $planHash,
+        int $actorUserId = 0,
+        ?int $nowTs = null,
+    ): array {
+        if ($record === null) {
+            return ['valid' => false, 'reason' => 'Claimed rollout approval record not found.'];
+        }
+        $status = strtolower(trim((string) ($record['status'] ?? '')));
+        if ($status !== 'in_use') {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} is in '{$status}' state (expected 'in_use' bound to rollout #{$rolloutId})."];
+        }
+        $approvalType = strtolower(trim((string) ($record['approval_type'] ?? self::TYPE_SINGLE)));
+        if ($approvalType !== self::TYPE_ROLLOUT) {
+            return ['valid' => false, 'reason' => "Approval #{$record['id']} is not a rollout approval."];
+        }
+        if ((int) ($record['rollout_id'] ?? 0) !== $rolloutId || $rolloutId <= 0) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} is bound to a different rollout."];
+        }
+        if ((int) ($record['project_id'] ?? 0) !== $projectId) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} belongs to a different Semaphore project."];
+        }
+        if ((int) ($record['template_id'] ?? 0) !== $templateId) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} is for a different template."];
+        }
+
+        $expiresAt = trim((string) ($record['expires_at'] ?? ''));
+        if ($expiresAt === '') {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} has no expiration timestamp (failing closed)."];
+        }
+        $expTs = strtotime($expiresAt);
+        $now = $nowTs ?? time();
+        if ($expTs === false || $expTs < $now) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} exceeded maximum rollout duration (expired at {$expiresAt})."];
+        }
+
+        $requesterId = (int) ($record['requester_user_id'] ?? 0);
+        if ($actorUserId > 0 && $requesterId > 0 && $actorUserId !== $requesterId) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} belongs to a different requester."];
+        }
+
+        $payload = is_array($record['payload'] ?? null) ? $record['payload'] : [];
+        $storedPlanHash = trim((string) ($record['plan_hash'] ?? $payload['plan_hash'] ?? ''));
+        if ($storedPlanHash === '' || $planHash === '' || ! hash_equals($storedPlanHash, $planHash)) {
+            return ['valid' => false, 'reason' => "Rollout plan_hash mismatch for claimed approval #{$record['id']}."];
+        }
+
+        $approvedIds = is_array($payload['device_ids'] ?? null)
+            ? array_values(array_unique(array_filter(array_map('intval', $payload['device_ids']), static fn (int $id): bool => $id > 0)))
+            : [];
+        $waveIds = array_values(array_unique(array_filter(array_map('intval', $waveDeviceIds), static fn (int $id): bool => $id > 0)));
+        if ($approvedIds === [] || $waveIds === []) {
+            return ['valid' => false, 'reason' => "Rollout approval #{$record['id']} or wave has empty device scope."];
+        }
+        $missing = array_values(array_diff($waveIds, $approvedIds));
+        if ($missing !== []) {
+            return ['valid' => false, 'reason' => "Wave targets device ID(s) not covered by rollout approval #{$record['id']}: ".implode(', ', $missing).'.'];
+        }
+
+        return ['valid' => true, 'reason' => 'Claimed rollout approval verified.'];
+    }
+
+    /**
+     * Atomically claim a rollout-level approval (`approved` -> `in_use`) when a rollout
+     * is created, linking `rollout_id` and setting expiry from rollout start.
+     *
+     * @param list<int> $allDeviceIds
+     */
+    public function claimForRollout(
+        int $approvalId,
+        int $rolloutId,
+        int $projectId,
+        int $templateId,
+        array $allDeviceIds,
+        string $planHash,
+        int $actorUserId = 0,
+        ?int $nowTs = null,
+    ): bool {
+        if ($approvalId <= 0 || $rolloutId <= 0 || ! $this->ensureTable()) {
+            return false;
+        }
+        $rec = $this->find($approvalId);
+        $check = self::validateRolloutApproval($rec, $projectId, $templateId, $allDeviceIds, $planHash, $actorUserId, $nowTs);
+        if (! $check['valid']) {
+            return false;
+        }
+
+        $maxHours = max(1, min(720, (int) (function_exists('config') ? config('semaphore.rollout_approval_ttl_hours', 168) : 168)));
+        $rolloutExpiry = gmdate('Y-m-d H:i:s', ($nowTs ?? time()) + ($maxHours * 3600));
+
+        $affected = DB::table(self::TABLE)
+            ->where('id', $approvalId)
+            ->where('status', 'approved')
+            ->where('approval_type', self::TYPE_ROLLOUT)
+            ->whereNull('rollout_id')
+            ->update([
+                'status' => 'in_use',
+                'rollout_id' => $rolloutId,
+                'expires_at' => $rolloutExpiry,
+                'updated_at' => now(),
+            ]);
+
+        return $affected === 1;
+    }
+
+    /** Permanently close a claimed rollout approval (`in_use` -> `executed`) when the rollout completes or aborts. */
+    public function completeRolloutApproval(int $approvalId, int $rolloutId, string $finalStatus = 'executed'): void
+    {
+        if ($approvalId <= 0 || $rolloutId <= 0 || ! $this->ensureTable()) {
+            return;
+        }
+        $safeStatus = in_array($finalStatus, ['executed', 'cancelled'], true) ? $finalStatus : 'executed';
+        DB::table(self::TABLE)
+            ->where('id', $approvalId)
+            ->where('rollout_id', $rolloutId)
+            ->where('status', 'in_use')
+            ->update([
+                'status' => $safeStatus,
+                'updated_at' => now(),
+            ]);
     }
 
     /**
@@ -669,12 +987,15 @@ class ChangeApprovalService
             'required_approvals' => (int) ($row->required_approvals ?? 1),
             'approvals' => is_array($approvals) ? $approvals : [],
             'status' => (string) ($row->status ?? 'pending'),
+            'approval_type' => isset($row->approval_type) && (string) $row->approval_type !== '' ? (string) $row->approval_type : (string) ($payload['approval_type'] ?? self::TYPE_SINGLE),
             'target_summary' => (string) ($row->target_summary ?? ''),
             'payload' => is_array($payload) ? $payload : [],
             'params_hash' => isset($row->params_hash) ? (string) $row->params_hash : (string) ($payload['params_hash'] ?? ''),
+            'plan_hash' => isset($row->plan_hash) && (string) $row->plan_hash !== '' ? (string) $row->plan_hash : (isset($payload['plan_hash']) ? (string) $payload['plan_hash'] : null),
             'expires_at' => isset($row->expires_at) ? (string) $row->expires_at : null,
             'decision_note' => isset($row->decision_note) ? (string) $row->decision_note : null,
             'task_id' => isset($row->task_id) ? (int) $row->task_id : null,
+            'rollout_id' => isset($row->rollout_id) ? (int) $row->rollout_id : null,
             'created_at' => (string) ($row->created_at ?? ''),
         ];
     }

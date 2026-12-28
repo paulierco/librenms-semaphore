@@ -146,7 +146,14 @@ final class SemaphoreEcosystemController
             }
 
             $policy = TemplatePolicyService::resolveEffectivePolicy($templateId, (string) $tpl['name'], $policyStore->findForTemplate($proj, $templateId));
-            $proposal = PluginEcosystemService::buildAiRemediationProposal($request->all(), $proj, $tpl, $policy, $authorizedIds);
+            $rawTicket = $request->input('change_ticket');
+            $meta = ChangeApprovalService::resolveRequestMetadata(
+                $policy,
+                $ids,
+                $authorizedIds,
+                is_scalar($rawTicket) ? (string) $rawTicket : null,
+            );
+            $proposal = PluginEcosystemService::buildAiRemediationProposal($request->all(), $proj, $tpl, $policy, $meta['device_ids']);
 
             $username = (string) ($user?->username ?: 'user');
             $userId = (int) ($user?->user_id ?? 0);
@@ -155,8 +162,9 @@ final class SemaphoreEcosystemController
                 'project_id' => $proj,
                 'template_id' => $templateId,
                 'template_name' => "[AI Proposal] {$proposal['template_name']}",
-                'risk_level' => $proposal['risk'],
-                'change_ticket' => $proposal['prepared_params']['change_ticket'] ?: null,
+                'risk_level' => $meta['risk_level'],
+                'required_approvals' => $meta['required_approvals'],
+                'change_ticket' => $meta['change_ticket'],
                 'requester_user_id' => $userId,
                 'requester_username' => "{$username} (via librenms-ai)",
                 'target_summary' => substr($proposal['rationale'].' | Sources: '.implode(', ', $proposal['evidence_sources']), 0, 255),

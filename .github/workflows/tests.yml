@@ -21,13 +21,20 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php-version }}
-      - name: Lint and run PHP tests
+          extensions: json, mbstring, pdo, pdo_sqlite
+      - name: Install Composer dev dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Lint and run standalone PHP tests
         run: |
           find src config routes database tests -name '*.php' -exec php -l {} +
           for suite in tests/*.php; do
             echo "=== $suite ==="
             php -d zend.assertions=1 -d assert.exception=1 "$suite"
           done
+      - name: Run PHPUnit (in-memory SQLite E2E & unit tests)
+        run: vendor/bin/phpunit --testdox
+      - name: Run PHPStan static analysis
+        run: vendor/bin/phpstan analyse --configuration=phpstan.neon.dist --no-progress
 
   js:
     runs-on: ubuntu-latest
@@ -37,5 +44,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run frontend JS tests
-        run: node tests/task-script.js
+      - name: Syntax check JS modules and run frontend tests
+        run: |
+          for mod in resources/js/*.js; do
+            node --check "$mod"
+          done
+          node tests/js-modules.js
+          node tests/task-script.js

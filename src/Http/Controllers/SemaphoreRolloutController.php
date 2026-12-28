@@ -108,7 +108,19 @@ final class SemaphoreRolloutController
                 'missing_backup_device_ids' => $missingBakIds,
             ]);
 
-            return response()->json(['ok' => true, 'totalDevices' => count($devices), 'impact' => $impact] + $plan);
+            $previewProj = (int) $request->input('project_id', $request->query('project') ?? '0');
+            $previewTpl = (int) $request->input('template_id', 0);
+            $previewRb = ! empty($request->input('rollback_template_id')) ? (int) $request->input('rollback_template_id') : null;
+            $planHash = $previewProj > 0 && $previewTpl > 0
+                ? RolloutService::computePlanHash($previewProj, $previewTpl, $previewRb, $plan['waves'], [
+                    'dry_run' => $request->boolean('dry_run', false),
+                    'maintenance_minutes' => SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0)),
+                    'soak_minutes' => max(0, min(120, (int) $request->input('soak_minutes', 0))),
+                    'max_failures' => max(0, min(100, (int) $request->input('max_failures', 0))),
+                ])
+                : null;
+
+            return response()->json(['ok' => true, 'totalDevices' => count($devices), 'impact' => $impact, 'plan_hash' => $planHash] + $plan);
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
@@ -155,6 +167,17 @@ final class SemaphoreRolloutController
             $username = (string) ($user?->username ?: 'user');
             $userId = (int) ($user?->user_id ?? 0);
 
+            $rawApproval = $request->input('approval_id');
+            $approvalId = is_scalar($rawApproval) && ctype_digit((string) $rawApproval) && (int) $rawApproval > 0
+                ? (int) $rawApproval
+                : null;
+            $rawTicket = $request->input('change_ticket');
+            $changeTicket = is_string($rawTicket) && trim($rawTicket) !== '' ? trim($rawTicket) : null;
+
+            $options = $request->all();
+            $options['approval_id'] = $approvalId;
+            $options['change_ticket'] = $changeTicket;
+
             $rollout = $rollouts->create(
                 $proj,
                 $templateId,
@@ -163,7 +186,7 @@ final class SemaphoreRolloutController
                 $userId,
                 $username,
                 $devices,
-                $request->all()
+                $options
             );
             AuditLogger::recordResourceChange($username, 'created rolling deployment', 'rollout', (int) $rollout['id']);
 

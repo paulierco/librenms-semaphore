@@ -9,12 +9,14 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\ReportService;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -24,29 +26,6 @@ use Throwable;
  */
 class SemaphoreReportController
 {
-    /** @return array{url:string,token:string,timeout:int}|null */
-    private function apiConfig(): ?array
-    {
-        $url = rtrim(trim((string) config('semaphore.reports_api_url', '')), '/');
-        if ($url === '') {
-            $host = parse_url(trim((string) config('semaphore.url', '')), PHP_URL_HOST);
-            if (is_string($host) && $host !== '') {
-                $port = max(1, min(65535, (int) config('semaphore.reports_api_port', 8767)));
-                $url = 'http://'.$host.':'.$port;
-            }
-        }
-        $token = trim((string) config('semaphore.reports_api_token', ''));
-        if ($url === '' || $token === '') {
-            return null;
-        }
-
-        return [
-            'url' => $url,
-            'token' => $token,
-            'timeout' => max(2, min(30, (int) config('semaphore.reports_api_timeout_seconds', 10))),
-        ];
-    }
-
     private function requestedProject(Request $request): ?int
     {
         $raw = $request->input('project_id', $request->query('project'));
@@ -58,7 +37,7 @@ class SemaphoreReportController
     }
 
     /** @return list<string> */
-    private function taskHosts(int $projectId, int $taskId, RunRecordStore $runs): array
+    private function taskHosts(object $user, int $projectId, int $taskId, RunRecordStore $runs, TaskAuthorizationService $taskAuth): array
     {
         $record = $runs->findByTask($projectId, $taskId);
         $ids = is_array($record['device_ids'] ?? null) ? array_values(array_map('intval', $record['device_ids'])) : [];
@@ -67,91 +46,57 @@ class SemaphoreReportController
             return [];
         }
 
-        return Device::query()
-            ->whereIn('device_id', $ids)
-            ->orderBy('hostname')
-            ->pluck('hostname')
-            ->map(static fn ($host): string => trim((string) $host))
-            ->filter(static fn (string $host): bool => $host !== '' && preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,253}$/', $host) === 1)
-            ->unique()
-            ->values()
-            ->all();
-    }
-
-    /** @param list<string> $hosts */
-    private function fileBelongsToHosts(string $file, array $hosts): bool
-    {
-        if ($file === '' || basename($file) !== $file || str_contains($file, '/') || str_contains($file, '\\')) {
-            return false;
-        }
-        foreach ($hosts as $host) {
-            $allowed = [
-                "{$host}.txt",
-                "{$host}_aos6_upgrade_progress.log",
-                "{$host}_upgrade_progress.log",
-                "{$host}_aos6_transcript.log",
-                ".pre_aos6_{$host}.json",
-                ".pre_{$host}.json",
-            ];
-            if (in_array($file, $allowed, true)) {
-                return true;
+        $isUnrestricted = $taskAuth->isGlobalAdmin($user) || $taskAuth->hasGlobalRead($user);
+        $query = Device::query()->whereIn('device_id', $ids)->orderBy('hostname');
+        $hosts = [];
+        foreach ($query->get(['device_id', 'hostname']) as $dev) {
+            if (! $isUnrestricted && ! Gate::forUser($user)->allows('view', $dev)) {
+                continue;
+            }
+            $host = trim((string) $dev->hostname);
+            if ($host !== '' && preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,253}$/', $host) === 1) {
+                $hosts[$host] = true;
             }
         }
 
-        return false;
+        return array_keys($hosts);
     }
 
-    public function reports(int $task, Request $request, TaskService $service, TaskAuthorizationService $taskAuth, RunRecordStore $runs): JsonResponse
-    {
+    public function reports(
+        int $task,
+        Request $request,
+        TaskService $service,
+        TaskAuthorizationService $taskAuth,
+        RunRecordStore $runs,
+        ReportService $reports,
+    ): JsonResponse {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         try {
+            $user = $request->user();
+            if ($user === null) {
+                return response()->json(['ok' => false, 'error' => 'Unauthenticated.'], 401);
+            }
             $projectId = $service->resolveProjectId($this->requestedProject($request));
             $meta = $service->taskMetadata($task, $projectId);
-            if (! $taskAuth->canViewTask($request->user(), $meta)) {
+            if (! $taskAuth->canViewTask($user, $meta)) {
                 return response()->json(['ok' => false, 'error' => 'You are not authorized to view reports for this task.'], 403);
             }
-            $hosts = $this->taskHosts($projectId, $task, $runs);
+            $hosts = $this->taskHosts($user, $projectId, $task, $runs, $taskAuth);
             if ($hosts === []) {
-                return response()->json(['ok' => false, 'error' => 'No devices are associated with this task; reports are available for tasks triggered from LibreNMS.'], 422);
-            }
-            $cfg = $this->apiConfig();
-            if ($cfg === null) {
-                return response()->json(['ok' => false, 'error' => 'Reports API is not configured on the LibreNMS server.'], 503);
+                return response()->json(['ok' => false, 'error' => 'No authorized devices are associated with this task; reports are available for tasks triggered from LibreNMS.'], 422);
             }
 
-            $response = Http::timeout($cfg['timeout'])
-                ->withHeaders(['X-Reports-Token' => $cfg['token'], 'Accept' => 'application/json'])
-                ->get($cfg['url'].'/list', ['hosts' => implode(',', $hosts)]);
-
-            if (! $response->successful()) {
-                return response()->json(['ok' => false, 'error' => 'Reports API returned HTTP '.$response->status().'.'], 502);
-            }
-            $payload = $response->json();
-            if (! is_array($payload) || empty($payload['ok'])) {
-                return response()->json(['ok' => false, 'error' => 'Reports API returned an invalid response.'], 502);
-            }
-
-            $files = [];
-            foreach ((array) ($payload['files'] ?? []) as $file) {
-                if (! is_array($file)) {
-                    continue;
-                }
-                $name = (string) ($file['name'] ?? '');
-                if (! $this->fileBelongsToHosts($name, $hosts)) {
-                    continue;
-                }
-                $files[] = [
-                    'host' => (string) ($file['host'] ?? ''),
-                    'name' => $name,
-                    'kind' => (string) ($file['kind'] ?? 'file'),
-                    'size' => (int) ($file['size'] ?? 0),
-                    'mtime' => (int) ($file['mtime'] ?? 0),
-                ];
-            }
+            $files = $reports->listFiles($hosts);
 
             return response()->json(['ok' => true, 'task' => $task, 'hosts' => $hosts, 'files' => $files]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 500);
+        } catch (RuntimeException $e) {
+            $code = in_array($e->getCode(), [404, 413, 422, 502, 503], true) ? $e->getCode() : 502;
+
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], $code);
         } catch (Throwable $e) {
             try {
                 Log::warning('Semaphore plugin: task report listing failed', ['task' => $task, 'exception' => get_class($e)]);
@@ -162,45 +107,45 @@ class SemaphoreReportController
         }
     }
 
-    public function file(int $task, Request $request, TaskService $service, TaskAuthorizationService $taskAuth, RunRecordStore $runs): Response|JsonResponse
-    {
+    public function file(
+        int $task,
+        Request $request,
+        TaskService $service,
+        TaskAuthorizationService $taskAuth,
+        RunRecordStore $runs,
+        ReportService $reports,
+    ): Response|JsonResponse {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         Gate::authorize('viewAny', Device::class);
 
         try {
+            $user = $request->user();
+            if ($user === null) {
+                return response()->json(['ok' => false, 'error' => 'Unauthenticated.'], 401);
+            }
             $projectId = $service->resolveProjectId($this->requestedProject($request));
             $meta = $service->taskMetadata($task, $projectId);
-            if (! $taskAuth->canViewTask($request->user(), $meta)) {
+            if (! $taskAuth->canViewTask($user, $meta)) {
                 return response()->json(['ok' => false, 'error' => 'You are not authorized to view reports for this task.'], 403);
             }
             $file = trim((string) $request->query('file', ''));
-            $hosts = $this->taskHosts($projectId, $task, $runs);
-            if (! $this->fileBelongsToHosts($file, $hosts)) {
-                return response()->json(['ok' => false, 'error' => 'Report file not found for this task.'], 404);
-            }
-            $cfg = $this->apiConfig();
-            if ($cfg === null) {
-                return response()->json(['ok' => false, 'error' => 'Reports API is not configured on the LibreNMS server.'], 503);
-            }
+            $hosts = $this->taskHosts($user, $projectId, $task, $runs, $taskAuth);
 
-            $response = Http::timeout($cfg['timeout'])
-                ->withHeaders(['X-Reports-Token' => $cfg['token']])
-                ->get($cfg['url'].'/file', ['name' => $file]);
-
-            if (! $response->successful()) {
-                return response()->json(['ok' => false, 'error' => 'Report file is unavailable.'], $response->status() === 404 ? 404 : 502);
-            }
-
-            $contentType = str_ends_with(strtolower($file), '.json') ? 'application/json; charset=utf-8' : 'text/plain; charset=utf-8';
+            $fetched = $reports->fetchFile($file, $hosts);
             $disposition = $request->boolean('download') ? 'attachment' : 'inline';
-            $safeName = str_replace(['"', "\r", "\n"], '', basename($file));
 
-            return response($response->body(), 200, [
-                'Content-Type' => $contentType,
-                'Content-Disposition' => $disposition.'; filename="'.$safeName.'"',
+            return response($fetched['body'], 200, [
+                'Content-Type' => $fetched['contentType'],
+                'Content-Disposition' => $disposition.'; filename="'.$fetched['safeName'].'"',
                 'Cache-Control' => 'no-store',
                 'X-Content-Type-Options' => 'nosniff',
             ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 500);
+        } catch (RuntimeException $e) {
+            $code = in_array($e->getCode(), [404, 413, 422, 502, 503], true) ? $e->getCode() : 502;
+
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], $code);
         } catch (Throwable $e) {
             try {
                 Log::warning('Semaphore plugin: report file fetch failed', ['task' => $task, 'exception' => get_class($e)]);

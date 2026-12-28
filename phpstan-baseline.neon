@@ -1,0 +1,379 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Call to an undefined method LibreNMS\\Plugins\\Semaphore\\Console\\Commands\\SemaphoreRolloutTickCommand\:\:option\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Console/Commands/SemaphoreRolloutTickCommand.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreApprovalController.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>user_id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 3
+			path: src/Http/Controllers/SemaphoreApprovalController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreComplianceController.php
+
+		-
+			message: '#^Parameter \#2 \$default of method Illuminate\\Http\\Request\:\:query\(\) expects array\|string\|null, int given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Http/Controllers/SemaphoreComplianceController.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>user_id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Http/Controllers/SemaphoreComplianceController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreEcosystemController.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>user_id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Http/Controllers/SemaphoreEcosystemController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreFirmwareController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreGlobalController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\DeviceGroup\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreGlobalController.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>user_id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Http/Controllers/SemaphoreGlobalController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreInventoryController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\DeviceGroup\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreInventoryController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreManageController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\DeviceGroup\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreManageController.php
+
+		-
+			message: '#^Function abort_if not found\.$#'
+			identifier: function.notFound
+			count: 2
+			path: src/Http/Controllers/SemaphoreManageController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 2
+			path: src/Http/Controllers/SemaphorePlanController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreRolloutController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\DeviceGroup\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreRolloutController.php
+
+		-
+			message: '#^Call to an undefined static method App\\Models\\DeviceGroup\:\:findOrFail\(\)\.$#'
+			identifier: staticMethod.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreRolloutController.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>user_id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: src/Http/Controllers/SemaphoreRolloutController.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\DeviceGroup\:\:\$id\.$#'
+			identifier: property.notFound
+			count: 2
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\DeviceGroup\:\:\$name\.$#'
+			identifier: property.notFound
+			count: 4
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Call to an undefined method App\\Models\\DeviceGroup\:\:devices\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\Device\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 3
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\DeviceGroup\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 2
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Call to an undefined static method App\\Models\\Device\:\:findOrFail\(\)\.$#'
+			identifier: staticMethod.notFound
+			count: 2
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Call to an undefined static method App\\Models\\DeviceGroup\:\:findOrFail\(\)\.$#'
+			identifier: staticMethod.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Function request not found\.$#'
+			identifier: function.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Offset ''before_snapshot'' does not exist on array\{id\: int, project_id\: int, task_id\: int\|null, template_id\: int, user_id\: int, username\: string, device_ids\: list\<int\>, maintenance_schedule_id\: int\|null, \.\.\.\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Offset ''run_uuid'' does not exist on array\{id\: int, project_id\: int, task_id\: int\|null, template_id\: int, user_id\: int, username\: string, device_ids\: list\<int\>, maintenance_schedule_id\: int\|null, \.\.\.\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 2
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Parameter \#2 \$devices of static method LibreNMS\\Plugins\\Semaphore\\Services\\TemplatePolicyService\:\:checkCompatibility\(\) expects list\<array\{device_id\: int, hostname\: string, os\: string, hardware\: string\}\>, list\<array\{device_id\: int, target\: string, maintenance_state\: string, in_maintenance\: bool\}\> given\.$#'
+			identifier: argument.type
+			count: 2
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>user_id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 4
+			path: src/Http/Controllers/SemaphoreTaskController.php
+
+		-
+			message: '#^Access to static property \$tabsClasses on an unknown class App\\View\\Components\\Device\\PageTabs\.$#'
+			identifier: class.notFound
+			count: 3
+			path: src/SemaphoreServiceProvider.php
+
+		-
+			message: '#^Call to method pluginEnabled\(\) on an unknown class LibreNMS\\Interfaces\\Plugins\\PluginManagerInterface\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/SemaphoreServiceProvider.php
+
+		-
+			message: '#^Call to method publishHook\(\) on an unknown class LibreNMS\\Interfaces\\Plugins\\PluginManagerInterface\.$#'
+			identifier: class.notFound
+			count: 4
+			path: src/SemaphoreServiceProvider.php
+
+		-
+			message: '#^Class App\\View\\Components\\Device\\PageTabs not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/SemaphoreServiceProvider.php
+
+		-
+			message: '#^Parameter \$plugins of method LibreNMS\\Plugins\\Semaphore\\SemaphoreServiceProvider\:\:boot\(\) has invalid type LibreNMS\\Interfaces\\Plugins\\PluginManagerInterface\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/SemaphoreServiceProvider.php
+
+		-
+			message: '#^Parameter \$plugins of method LibreNMS\\Plugins\\Semaphore\\SemaphoreServiceProvider\:\:isEnabled\(\) has invalid type LibreNMS\\Interfaces\\Plugins\\PluginManagerInterface\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/SemaphoreServiceProvider.php
+
+		-
+			message: '#^Parameter \#5 \$reference of static method App\\Models\\Eventlog\:\:log\(\) expects string\|null, int given\.$#'
+			identifier: argument.type
+			count: 1
+			path: src/Services/AuditLogger.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: src/Services/ConfigComplianceService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{category\: string, label\: string, count\: int\<1, max\>, examples\: list\<string\>\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Services/FailureClassifierService.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: src/Services/FirmwareComplianceService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between numeric\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Services/FirmwareComplianceService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<\(int\|string\)\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 3
+			path: src/Services/InventoryBuilder.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\AlertSchedule\:\:\$end\.$#'
+			identifier: property.notFound
+			count: 2
+			path: src/Services/MaintenanceService.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\AlertSchedule\:\:\$recurring_day\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Services/MaintenanceService.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\AlertSchedule\:\:\$schedule_id\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Services/MaintenanceService.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\AlertSchedule\:\:\$start\.$#'
+			identifier: property.notFound
+			count: 1
+			path: src/Services/MaintenanceService.php
+
+		-
+			message: '#^Call to an undefined method App\\Models\\AlertSchedule\:\:devices\(\)\.$#'
+			identifier: method.notFound
+			count: 3
+			path: src/Services/MaintenanceService.php
+
+		-
+			message: '#^Offset ''before_snapshot'' does not exist on array\{id\: int, project_id\: int, task_id\: int\|null, template_id\: int, user_id\: int, username\: string, device_ids\: list\<int\>, maintenance_schedule_id\: int\|null, \.\.\.\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: src/Services/RolloutService.php
+
+		-
+			message: '#^Offset ''run_uuid'' does not exist on array\{id\: int, project_id\: int, task_id\: int\|null, template_id\: int, user_id\: int, username\: string, device_ids\: list\<int\>, maintenance_schedule_id\: int\|null, \.\.\.\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: src/Services/RolloutService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between lowercase\-string&non\-empty\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Services/SemaphorePolicy.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between non\-empty\-array\<int\<1, max\>, true\> and array\{\} will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Services/SemaphorePolicy.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between non\-empty\-list\<non\-empty\-string\> and array\{\} will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Services/SemaphorePolicy.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\Plugin\:\:\$settings\.$#'
+			identifier: property.notFound
+			count: 2
+			path: src/Services/SettingsService.php
+
+		-
+			message: '#^Parameter \#1 \$key of function config expects string\|null, array\<string, mixed\> given\.$#'
+			identifier: argument.type
+			count: 2
+			path: src/Services/SettingsService.php
+
+		-
+			message: '#^Parameter \#1 \$array of function array_values contains unresolvable type\.$#'
+			identifier: argument.unresolvableType
+			count: 1
+			path: src/Services/StructuredResultService.php
+
+		-
+			message: '#^Cannot call method getRawOriginal\(\) on stdClass\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: src/Services/TaskAuthorizationService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between mixed and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Services/TemplatePolicyStore.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Services/TopologyPlannerService.php
+
+		-
+			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<App\\Models\\DeviceGroup\>\:\:hasAccess\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Tabs/SemaphoreTab.php

@@ -19,6 +19,11 @@ class RolloutStore
 
     private static bool $tableChecked = false;
 
+    public static function resetTableCheckCache(): void
+    {
+        self::$tableChecked = false;
+    }
+
     public function ensureTable(): bool
     {
         if (self::$tableChecked) {
@@ -231,6 +236,14 @@ class RolloutStore
 
             return $hydrated;
         });
+    }
+
+    public function delete(int $id): void
+    {
+        if ($id <= 0 || ! $this->ensureTable()) {
+            return;
+        }
+        DB::table(self::TABLE)->where('id', $id)->delete();
     }
 
     /** @return array<string,mixed> */

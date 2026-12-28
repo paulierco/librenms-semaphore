@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Route;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreApprovalController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreAssetController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreCalendarController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreComplianceController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreDeviceController;
@@ -23,6 +24,10 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::get('/device/{device}/semaphore', SemaphoreDeviceController::class)
         ->whereNumber('device')
         ->name('device.semaphore');
+
+    Route::get('/plugin/semaphore/assets/{file}', [SemaphoreAssetController::class, 'script'])
+        ->where('file', '[a-z0-9-]+\.js')
+        ->name('semaphore.asset');
 
     Route::get('/plugin/semaphore', SemaphoreGlobalController::class)
         ->name('semaphore.global');

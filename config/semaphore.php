@@ -31,6 +31,7 @@ return [
     'reports_api_token' => (string) env('SEMAPHORE_REPORTS_TOKEN', ''),
     'reports_api_port' => (int) env('SEMAPHORE_REPORTS_PORT', 8767),
     'reports_api_timeout_seconds' => (int) env('SEMAPHORE_REPORTS_TIMEOUT_SECONDS', 10),
+    'reports_api_max_bytes' => (int) env('SEMAPHORE_REPORTS_MAX_BYTES', 5242880),
     // Optional direct link to Semaphore UI in task rows (requires browser reachability).
     'show_direct_link' => (bool) env('SEMAPHORE_SHOW_LINK', true),
     // Opt-in Sanctum-authenticated dynamic Ansible inventory endpoint (/plugin/semaphore/inventory).
@@ -81,6 +82,9 @@ return [
     'servicenow_ticket_regex' => (string) env('SEMAPHORE_SERVICENOW_TICKET_REGEX', '/\\ACHG[0-9]{6,10}\\z/i'),
     // Renewable device execution reservation lease TTL in seconds (clamped 60-7200, default 1800 = 30m).
     'lock_ttl_seconds' => (int) env('SEMAPHORE_LOCK_TTL_SECONDS', 1800),
+    // Approval expiration TTL in hours for single-execution approvals (default 24h) and multi-wave rollouts (default 168h / 7d).
+    'approval_ttl_hours' => (int) env('SEMAPHORE_APPROVAL_TTL_HOURS', 24),
+    'rollout_approval_ttl_hours' => (int) env('SEMAPHORE_ROLLOUT_APPROVAL_TTL_HOURS', 168),
     // Optional Oxidized REST API URL (defaults to LibreNMS's native oxidized.url when enabled).
     'oxidized_url' => rtrim((string) env('SEMAPHORE_OXIDIZED_URL', ''), '/'),
     // Automatically trigger Oxidized backup before and after non-dry-run Semaphore tasks.

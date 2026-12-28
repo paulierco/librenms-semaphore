@@ -18,11 +18,17 @@ use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyService;
+use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyStore;
 
 final class SemaphoreApprovalController
 {
-    public function store(Request $request, TaskService $tasks, ChangeApprovalService $approvals): JsonResponse
-    {
+    public function store(
+        Request $request,
+        TaskService $tasks,
+        ChangeApprovalService $approvals,
+        TemplatePolicyStore $policyStore,
+    ): JsonResponse {
         abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
         if ((bool) config('semaphore.read_only_mode', false)) {
             return response()->json(['ok' => false, 'error' => 'Semaphore plugin is in Read-Only Mode.'], 423);
@@ -56,9 +62,21 @@ final class SemaphoreApprovalController
                     $authorizedIds[] = (int) $d->device_id;
                 }
             }
-            if ($authorizedIds === []) {
-                throw new InvalidArgumentException('No authorized target devices found for approval request.');
-            }
+
+            // Authoritatively derive risk_level & required_approvals from template policy (never trust client input),
+            // reject any unauthorized device IDs with 422 instead of silently dropping, and validate change_ticket.
+            $policy = TemplatePolicyService::resolveEffectivePolicy(
+                $templateId,
+                (string) $tpl['name'],
+                $policyStore->findForTemplate($proj, $templateId)
+            );
+            $rawTicket = $request->input('change_ticket');
+            $meta = ChangeApprovalService::resolveRequestMetadata(
+                $policy,
+                $ids,
+                $authorizedIds,
+                is_scalar($rawTicket) ? (string) $rawTicket : null,
+            );
 
             $rawSurvey = is_array($request->input('survey')) ? $request->input('survey') : [];
             $survey = SemaphorePolicy::validateSurveyVars($tpl['surveyVars'] ?? [], $rawSurvey);
@@ -66,19 +84,25 @@ final class SemaphoreApprovalController
             $tags = SemaphorePolicy::validateTags((string) $request->input('tags', ''));
             $skipTags = SemaphorePolicy::validateTags((string) $request->input('skip_tags', ''));
 
+            $approvalType = strtolower(trim((string) $request->input('approval_type', ChangeApprovalService::TYPE_SINGLE)));
+            $planHash = is_string($request->input('plan_hash')) ? trim((string) $request->input('plan_hash')) : '';
+
             $username = (string) ($user?->username ?: 'user');
             $userId = (int) ($user?->user_id ?? 0);
             $created = $approvals->createRequest([
                 'project_id' => $proj,
                 'template_id' => $templateId,
                 'template_name' => (string) $tpl['name'],
-                'risk_level' => (string) $request->input('risk_level', 'high'),
-                'change_ticket' => $request->input('change_ticket'),
+                'risk_level' => $meta['risk_level'],
+                'required_approvals' => $meta['required_approvals'],
+                'approval_type' => $approvalType,
+                'plan_hash' => $planHash !== '' ? $planHash : null,
+                'change_ticket' => $meta['change_ticket'],
                 'requester_user_id' => $userId,
                 'requester_username' => $username,
-                'target_summary' => count($authorizedIds).' device(s)',
+                'target_summary' => count($meta['device_ids']).' device(s)',
                 'payload' => [
-                    'device_ids' => $authorizedIds,
+                    'device_ids' => $meta['device_ids'],
                     'prepared_params' => [
                         'dry_run' => (bool) $request->boolean('dry_run', false),
                         'diff' => (bool) $request->boolean('diff', false),

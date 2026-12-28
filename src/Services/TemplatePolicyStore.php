@@ -19,6 +19,11 @@ class TemplatePolicyStore
 
     private static bool $tableChecked = false;
 
+    public static function resetTableCheckCache(): void
+    {
+        self::$tableChecked = false;
+    }
+
     public function ensureTable(): bool
     {
         if (self::$tableChecked) {

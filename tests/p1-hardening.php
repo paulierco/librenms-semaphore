@@ -95,7 +95,8 @@ assertP1(isset($out['output']) && $out['output'] === "LINE ONE\nLINE TWO",
 // #12 AI proposal controller uses exact keys expected by ChangeApprovalService::createRequest()
 $ecoSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreEcosystemController.php');
 assertP1(str_contains($ecoSrc, "'requester_user_id' => \$userId")
-    && str_contains($ecoSrc, "'risk_level' => \$proposal['risk']")
+    && str_contains($ecoSrc, "'risk_level' => \$meta['risk_level']")
+    && str_contains($ecoSrc, "'required_approvals' => \$meta['required_approvals']")
     && str_contains($ecoSrc, "'payload' => ["),
     '#12 AI proposal passes exact requester_user_id, risk_level, and payload keys to ChangeApprovalService');
 

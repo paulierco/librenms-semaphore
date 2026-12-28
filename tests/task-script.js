@@ -5,8 +5,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const script = fs.readFileSync(path.join(__dirname, '..', 'resources', 'views', 'hooks', 'task-script.blade.php'), 'utf8')
-    .match(/<script>([\s\S]*?)<\/script>/)[1];
+const rawBlade = fs.readFileSync(path.join(__dirname, '..', 'resources', 'views', 'hooks', 'task-script.blade.php'), 'utf8');
+const startIdx = rawBlade.indexOf('<script>');
+const endIdx = rawBlade.indexOf('</script>', startIdx + 8);
+assert.ok(startIdx !== -1 && endIdx !== -1, 'Could not locate inline <script> block in task-script.blade.php');
+const script = rawBlade.slice(startIdx + 8, endIdx);
+
+const moduleScripts = ['console-controls.js', 'console-highlight.js', 'adhoc-table.js', 'report-viewer.js']
+    .map(f => fs.readFileSync(path.join(__dirname, '..', 'resources', 'js', f), 'utf8'));
 
 function makeEl(extra = {}) {
     const handlers = {};
@@ -307,7 +313,9 @@ async function main() {
     };
 
     let scheduledPolls = 0;
-    vm.runInNewContext(script, {
+    const winCtx = { innerHeight: 900, addEventListener: () => {}, removeEventListener: () => {} };
+    const vmContext = vm.createContext({
+        window: winCtx,
         document: doc,
         fetch: fakeFetch,
         setInterval: () => 42,
@@ -316,8 +324,10 @@ async function main() {
         clearTimeout: () => { cleared = true; },
         navigator: {},
         NodeFilter: { SHOW_TEXT: 4 },
-        Date, Math, Number, String, Array, JSON,
+        Date, Math, Number, String, Array, JSON, Intl,
     });
+    moduleScripts.forEach(src => vm.runInContext(src, vmContext));
+    vm.runInContext(script, vmContext);
 
     // Dynamic survey field rendered and editable.
     assert.equal(surveyContainer.hidden, false);

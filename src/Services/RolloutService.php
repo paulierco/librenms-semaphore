@@ -24,7 +24,48 @@ final class RolloutService
         private readonly RunRecordStore $runs,
         private readonly DeviceStateSnapshotService $snapshots,
         private readonly TopologyPlannerService $topology,
+        private readonly ?ChangeApprovalService $approvals = null,
+        private readonly ?TemplatePolicyStore $policyStore = null,
     ) {}
+
+    /**
+     * Compute a deterministic SHA-256 plan_hash binding project, template, rollback template,
+     * wave ordering/devices, and core execution parameters so rollout approvals cannot be altered.
+     *
+     * @param list<array<string,mixed>> $waves
+     * @param array<string,mixed> $config
+     */
+    public static function computePlanHash(
+        int $projectId,
+        int $templateId,
+        ?int $rollbackTemplateId,
+        array $waves,
+        array $config = [],
+    ): string {
+        $normWaves = [];
+        foreach ($waves as $w) {
+            $ids = array_values(array_unique(array_filter(
+                array_map('intval', is_array($w['device_ids'] ?? null) ? $w['device_ids'] : []),
+                static fn (int $id): bool => $id > 0
+            )));
+            sort($ids, SORT_NUMERIC);
+            $normWaves[] = [
+                'index' => (int) ($w['index'] ?? count($normWaves)),
+                'device_ids' => $ids,
+            ];
+        }
+
+        return hash('sha256', (string) json_encode([
+            'project_id' => $projectId,
+            'template_id' => $templateId,
+            'rollback_template_id' => $rollbackTemplateId ?: null,
+            'dry_run' => ! empty($config['dry_run']),
+            'maintenance_minutes' => (int) ($config['maintenance_minutes'] ?? 0),
+            'soak_minutes' => (int) ($config['soak_minutes'] ?? 0),
+            'max_failures' => (int) ($config['max_failures'] ?? 0),
+            'waves' => $normWaves,
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
 
     /**
      * Parse wave sizes string like "10,40,150" into a validated list of positive ints.
@@ -135,16 +176,43 @@ final class RolloutService
 
         $approvalId = ! empty($options['approval_id']) ? (int) $options['approval_id'] : null;
         $changeTicket = isset($options['change_ticket']) && is_string($options['change_ticket']) && trim($options['change_ticket']) !== ''
-            ? trim($options['change_ticket'])
+            ? ChangeApprovalService::validateTicketFormat($options['change_ticket'])
             : null;
-        $planHash = hash('sha256', (string) json_encode([
-            'project_id' => $projectId,
-            'template_id' => $templateId,
-            'rollback_template_id' => $rollbackTpl,
-            'waves' => array_map(static fn (array $w): array => ['index' => $w['index'], 'device_ids' => $w['device_ids']], $waves),
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        $planHash = self::computePlanHash($projectId, $templateId, $rollbackTpl, $waves, $config);
 
-        return $this->store->create([
+        $tplPolicy = TemplatePolicyService::resolveEffectivePolicy(
+            $templateId,
+            $templateName,
+            $this->policyStore?->findForTemplate($projectId, $templateId)
+        );
+        $dryRunBypass = ! empty($config['dry_run']) && ! empty($tplPolicy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
+        $requiresApproval = ! $dryRunBypass && ! empty($tplPolicy['require_approval']);
+
+        $approvalSvc = $this->approvals;
+        if ($approvalSvc === null && ($approvalId !== null || $requiresApproval) && class_exists(ChangeApprovalService::class)) {
+            $approvalSvc = new ChangeApprovalService();
+        }
+
+        if ($requiresApproval && $approvalId === null) {
+            throw new InvalidArgumentException('An approved rollout change approval (bound to this rollout plan_hash) is required before creating this rolling deployment.');
+        }
+
+        if ($approvalId !== null && $approvalSvc !== null) {
+            $approvalRec = $approvalSvc->find($approvalId);
+            $check = ChangeApprovalService::validateRolloutApproval(
+                $approvalRec,
+                $projectId,
+                $templateId,
+                $deviceIds,
+                $planHash,
+                $userId,
+            );
+            if (! $check['valid']) {
+                throw new InvalidArgumentException($check['reason']);
+            }
+        }
+
+        $created = $this->store->create([
             'project_id' => $projectId,
             'template_id' => $templateId,
             'template_name' => $templateName,
@@ -164,6 +232,25 @@ final class RolloutService
             'config' => $config,
             'waves' => $waves,
         ]);
+
+        // Atomically claim the rollout approval ONCE (`approved` -> `in_use` linked to rollout_id) so it can never be replayed.
+        if ($approvalId !== null && $approvalSvc !== null) {
+            $claimed = $approvalSvc->claimForRollout(
+                $approvalId,
+                (int) $created['id'],
+                $projectId,
+                $templateId,
+                $deviceIds,
+                $planHash,
+                $userId,
+            );
+            if (! $claimed) {
+                $this->store->delete((int) $created['id']);
+                throw new InvalidArgumentException("Rollout approval #{$approvalId} could not be claimed (already used, expired, or mismatched).");
+            }
+        }
+
+        return $created;
     }
 
     /**
@@ -503,6 +590,11 @@ final class RolloutService
         }
         $counters = self::computeDeviceCounters($waves);
 
+        if (! empty($rollout['approval_id'])) {
+            $approvalSvc = $this->approvals ?? (class_exists(ChangeApprovalService::class) ? new ChangeApprovalService() : null);
+            $approvalSvc?->completeRolloutApproval((int) $rollout['approval_id'], $rolloutId, 'cancelled');
+        }
+
         return $this->store->update($rolloutId, [
             'status' => 'aborted',
             'completed_devices' => $counters['completed'],
@@ -533,6 +625,11 @@ final class RolloutService
 
         $wave = $waves[$idx];
         $cfg = $rollout['config'];
+        $ownerErr = $this->verifyOwnerStillAuthorized((int) $rollout['user_id'], $wave['device_ids']);
+        if ($ownerErr !== null) {
+            throw new RuntimeException("Rollback blocked: {$ownerErr}");
+        }
+
         $rbAttempt = max(0, (int) ($wave['rollback_attempts'] ?? 0)) + 1;
         $waves[$idx]['status'] = 'rollback_pending';
         $waves[$idx]['rollback_attempts'] = $rbAttempt;
@@ -553,7 +650,8 @@ final class RolloutService
             changeTicket: isset($rollout['change_ticket']) && is_string($rollout['change_ticket']) && trim($rollout['change_ticket']) !== '' ? trim($rollout['change_ticket']) : null,
             approvalId: ! empty($rollout['approval_id']) ? (int) $rollout['approval_id'] : null,
             idempotencyKey: "rollout-{$rolloutId}-wave-{$idx}-rollback-{$rbAttempt}",
-            consumeApproval: false,
+            rolloutId: $rolloutId,
+            rolloutPlanHash: isset($rollout['plan_hash']) ? (string) $rollout['plan_hash'] : null,
         ));
 
         if ($exec['errorResponse'] !== null) {
@@ -644,43 +742,17 @@ final class RolloutService
         $effectiveUserId = $actorUserId > 0 ? $actorUserId : (int) $claimed['user_id'];
 
         // Re-check that the acting user still exists, is enabled, and retains update permission on wave devices (v0.37.0).
-        if ($effectiveUserId > 0 && class_exists(\App\Models\User::class) && class_exists(TaskAuthorizationService::class)) {
-            try {
-                $owner = \App\Models\User::query()->find($effectiveUserId);
-                if ($owner === null || (isset($owner->enabled) && ! (bool) $owner->enabled)) {
-                    $waves[$idx]['status'] = 'pending';
-                    $waves[$idx]['error'] = 'Rollout owner account is disabled or deleted.';
+        $ownerErr = $this->verifyOwnerStillAuthorized($effectiveUserId, $wave['device_ids']);
+        if ($ownerErr !== null) {
+            $waves[$idx]['status'] = 'pending';
+            $waves[$idx]['error'] = $ownerErr;
 
-                    return $this->store->update((int) $claimed['id'], [
-                        'status' => 'paused',
-                        'current_wave' => $idx,
-                        'pause_reason' => substr("Paused {$wave['label']}: rollout owner account is disabled or deleted.", 0, 255),
-                        'waves' => $waves,
-                    ]) ?? $claimed;
-                }
-                $authz = new TaskAuthorizationService($this->runs);
-                if (! $authz->isGlobalAdmin($owner) && ! $authz->userAllowsAllDeviceIds($owner, $wave['device_ids'], 'update')) {
-                    $waves[$idx]['status'] = 'pending';
-                    $waves[$idx]['error'] = 'Rollout owner no longer has update permission on all wave devices.';
-
-                    return $this->store->update((int) $claimed['id'], [
-                        'status' => 'paused',
-                        'current_wave' => $idx,
-                        'pause_reason' => substr("Paused {$wave['label']}: owner lacks update permission on wave devices.", 0, 255),
-                        'waves' => $waves,
-                    ]) ?? $claimed;
-                }
-            } catch (\Throwable $e) {
-                $waves[$idx]['status'] = 'pending';
-                $waves[$idx]['error'] = 'Owner permission re-check failed (failing closed): '.$e->getMessage();
-
-                return $this->store->update((int) $claimed['id'], [
-                    'status' => 'paused',
-                    'current_wave' => $idx,
-                    'pause_reason' => substr("Paused {$wave['label']}: owner permission re-check unavailable.", 0, 255),
-                    'waves' => $waves,
-                ]) ?? $claimed;
-            }
+            return $this->store->update((int) $claimed['id'], [
+                'status' => 'paused',
+                'current_wave' => $idx,
+                'pause_reason' => substr("Paused {$wave['label']}: {$ownerErr}", 0, 255),
+                'waves' => $waves,
+            ]) ?? $claimed;
         }
 
         // Route wave execution through the unified ExecutionOrchestrator (2.5) for full safety guarantees.
@@ -712,7 +784,8 @@ final class RolloutService
             changeTicket: isset($claimed['change_ticket']) && is_string($claimed['change_ticket']) && trim($claimed['change_ticket']) !== '' ? trim($claimed['change_ticket']) : null,
             approvalId: ! empty($claimed['approval_id']) ? (int) $claimed['approval_id'] : null,
             idempotencyKey: "rollout-{$claimed['id']}-wave-{$idx}-try-{$attempt}",
-            consumeApproval: false,
+            rolloutId: (int) $claimed['id'],
+            rolloutPlanHash: isset($claimed['plan_hash']) ? (string) $claimed['plan_hash'] : null,
         ));
 
         if ($exec['errorResponse'] !== null) {
@@ -763,6 +836,11 @@ final class RolloutService
                     Device::query()->whereIn('device_id', $allIds)->update(['last_discovered' => null]);
                 }
             } catch (\Throwable) {
+            }
+
+            if (! empty($rollout['approval_id'])) {
+                $approvalSvc = $this->approvals ?? (class_exists(ChangeApprovalService::class) ? new ChangeApprovalService() : null);
+                $approvalSvc?->completeRolloutApproval((int) $rollout['approval_id'], (int) $rollout['id'], 'executed');
             }
 
             return $this->store->update((int) $rollout['id'], [
@@ -957,6 +1035,32 @@ final class RolloutService
                 (new DeviceLockService())->release($runRec['device_ids'], (string) $runRec['run_uuid']);
             }
         } catch (\Throwable) {
+        }
+    }
+
+    /**
+     * Re-verify rollout owner account enabled state and device.update permissions (fail closed).
+     *
+     * @param list<int> $deviceIds
+     */
+    private function verifyOwnerStillAuthorized(int $effectiveUserId, array $deviceIds): ?string
+    {
+        if ($effectiveUserId <= 0 || ! class_exists(\App\Models\User::class) || ! class_exists(TaskAuthorizationService::class)) {
+            return null;
+        }
+        try {
+            $owner = \App\Models\User::query()->find($effectiveUserId);
+            if ($owner === null || (isset($owner->enabled) && ! (bool) $owner->enabled)) {
+                return 'rollout owner account is disabled or deleted.';
+            }
+            $authz = new TaskAuthorizationService($this->runs);
+            if (! $authz->isGlobalAdmin($owner) && ! $authz->userAllowsAllDeviceIds($owner, $deviceIds, 'update')) {
+                return 'owner lacks update permission on wave devices.';
+            }
+
+            return null;
+        } catch (\Throwable $e) {
+            return 'owner permission re-check unavailable (failing closed): '.$e->getMessage();
         }
     }
 

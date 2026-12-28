@@ -2,7 +2,7 @@
 
 A LibreNMS 26.x plugin that integrates **Ansible** via **Semaphore UI** — letting you run switch upgrades, config backups, compliance playbooks, and full Semaphore project administration directly from LibreNMS, with live colored console streaming, RBAC, auto-maintenance windows, audit logging, and Ansible inventory sync.
 
-## Features (up to `v1.0.6`)
+## Features (up to `v1.1.0`)
 
 > **Security Model & Limitations:** Read [docs/security-model.md](docs/security-model.md) before enabling this plugin in production (covers `--limit` trust boundaries, `--check` caveats, shared Semaphore token tradeoffs, approval/ServiceNow enforcement, and HTTP hardening).
 
@@ -117,7 +117,7 @@ Run as the `librenms` user (never with `sudo` / `root`) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 1.0.6
+./lnms plugin:add community/librenms-semaphore 1.1.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -163,10 +163,11 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES` | `false` | Allow admins to create unattended Semaphore cron schedules for disruptive/upgrade templates (blocked by default) |
 | `SEMAPHORE_SCHEDULE_TIMEZONE` | `UTC` | Timezone matching Semaphore's cron scheduler for next-run previews (e.g. `Europe/London`, `America/New_York`) |
 | `SEMAPHORE_MAX_LOG_LINES` | `5000` | Maximum console output lines retained/returned per task poll (clamped `100–50000`) |
-| `SEMAPHORE_REPORTS_URL` | Empty | Optional override for the runner Reports API base URL; when empty it is derived as `http://<SEMAPHORE_URL host>:<SEMAPHORE_REPORTS_PORT>` |
+| `SEMAPHORE_REPORTS_URL` | Empty | Optional override for the runner Reports API base URL; when empty it inherits the scheme/host from `SEMAPHORE_URL` + `SEMAPHORE_REPORTS_PORT` (HTTPS enforced unless `SEMAPHORE_ALLOW_HTTP=true`) |
 | `SEMAPHORE_REPORTS_TOKEN` | Empty | Shared token for the runner Reports API (sent as `X-Reports-Token`) |
 | `SEMAPHORE_REPORTS_PORT` | `8767` | Port used when deriving the Reports API URL from the `SEMAPHORE_URL` hostname |
 | `SEMAPHORE_REPORTS_TIMEOUT_SECONDS` | `10` | HTTP timeout in seconds for runner report requests (clamped `2–30`) |
+| `SEMAPHORE_REPORTS_MAX_BYTES` | `5242880` | Maximum allowed byte size for runner report API responses (clamped `64 KiB–25 MiB`, default 5 MiB) |
 | `SEMAPHORE_ALLOWED_GIT_REFS` | Empty | Optional comma-separated allowlist of permitted Git branch/tag patterns (e.g. `main,release/*,v*,sha` where `sha` allows 7–40 hex commit pinning; fails closed if malformed) |
 | `SEMAPHORE_PREFLIGHT_ENFORCE` | `false` | Hard-block job execution when Pre-flight checks report blockers (`Deployment blocked — resolve failed checks first.`) |
 | `SEMAPHORE_PREFLIGHT_SSH` | `false` | Include fast TCP port 22 SSH reachability probes in Pre-flight checks (batches up to 25 hosts) |
@@ -180,6 +181,8 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_SERVICENOW_TOKEN` | Empty | Optional ServiceNow API bearer token |
 | `SEMAPHORE_SERVICENOW_TICKET_REGEX` | `/\ACHG[0-9]{6,10}\z/i` | Regular expression validating change ticket numbers |
 | `SEMAPHORE_LOCK_TTL_SECONDS` | `1800` | Renewable device execution reservation lease TTL in seconds (clamped `60–7200`, default 30m) |
+| `SEMAPHORE_APPROVAL_TTL_HOURS` | `24` | Expiration TTL in hours for single-execution change approvals (clamped `1–168`) |
+| `SEMAPHORE_ROLLOUT_APPROVAL_TTL_HOURS` | `168` | Maximum duration TTL in hours for claimed multi-wave rollout approvals (clamped `1–720`, default 7 days) |
 | `SEMAPHORE_OXIDIZED_URL` | Empty | Optional Oxidized REST API URL (falls back to LibreNMS's native `oxidized.url` when enabled) |
 | `SEMAPHORE_OXIDIZED_AUTO_BACKUP` | `false` | Automatically trigger pre-change and post-change Oxidized backups for non-dry-run tasks |
 | `SEMAPHORE_OXIDIZED_MAX_AGE_HOURS` | `24` | Maximum allowed Oxidized backup age in hours for Pre-flight backup freshness checks |
@@ -200,9 +203,14 @@ If LibreNMS caches config, run `php artisan config:clear`.
 ## Run Tests
 
 ```sh
-find src config routes tests -name '*.php' -exec php -l {} +
+composer install --no-interaction --prefer-dist
+find src config routes database tests -name '*.php' -exec php -l {} +
 for suite in tests/*.php; do
     php -d zend.assertions=1 -d assert.exception=1 "$suite" || exit 1
 done
+vendor/bin/phpunit --testdox
+vendor/bin/phpstan analyse --configuration=phpstan.neon.dist
+for mod in resources/js/*.js; do node --check "$mod" || exit 1; done
+node tests/js-modules.js
 node tests/task-script.js
 ```

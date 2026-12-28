@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 .phpunit.result.cache
 vendor/
+composer.lock

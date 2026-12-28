@@ -152,10 +152,10 @@ $check($caughtMismatch && $c->stopped === ['project/3/tasks/902/stop'], '(c) mis
 // 4. Wiring checks
 $orchSrc = (string) file_get_contents($root . '/src/Services/ExecutionOrchestrator.php');
 $check(str_contains($orchSrc, 'catch (LimitMismatchException $e)'), 'ExecutionOrchestrator catches LimitMismatchException');
-$check(str_contains($orchSrc, 'if ($req->consumeApproval && $verifiedApprovalId !== null'), 'ExecutionOrchestrator respects consumeApproval=false for multi-wave rollouts');
+$check(str_contains($orchSrc, 'validateClaimedRolloutApproval('), 'ExecutionOrchestrator validates claimed rollout approvals bound to rollout_id and plan_hash');
 
 $roSrc = (string) file_get_contents($root . '/src/Services/RolloutService.php');
-$check(str_contains($roSrc, 'consumeApproval: false'), 'RolloutService sets consumeApproval: false');
+$check(str_contains($roSrc, 'claimForRollout('), 'RolloutService atomically claims rollout approval once on creation');
 $check(str_contains($roSrc, "\$claimed['approval_id']"), 'RolloutService reads approval_id from column');
 
 $authSrc = (string) file_get_contents($root . '/src/Services/TaskAuthorizationService.php');
