@@ -138,9 +138,9 @@ assertArch(str_contains($orchSrc, 'if ($recordId === null)')
     && str_contains($orchSrc, 'Run record persistence failed before Semaphore trigger'),
     '2.12 ExecutionOrchestrator fails closed (HTTP 503) and cancels maintenance if run persistence fails');
 
-// 2.15 Medium: README documents all config/semaphore.php SEMAPHORE_* env vars
+// 2.15 Medium: the configuration reference documents all config/semaphore.php SEMAPHORE_* env vars
 $cfgSrc = (string) file_get_contents(__DIR__.'/../config/semaphore.php');
-$readmeSrc = (string) file_get_contents(__DIR__.'/../README.md');
+$readmeSrc = (string) file_get_contents(__DIR__.'/../docs/configuration.md');
 preg_match_all("/env\('(SEMAPHORE_[A-Z0-9_]+)'/", $cfgSrc, $envMatches);
 $missingDocs = [];
 foreach (array_unique($envMatches[1] ?? []) as $envVar) {
@@ -149,7 +149,7 @@ foreach (array_unique($envMatches[1] ?? []) as $envVar) {
     }
 }
 assertArch($missingDocs === [],
-    '2.15 README.md documents every SEMAPHORE_* variable from config/semaphore.php'
+    '2.15 docs/configuration.md documents every SEMAPHORE_* variable from config/semaphore.php'
     .($missingDocs !== [] ? ' (missing: '.implode(', ', $missingDocs).')' : ''));
 
 echo "All v0.23.0 architecture, orchestrator, rollout, persistence & docs tests passed.\n";

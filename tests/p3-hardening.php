@@ -54,6 +54,6 @@ $check(str_contains($ts, "label.setAttribute('for', fieldId);") && str_contains(
 $check(is_file($root . '/SECURITY.md'), '#32 SECURITY.md exists');
 $check(is_file($root . '/CONTRIBUTING.md'), '#32 CONTRIBUTING.md exists');
 $readme = $read('README.md');
-$check(str_contains($readme, '### Permission & Authorization Matrix'), '#32 README documents Permission & Authorization Matrix');
+$check(str_contains($readme, '## Who can do what') && str_contains($readme, '`plugin.admin`'), '#32 README documents the permission matrix (Who can do what)');
 
 echo "OK: p3-hardening passed ({$pass} assertions)\n";
