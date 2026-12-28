@@ -230,6 +230,52 @@ class RunRecordStore
         }
     }
 
+    /**
+     * Return the latest recorded run per device for a project.
+     *
+     * @return array<int,array{task_id:int,template_id:int,status:string,created_at:string}>
+     */
+    public function latestForDevices(int $projectId, int $limit = 500): array
+    {
+        if ($projectId <= 0 || ! $this->ensureTable()) {
+            return [];
+        }
+
+        $rows = DB::table(self::TABLE)
+            ->where('project_id', $projectId)
+            ->whereNotNull('task_id')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(max(1, min(5000, $limit)))
+            ->get(['task_id', 'template_id', 'status', 'device_ids', 'created_at']);
+
+        $latest = [];
+        foreach ($rows as $row) {
+            $taskId = (int) ($row->task_id ?? 0);
+            if ($taskId <= 0) {
+                continue;
+            }
+            $ids = is_string($row->device_ids ?? null) ? json_decode($row->device_ids, true) : [];
+            if (! is_array($ids)) {
+                continue;
+            }
+            foreach ($ids as $id) {
+                $id = (int) $id;
+                if ($id <= 0 || isset($latest[$id])) {
+                    continue;
+                }
+                $latest[$id] = [
+                    'task_id' => $taskId,
+                    'template_id' => (int) ($row->template_id ?? 0),
+                    'status' => (string) ($row->status ?? ''),
+                    'created_at' => (string) ($row->created_at ?? ''),
+                ];
+            }
+        }
+
+        return $latest;
+    }
+
     /** @return ?array{id:int,project_id:int,task_id:?int,template_id:int,user_id:int,username:string,device_ids:list<int>,maintenance_schedule_id:?int,status:string} */
     public function findByTask(int $projectId, int $taskId): ?array
     {

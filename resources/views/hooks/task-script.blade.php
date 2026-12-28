@@ -104,6 +104,34 @@
     const CONSOLE_HEIGHT_KEY = 'sem-console-height';
     const CONSOLE_MIN_HEIGHT = 160;
     const CONSOLE_DEFAULT_HEIGHT = 440;
+    const CONSOLE_FONT_KEY = 'sem-console-font-size';
+    const CONSOLE_FONT_DEFAULT = 12;
+    const CONSOLE_FONT_MIN = 9;
+    const CONSOLE_FONT_MAX = 24;
+    const consoleFontUp = root.querySelector('[data-sem-console-font-up]');
+    const consoleFontDown = root.querySelector('[data-sem-console-font-down]');
+    let consoleFontSize = CONSOLE_FONT_DEFAULT;
+    function clampConsoleFontSize(size) {
+        const n = Math.round(Number(size));
+        if (!Number.isFinite(n)) return CONSOLE_FONT_DEFAULT;
+        return Math.min(CONSOLE_FONT_MAX, Math.max(CONSOLE_FONT_MIN, n));
+    }
+    function applyConsoleFontSize(size, persist) {
+        consoleFontSize = clampConsoleFontSize(size);
+        if (consoleEl) consoleEl.style.fontSize = consoleFontSize + 'px';
+        if (persist) {
+            try { window.localStorage.setItem(CONSOLE_FONT_KEY, String(consoleFontSize)); } catch (e) {}
+        }
+    }
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            const savedFont = window.localStorage.getItem(CONSOLE_FONT_KEY);
+            if (savedFont !== null && savedFont !== '') consoleFontSize = clampConsoleFontSize(savedFont);
+        }
+    } catch (e) {}
+    applyConsoleFontSize(consoleFontSize, false);
+    if (consoleFontUp) consoleFontUp.addEventListener('click', () => applyConsoleFontSize(consoleFontSize + 1, true));
+    if (consoleFontDown) consoleFontDown.addEventListener('click', () => applyConsoleFontSize(consoleFontSize - 1, true));
 
     function clampConsoleHeight(height) {
         const available = Math.max(CONSOLE_MIN_HEIGHT, (window.innerHeight || 800) - 140);
@@ -222,6 +250,11 @@
     if (closeBtn) {
         closeBtn.addEventListener('click', () => {
             if (consoleIsFullscreen()) setConsoleFullscreen(false);
+        });
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pageshow', (ev) => {
+            if (ev && ev.persisted) window.location.reload();
         });
     }
 
@@ -495,6 +528,52 @@
     let adhocSortKey = '';
     let adhocSortDir = 1;
 
+    function policyPatternMatches(value, pattern, caseSensitive) {
+        let v = String(value || '');
+        let p = String(pattern || '');
+        if (!caseSensitive) {
+            v = v.toLowerCase();
+            p = p.toLowerCase();
+        }
+        if (p === '') return false;
+        const escaped = p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+        try {
+            return new RegExp('^' + escaped + '$').test(v);
+        } catch (e) {
+            return v === p;
+        }
+    }
+    function selectedTemplatePolicy() {
+        if (!tplSelect) return null;
+        const tpl = templatesData.find(t => Number(t.id) === Number(tplSelect.value));
+        return (tpl && tpl.policy && typeof tpl.policy === 'object') ? tpl.policy : null;
+    }
+    function adhocDeviceCompatible(device) {
+        const policy = selectedTemplatePolicy();
+        if (!policy) return true;
+        const osPatterns = Array.isArray(policy.supported_os) ? policy.supported_os : [];
+        const modelPatterns = Array.isArray(policy.supported_models) ? policy.supported_models : [];
+        const devOs = String(device.os || '');
+        const devModel = String(device.hardware || '');
+        if (osPatterns.length && (!devOs || !osPatterns.some(pat => policyPatternMatches(devOs, pat, false)))) {
+            return false;
+        }
+        if (modelPatterns.length && (!devModel || !modelPatterns.some(pat => policyPatternMatches(devModel, pat, true)))) {
+            return false;
+        }
+        return true;
+    }
+    function pruneAdhocSelectionForTemplate() {
+        if (!adhocSelected.size) return;
+        const byId = new Map();
+        adhocDevicesData.forEach(d => byId.set(Number(d.device_id), d));
+        Array.from(adhocSelected).forEach(id => {
+            const dev = byId.get(Number(id));
+            if (!dev || !adhocDeviceCompatible(dev)) {
+                adhocSelected.delete(Number(id));
+            }
+        });
+    }
     function updateAdhocSortHeaders() {
         adhocSortHeaders.forEach(th => {
             const active = th.getAttribute('data-sem-adhoc-sort') === adhocSortKey;
@@ -506,10 +585,15 @@
     function adhocSortValue(device, key) {
         if (key === 'uptime') return Number(device.uptime_seconds ?? -1);
         if (key === 'maintenance') return device.inMaintenance ? 0 : 1;
+        if (key === 'hardware') return String(device.hardware || '');
         if (key === 'version') return String(device.version || '');
         if (key === 'hostname') return String(device.hostname || '');
         if (key === 'location') return String(device.location || '');
         if (key === 'os') return String(device.os || '');
+        if (key === 'last_job') {
+            const created = device.last_job && device.last_job.created ? Date.parse(device.last_job.created) : 0;
+            return Number.isNaN(created) ? 0 : created;
+        }
         return '';
     }
     function filteredAdhocDevices() {
@@ -517,9 +601,10 @@
         const locVal = adhocLoc ? adhocLoc.value : '';
         const q = adhocSearch ? adhocSearch.value.trim().toLowerCase() : '';
         const list = adhocDevicesData.filter(d => {
+            if (!adhocDeviceCompatible(d)) return false;
             if (osVal && d.os !== osVal) return false;
             if (locVal && d.location !== locVal) return false;
-            if (q && (String(d.hostname || '') + ' ' + String(d.display || '') + ' ' + String(d.os || '') + ' ' + String(d.location || '')).toLowerCase().indexOf(q) === -1) return false;
+            if (q && (String(d.hostname || '') + ' ' + String(d.display || '') + ' ' + String(d.os || '') + ' ' + String(d.location || '') + ' ' + String(d.version || '') + ' ' + String(d.hardware || '')).toLowerCase().indexOf(q) === -1) return false;
             return true;
         });
         if (adhocSortKey) {
@@ -537,14 +622,18 @@
         const list = filteredAdhocDevices();
         adhocList.textContent = '';
         if (adhocCount) {
-            adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
+            const visibleSelected = list.filter(d => adhocSelected.has(Number(d.device_id))).length;
+            const hiddenSelected = Math.max(0, adhocSelected.size - visibleSelected);
+            adhocCount.textContent = adhocSelected.size + ' selected'
+                + (hiddenSelected > 0 ? ' (' + hiddenSelected + ' hidden by filters)' : '')
+                + ' · ' + list.length + ' shown';
         }
         if (!list.length) {
             const tr = document.createElement('tr');
             const td = document.createElement('td');
-            td.colSpan = 7;
+            td.colSpan = 9;
             td.className = 'text-muted';
-            td.textContent = 'No switches match the current OS / Location filter.';
+            td.textContent = 'No compatible switches match the selected template and OS / Location filter.';
             tr.appendChild(td);
             adhocList.appendChild(tr);
             return;
@@ -563,13 +652,30 @@
             cb.addEventListener('change', () => {
                 if (cb.checked) adhocSelected.add(Number(d.device_id));
                 else adhocSelected.delete(Number(d.device_id));
-                if (adhocCount) adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
+                if (adhocCount) {
+                    const visibleSelected = list.filter(x => adhocSelected.has(Number(x.device_id))).length;
+                    const hiddenSelected = Math.max(0, adhocSelected.size - visibleSelected);
+                    adhocCount.textContent = adhocSelected.size + ' selected'
+                        + (hiddenSelected > 0 ? ' (' + hiddenSelected + ' hidden by filters)' : '')
+                        + ' · ' + list.length + ' shown';
+                }
             });
             tdPick.appendChild(cb);
             const tdHost = document.createElement('td');
             tdHost.className = 'sem-device-host';
-            tdHost.textContent = d.hostname;
+            if (d.device_url) {
+                const hostLink = document.createElement('a');
+                hostLink.href = d.device_url;
+                hostLink.textContent = d.hostname;
+                hostLink.title = 'Open LibreNMS device page';
+                tdHost.appendChild(hostLink);
+            } else {
+                tdHost.textContent = d.hostname;
+            }
             if (d.display && d.display !== d.hostname) tdHost.title = d.display;
+            const tdModel = document.createElement('td');
+            tdModel.className = 'sem-device-model';
+            tdModel.textContent = d.hardware || '—';
             const tdVersion = document.createElement('td');
             tdVersion.className = 'sem-device-version';
             tdVersion.textContent = d.version || '—';
@@ -591,16 +697,55 @@
             } else {
                 tdMaint.textContent = '—';
             }
+            const tdLast = document.createElement('td');
+            tdLast.className = 'sem-device-lastjob';
+            if (d.last_job && d.last_job.task_id) {
+                const job = d.last_job;
+                const when = job.created ? Date.parse(job.created) : NaN;
+                let rel = '—';
+                if (!Number.isNaN(when)) {
+                    const sec = Math.max(0, Math.round((Date.now() - when) / 1000));
+                    if (sec < 60) rel = 'just now';
+                    else if (sec < 3600) rel = Math.floor(sec / 60) + 'm ago';
+                    else if (sec < 86400) rel = Math.floor(sec / 3600) + 'h ago';
+                    else if (sec < 14 * 86400) rel = Math.floor(sec / 86400) + 'd ago';
+                    else rel = new Date(when).toLocaleDateString();
+                }
+                const label = '#' + job.task_id + ' · ' + rel;
+                if (job.url) {
+                    const link = document.createElement('a');
+                    link.href = job.url;
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    link.textContent = label;
+                    tdLast.appendChild(link);
+                } else {
+                    tdLast.textContent = label;
+                }
+                const fullTime = (!Number.isNaN(when)) ? new Date(when).toLocaleString() : (job.created || '');
+                tdLast.title = (job.template_name || 'Task') + (job.status ? ' · ' + job.status : '') + (fullTime ? ' · ' + fullTime : '');
+            } else {
+                tdLast.textContent = '—';
+                tdLast.title = 'No job recorded for this device';
+            }
             tr.appendChild(tdPick);
             tr.appendChild(tdHost);
+            tr.appendChild(tdModel);
             tr.appendChild(tdVersion);
             tr.appendChild(tdUptime);
             tr.appendChild(tdOs);
             tr.appendChild(tdLoc);
             tr.appendChild(tdMaint);
+            tr.appendChild(tdLast);
             frag.appendChild(tr);
         });
         adhocList.appendChild(frag);
+    }
+    if (tplSelect) {
+        tplSelect.addEventListener('change', () => {
+            pruneAdhocSelectionForTemplate();
+            renderAdhocList();
+        });
     }
     if (adhocOs) adhocOs.addEventListener('change', renderAdhocList);
     if (adhocLoc) adhocLoc.addEventListener('change', renderAdhocList);
@@ -660,6 +805,7 @@
             syncFormState();
         });
     });
+    pruneAdhocSelectionForTemplate();
     if (targetMode === 'adhoc') renderAdhocList();
 
     // Template card search + OS-match filter + Semaphore Views pills + Select / Quick Dry Run / Re-run / Inspect buttons.

@@ -487,6 +487,8 @@
             <div class="sem-console-tools">
                 <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
                 <span class="sem-sub" data-sem-log-matches></span>
+                <button type="button" class="btn btn-default btn-xs" data-sem-console-font-down title="Decrease console font size" aria-label="Decrease console font size">A−</button>
+                <button type="button" class="btn btn-default btn-xs" data-sem-console-font-up title="Increase console font size" aria-label="Increase console font size">A+</button>
                 <label style="font-size:12px;font-weight:normal;margin:0 0 0 auto;cursor:pointer">
                     <input type="checkbox" data-sem-notify-done> Notify when done
                 </label>

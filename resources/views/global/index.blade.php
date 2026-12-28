@@ -136,7 +136,9 @@
         .sem-device-table tbody tr:last-child td { border-bottom:0; }
         .sem-device-table .sem-device-pick-cell { width:30px; text-align:center; padding-right:4px; }
         .sem-device-table .sem-device-host { font-weight:600; color:var(--sem-ink); }
-        .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime { white-space:nowrap; }
+        .sem-device-table .sem-device-host a { color:inherit; text-decoration:none; }
+        .sem-device-table .sem-device-host a:hover, .sem-device-table .sem-device-host a:focus-visible { color:#146bad; text-decoration:underline; outline:none; }
+        .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime, .sem-device-table .sem-device-model, .sem-device-table .sem-device-lastjob { white-space:nowrap; }
         .sem-device-table .sem-device-loc { color:var(--sem-muted); }
         .sem-device-table th.sem-device-sort { cursor:pointer; user-select:none; }
         .sem-device-table th.sem-device-sort:hover, .sem-device-table th.sem-device-sort:focus-visible { color:var(--sem-ink); outline:none; }
@@ -154,7 +156,7 @@
     <div class="sem-card">
         <div class="sem-head">
             <div>
-                <h3>Semaphore Automation</h3>
+                <h3 style="margin:0"><a href="{{ route('semaphore.global', $activeProjectId > 0 ? ['project' => $activeProjectId] : []) }}" onclick="window.location.reload(); return false;" title="Reload Semaphore Automation" style="color:inherit;text-decoration:none">Semaphore Automation</a></h3>
                 <div class="sem-sub">
                     Run allowlisted Ansible playbooks across LibreNMS Device Groups (up to {{ $maxGroupHosts }} hosts per batch)
                     @if($inventoryEnabled && !empty($canManage)) · Dynamic inventory feed enabled at <code>/plugin/semaphore/inventory</code> @endif
@@ -329,11 +331,13 @@
                                     <tr>
                                         <th class="sem-device-pick-cell"><span class="sr-only">Select</span></th>
                                         <th class="sem-device-sort" data-sem-adhoc-sort="hostname" tabindex="0" aria-sort="none" title="Click to sort">Hostname<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="hardware" tabindex="0" aria-sort="none" title="Click to sort">Model<span class="sem-sort-indicator"></span></th>
                                         <th class="sem-device-sort" data-sem-adhoc-sort="version" tabindex="0" aria-sort="none" title="Click to sort">Version<span class="sem-sort-indicator"></span></th>
                                         <th class="sem-device-sort" data-sem-adhoc-sort="uptime" tabindex="0" aria-sort="none" title="Click to sort">Uptime<span class="sem-sort-indicator"></span></th>
                                         <th class="sem-device-sort" data-sem-adhoc-sort="os" tabindex="0" aria-sort="none" title="Click to sort">OS<span class="sem-sort-indicator"></span></th>
                                         <th class="sem-device-sort" data-sem-adhoc-sort="location" tabindex="0" aria-sort="none" title="Click to sort">Location<span class="sem-sort-indicator"></span></th>
                                         <th class="sem-device-sort" data-sem-adhoc-sort="maintenance" tabindex="0" aria-sort="none" title="Click to sort">Maintenance<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="last_job" tabindex="0" aria-sort="none" title="Click to sort">Last job<span class="sem-sort-indicator"></span></th>
                                     </tr>
                                 </thead>
                                 <tbody data-sem-adhoc-list></tbody>
@@ -385,6 +389,8 @@
         <div class="sem-console-tools">
             <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
             <span class="sem-sub" data-sem-log-matches></span>
+            <button type="button" class="btn btn-default btn-xs" data-sem-console-font-down title="Decrease console font size" aria-label="Decrease console font size">A−</button>
+            <button type="button" class="btn btn-default btn-xs" data-sem-console-font-up title="Increase console font size" aria-label="Increase console font size">A+</button>
             <label style="font-size:12px;font-weight:normal;margin:0 0 0 auto;cursor:pointer">
                 <input type="checkbox" data-sem-notify-done> Notify when done
             </label>
