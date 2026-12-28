@@ -35,7 +35,7 @@ $check(
 $devTab = $read('resources/views/device/tabs/semaphore.blade.php');
 $sharedStyles = $read('resources/views/hooks/styles.blade.php');
 $check(str_contains($sharedStyles, '.dark .sem-pill-err'), '#26 shared plugin stylesheet (used by the device tab) defines .dark .sem-pill-err');
-$check(str_contains($devTab, '.sem-members-box {'), '#26 device tab defines .sem-members-box');
+$check(str_contains($sharedStyles, '.sem-members-box {') && str_contains($devTab, "@include('semaphore::hooks.styles')"), '#26 device tab includes the shared stylesheet defining .sem-members-box');
 $check(str_contains($devTab, 'aria-label="Automation history sections"'), '#28 tablist has aria-label');
 $check(str_contains($devTab, 'aria-controls="sem-pane-device"'), '#28 tabs have aria-controls');
 $check(str_contains($devTab, 'aria-label="Refresh job history"'), '#28 refresh icon button has aria-label');
