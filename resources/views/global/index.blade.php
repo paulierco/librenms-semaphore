@@ -130,6 +130,11 @@
         .sem-device-table .sem-device-host { font-weight:600; color:var(--sem-ink); }
         .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime { white-space:nowrap; }
         .sem-device-table .sem-device-loc { color:var(--sem-muted); }
+        .sem-device-table th.sem-device-sort { cursor:pointer; user-select:none; }
+        .sem-device-table th.sem-device-sort:hover, .sem-device-table th.sem-device-sort:focus-visible { color:var(--sem-ink); outline:none; }
+        .sem-device-table th.sem-device-sort .sem-sort-indicator { display:inline-block; width:10px; margin-left:3px; color:var(--sem-muted); font-size:10px; }
+        .sem-device-table th.sem-device-sort.is-asc .sem-sort-indicator::after { content:"▲"; color:#146bad; }
+        .sem-device-table th.sem-device-sort.is-desc .sem-sort-indicator::after { content:"▼"; color:#146bad; }
         .sem-device-table .sem-device-maint { white-space:nowrap; }
         .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
         .sem-tabs { display:flex; gap:6px; flex-wrap:wrap; }
@@ -315,12 +320,12 @@
                                 <thead>
                                     <tr>
                                         <th class="sem-device-pick-cell"><span class="sr-only">Select</span></th>
-                                        <th>Hostname</th>
-                                        <th>Version</th>
-                                        <th>Uptime</th>
-                                        <th>OS</th>
-                                        <th>Location</th>
-                                        <th>Maintenance</th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="hostname" tabindex="0" aria-sort="none" title="Click to sort">Hostname<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="version" tabindex="0" aria-sort="none" title="Click to sort">Version<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="uptime" tabindex="0" aria-sort="none" title="Click to sort">Uptime<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="os" tabindex="0" aria-sort="none" title="Click to sort">OS<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="location" tabindex="0" aria-sort="none" title="Click to sort">Location<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="maintenance" tabindex="0" aria-sort="none" title="Click to sort">Maintenance<span class="sem-sort-indicator"></span></th>
                                     </tr>
                                 </thead>
                                 <tbody data-sem-adhoc-list></tbody>

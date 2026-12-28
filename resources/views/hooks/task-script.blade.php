@@ -486,17 +486,47 @@
     const adhocAllBtn = root.querySelector('[data-sem-adhoc-all]');
     const adhocNoneBtn = root.querySelector('[data-sem-adhoc-none]');
     const adhocCanaryBtn = root.querySelector('[data-sem-adhoc-canary]');
+    const adhocSortHeaders = Array.from(root.querySelectorAll('[data-sem-adhoc-sort]'));
+    const adhocCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    let adhocSortKey = '';
+    let adhocSortDir = 1;
 
+    function updateAdhocSortHeaders() {
+        adhocSortHeaders.forEach(th => {
+            const active = th.getAttribute('data-sem-adhoc-sort') === adhocSortKey;
+            th.classList.toggle('is-asc', active && adhocSortDir === 1);
+            th.classList.toggle('is-desc', active && adhocSortDir === -1);
+            th.setAttribute('aria-sort', !active ? 'none' : (adhocSortDir === 1 ? 'ascending' : 'descending'));
+        });
+    }
+    function adhocSortValue(device, key) {
+        if (key === 'uptime') return Number(device.uptime_seconds ?? -1);
+        if (key === 'maintenance') return device.inMaintenance ? 0 : 1;
+        if (key === 'version') return String(device.version || '');
+        if (key === 'hostname') return String(device.hostname || '');
+        if (key === 'location') return String(device.location || '');
+        if (key === 'os') return String(device.os || '');
+        return '';
+    }
     function filteredAdhocDevices() {
         const osVal = adhocOs ? adhocOs.value : '';
         const locVal = adhocLoc ? adhocLoc.value : '';
         const q = adhocSearch ? adhocSearch.value.trim().toLowerCase() : '';
-        return adhocDevicesData.filter(d => {
+        const list = adhocDevicesData.filter(d => {
             if (osVal && d.os !== osVal) return false;
             if (locVal && d.location !== locVal) return false;
             if (q && (String(d.hostname || '') + ' ' + String(d.display || '') + ' ' + String(d.os || '') + ' ' + String(d.location || '')).toLowerCase().indexOf(q) === -1) return false;
             return true;
         });
+        if (adhocSortKey) {
+            list.sort((a, b) => {
+                const av = adhocSortValue(a, adhocSortKey);
+                const bv = adhocSortValue(b, adhocSortKey);
+                const cmp = (typeof av === 'number' && typeof bv === 'number') ? (av - bv) : adhocCollator.compare(String(av), String(bv));
+                return cmp * adhocSortDir;
+            });
+        }
+        return list;
     }
     function renderAdhocList() {
         if (!adhocList) return;
@@ -571,6 +601,28 @@
     if (adhocOs) adhocOs.addEventListener('change', renderAdhocList);
     if (adhocLoc) adhocLoc.addEventListener('change', renderAdhocList);
     if (adhocSearch) adhocSearch.addEventListener('input', renderAdhocList);
+    adhocSortHeaders.forEach(th => {
+        const toggleSort = () => {
+            const key = th.getAttribute('data-sem-adhoc-sort') || '';
+            if (!key) return;
+            if (adhocSortKey === key) {
+                adhocSortDir = adhocSortDir === 1 ? -1 : 1;
+            } else {
+                adhocSortKey = key;
+                adhocSortDir = 1;
+            }
+            updateAdhocSortHeaders();
+            renderAdhocList();
+        };
+        th.addEventListener('click', toggleSort);
+        th.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                toggleSort();
+            }
+        });
+    });
+    updateAdhocSortHeaders();
     if (adhocAllBtn) {
         adhocAllBtn.addEventListener('click', () => {
             filteredAdhocDevices().forEach(d => adhocSelected.add(Number(d.device_id)));

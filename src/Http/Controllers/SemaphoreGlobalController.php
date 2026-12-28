@@ -109,6 +109,7 @@ final class SemaphoreGlobalController
                     'os' => $osName,
                     'version' => trim((string) ($dev->version ?? '')),
                     'uptime' => $status === 1 ? $dev->formatDownUptime(true) : 'Down',
+                    'uptime_seconds' => $status === 1 ? (int) ($dev->uptime ?? 0) : -1,
                     'status' => $status,
                     'location' => $locName,
                     'target' => $target,
