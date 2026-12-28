@@ -104,6 +104,34 @@
     const CONSOLE_HEIGHT_KEY = 'sem-console-height';
     const CONSOLE_MIN_HEIGHT = 160;
     const CONSOLE_DEFAULT_HEIGHT = 440;
+    const CONSOLE_FONT_KEY = 'sem-console-font-size';
+    const CONSOLE_FONT_DEFAULT = 12;
+    const CONSOLE_FONT_MIN = 9;
+    const CONSOLE_FONT_MAX = 24;
+    const consoleFontUp = root.querySelector('[data-sem-console-font-up]');
+    const consoleFontDown = root.querySelector('[data-sem-console-font-down]');
+    let consoleFontSize = CONSOLE_FONT_DEFAULT;
+    function clampConsoleFontSize(size) {
+        const n = Math.round(Number(size));
+        if (!Number.isFinite(n)) return CONSOLE_FONT_DEFAULT;
+        return Math.min(CONSOLE_FONT_MAX, Math.max(CONSOLE_FONT_MIN, n));
+    }
+    function applyConsoleFontSize(size, persist) {
+        consoleFontSize = clampConsoleFontSize(size);
+        if (consoleEl) consoleEl.style.fontSize = consoleFontSize + 'px';
+        if (persist) {
+            try { window.localStorage.setItem(CONSOLE_FONT_KEY, String(consoleFontSize)); } catch (e) {}
+        }
+    }
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            const savedFont = window.localStorage.getItem(CONSOLE_FONT_KEY);
+            if (savedFont !== null && savedFont !== '') consoleFontSize = clampConsoleFontSize(savedFont);
+        }
+    } catch (e) {}
+    applyConsoleFontSize(consoleFontSize, false);
+    if (consoleFontUp) consoleFontUp.addEventListener('click', () => applyConsoleFontSize(consoleFontSize + 1, true));
+    if (consoleFontDown) consoleFontDown.addEventListener('click', () => applyConsoleFontSize(consoleFontSize - 1, true));
 
     function clampConsoleHeight(height) {
         const available = Math.max(CONSOLE_MIN_HEIGHT, (window.innerHeight || 800) - 140);
