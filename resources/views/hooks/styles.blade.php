@@ -1,42 +1,124 @@
 {{-- Shared Semaphore plugin stylesheet. Included once by the device tab, the global page and the settings page. --}}
 <style>
-.sem-wrap { --sem-border:#e5eaf2; --sem-card:#fff; --sem-muted:#68758a; --sem-ink:#1f2d42; --sem-stripe:#f6f8fb; --sem-hover:#edf4fd; --sem-rule:#edf0f5; --sem-chip-bg:#ecf3ff; --sem-chip-ink:#205a92; margin-top:12px; color:var(--sem-ink); }
-.dark .sem-wrap { --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#7a8288; --sem-ink:#c8c8c8; --sem-stripe:#353a41; --sem-hover:#3b4450; --sem-rule:#3e444c; --sem-chip-bg:#3e444c; --sem-chip-ink:#c8c8c8; }
-.sem-card { border:1px solid var(--sem-border); background:var(--sem-card); border-radius:9px; padding:16px 18px; margin-bottom:14px; }
-.sem-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
-.sem-head h3 { margin:0; font-size:17px; font-weight:650; }
-.sem-sub { color:var(--sem-muted); font-size:12px; margin-top:2px; }
-.sem-pill-ok { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#eaf6ed; color:#18773b; }
-.dark .sem-pill-ok { background:#353a41; color:#62c462; }
-.sem-pill-err { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#fdecea; color:#b42318; }
-.dark .sem-pill-err { background:#452325; color:#f98e8b; }
-.sem-members-box { margin-top:10px; padding:10px 12px; border-radius:7px; border:1px solid var(--sem-border); background:var(--sem-stripe); font-size:12px; }
+/* ---- Design tokens -------------------------------------------------
+   One place for spacing, radius and colour. Status colours follow the
+   LibreNMS / Bootstrap meaning (success, info, warning, danger). */
+.sem-wrap {
+    --sem-border:#e3e8ef; --sem-card:#fff; --sem-muted:#6b7785; --sem-ink:#1f2d3d; --sem-stripe:#f7f9fb;
+    --sem-hover:#eef4fb; --sem-rule:#edf0f4; --sem-chip-bg:#eef3f9; --sem-chip-ink:#2c4a6b;
+    --sem-accent:#337ab7; --sem-accent-soft:rgba(51,122,183,.12);
+    --sem-ok:#3c873c; --sem-info:#2f7fc1; --sem-warn:#c27a12; --sem-err:#c9302c; --sem-idle:#9aa5b1;
+    --sem-code-bg:#f1f4f8; --sem-code-ink:#34495e;
+    --sem-radius:8px; --sem-radius-sm:6px;
+    margin-top:12px; color:var(--sem-ink);
+}
+.dark .sem-wrap {
+    --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#8d959d; --sem-ink:#d0d3d6; --sem-stripe:#33383e;
+    --sem-hover:#3a414a; --sem-rule:#3e444c; --sem-chip-bg:#3a4048; --sem-chip-ink:#cfd6dd;
+    --sem-accent:#5fa2dd; --sem-accent-soft:rgba(95,162,221,.16);
+    --sem-ok:#62c462; --sem-info:#7cc0ff; --sem-warn:#f0b35a; --sem-err:#f07c78; --sem-idle:#6f7780;
+    --sem-code-bg:#262a2f; --sem-code-ink:#d0d3d6;
+}
+.sem-wrap [hidden] { display:none !important; }
+.sem-wrap code { color:var(--sem-code-ink); background:var(--sem-code-bg); border:1px solid var(--sem-border); border-radius:4px; padding:0 5px; font-size:.92em; white-space:nowrap; }
+.sem-wrap .alert { border-radius:var(--sem-radius-sm); }
+.sem-wrap .btn:focus-visible, .sem-wrap button:focus-visible, .sem-wrap summary:focus-visible { outline:2px solid var(--sem-accent); outline-offset:2px; }
+
+/* ---- Cards & page header -------------------------------------------- */
+.sem-card { border:1px solid var(--sem-border); background:var(--sem-card); border-radius:var(--sem-radius); padding:16px 18px; margin-bottom:14px; }
+.sem-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px; }
+.sem-head h3 { margin:0; font-size:16px; font-weight:600; letter-spacing:.1px; }
+.sem-head h3 .sem-head-icon { color:var(--sem-accent); margin-right:6px; font-size:15px; }
+.sem-sub { color:var(--sem-muted); font-size:12px; margin-top:3px; }
+.sem-meta { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.sem-head-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+
+/* ---- Status pills (API / locks / maintenance) ------------------------ */
+.sem-pill-ok, .sem-pill-err { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:3px 10px; font-size:12px; font-weight:600; border:1px solid transparent; }
+.sem-pill-ok { background:rgba(60,135,60,.10); color:var(--sem-ok); border-color:rgba(60,135,60,.22); }
+.dark .sem-pill-ok { background:rgba(98,196,98,.12); color:#62c462; border-color:rgba(98,196,98,.25); }
+.sem-pill-err { background:rgba(201,48,44,.09); color:var(--sem-err); border-color:rgba(201,48,44,.22); }
+.dark .sem-pill-err { background:#452325; color:#f98e8b; border-color:rgba(240,124,120,.3); }
+.sem-dot { width:7px; height:7px; border-radius:50%; background:currentColor; display:inline-block; flex:0 0 auto; }
+.sem-dot.is-live { animation:sem-pulse 1.6s ease-in-out infinite; }
+@keyframes sem-pulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
+@media (prefers-reduced-motion: reduce) { .sem-dot.is-live { animation:none; } }
+
+/* ---- KPI strip ---------------------------------------------------- */
+.sem-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin-bottom:14px; }
+.sem-kpi { border:1px solid var(--sem-border); border-radius:var(--sem-radius-sm); padding:9px 12px; background:var(--sem-card); position:relative; overflow:hidden; }
+.sem-kpi::before { content:""; position:absolute; left:0; top:0; bottom:0; width:3px; background:transparent; }
+.sem-kpi.is-ok::before { background:var(--sem-ok); }
+.sem-kpi.is-err::before { background:var(--sem-err); }
+.sem-kpi.is-run::before { background:var(--sem-info); }
+.sem-kpi-label { color:var(--sem-muted); font-size:11px; text-transform:uppercase; letter-spacing:.4px; font-weight:600; }
+.sem-kpi-value { font-size:20px; font-weight:650; line-height:1.3; font-variant-numeric:tabular-nums; }
+.sem-kpi.is-err .sem-kpi-value { color:var(--sem-err); }
+.sem-kpi.is-run .sem-kpi-value { color:var(--sem-info); }
+.sem-kpi-unit { color:var(--sem-muted); font-size:12px; font-weight:500; }
+.sem-kpi-empty { display:flex; align-items:center; gap:8px; color:var(--sem-muted); font-size:12px; margin-bottom:14px; }
+
+/* ---- Inline banners (running jobs) ------------------------------------ */
+.sem-banner { display:block; padding:8px 12px; border-radius:var(--sem-radius-sm); font-size:12px; margin-bottom:12px; border:1px solid transparent; }
+.sem-banner-run { background:var(--sem-accent-soft); color:var(--sem-info); border-color:rgba(47,127,193,.25); }
+.sem-banner strong { font-weight:650; }
+.sem-banner .sem-dot { vertical-align:middle; margin:-2px 6px 0 0; }
+
+/* ---- Empty states --------------------------------------------------- */
+.sem-empty { display:flex; gap:14px; align-items:flex-start; padding:18px; border:1px dashed var(--sem-border); border-radius:var(--sem-radius); background:var(--sem-stripe); }
+.sem-empty-icon { width:36px; height:36px; border-radius:50%; background:var(--sem-accent-soft); color:var(--sem-accent); display:flex; align-items:center; justify-content:center; font-size:16px; flex:0 0 auto; }
+.sem-empty-title { font-weight:650; font-size:13px; margin-bottom:3px; }
+.sem-empty-body { color:var(--sem-muted); font-size:12px; line-height:1.5; }
+.sem-empty-body ul { margin:4px 0 0; padding-left:18px; }
+.sem-empty-action { margin-top:8px; }
+
+/* ---- Template cards --------------------------------------------------- */
 .sem-tpl-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:10px; }
-.sem-tpl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; margin-bottom:14px; }
-.sem-tpl-card { border:1px solid var(--sem-border); background:var(--sem-stripe); border-radius:8px; padding:11px 13px; display:flex; flex-direction:column; justify-content:space-between; gap:8px; transition:border-color .12s ease, background-color .12s ease; }
+.sem-tpl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:12px; margin-bottom:16px; }
+.sem-tpl-card { --sem-risk:var(--sem-idle); border:1px solid var(--sem-border); border-left:4px solid var(--sem-risk); background:var(--sem-card); border-radius:var(--sem-radius-sm); padding:11px 13px 11px 12px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; transition:border-color .12s ease, background-color .12s ease, box-shadow .12s ease; }
+.sem-tpl-card[data-sem-risk="read_only"] { --sem-risk:var(--sem-ok); }
+.sem-tpl-card[data-sem-risk="low"] { --sem-risk:var(--sem-info); }
+.sem-tpl-card[data-sem-risk="medium"] { --sem-risk:var(--sem-warn); }
+.sem-tpl-card[data-sem-risk="high"], .sem-tpl-card[data-sem-risk="critical"] { --sem-risk:var(--sem-err); }
 .sem-tpl-card:hover { background:var(--sem-hover); }
-.sem-tpl-card.is-active { border-color:#286fbc; box-shadow:0 0 0 1px rgba(40,111,188,.25); }
-.sem-tpl-title { font-weight:650; font-size:13px; display:flex; align-items:center; justify-content:space-between; gap:6px; }
-.sem-tpl-desc { font-size:11px; color:var(--sem-muted); line-height:1.4; }
-.sem-tpl-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.sem-tpl-card.is-active { border-color:var(--sem-accent); border-left-color:var(--sem-risk); box-shadow:0 0 0 2px var(--sem-accent-soft); }
+.sem-tpl-title { font-weight:650; font-size:13px; display:flex; align-items:flex-start; justify-content:space-between; gap:8px; line-height:1.35; }
+.sem-tpl-desc { font-size:11.5px; color:var(--sem-muted); line-height:1.45; }
+.sem-tpl-desc code { font-size:11px; }
+.sem-tpl-tags { margin-top:7px; display:flex; gap:4px; flex-wrap:wrap; }
+.sem-tpl-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding-top:9px; border-top:1px solid var(--sem-rule); }
+
+.sem-members-box { margin-top:10px; padding:10px 12px; border-radius:var(--sem-radius-sm); border:1px solid var(--sem-border); background:var(--sem-stripe); font-size:12px; }
+
+/* ---- Run form --------------------------------------------------------- */
 .sem-form-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; }
-.sem-survey-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin-top:10px; padding:10px 12px; border-radius:7px; background:var(--sem-stripe); border:1px solid var(--sem-border); }
-.sem-adv-drawer { margin-top:10px; border:1px solid var(--sem-border); border-radius:7px; padding:6px 12px; }
-.sem-adv-drawer > summary { cursor:pointer; font-size:12px; font-weight:600; user-select:none; }
-.sem-confirm-box { margin-top:10px; padding:10px 12px; border-radius:6px; border:1px solid #f0ad4e; background:rgba(240,173,78,.12); font-size:12px; }
+.sem-survey-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin-top:10px; padding:10px 12px; border-radius:var(--sem-radius-sm); background:var(--sem-stripe); border:1px solid var(--sem-border); }
+.sem-adv-drawer { margin-top:10px; border:1px solid var(--sem-border); border-radius:var(--sem-radius-sm); padding:7px 12px; }
+.sem-adv-drawer > summary { cursor:pointer; font-size:12px; font-weight:600; user-select:none; color:var(--sem-muted); }
+.sem-adv-drawer[open] > summary { color:var(--sem-ink); margin-bottom:8px; }
+.sem-confirm-box { margin-top:10px; padding:10px 12px; border-radius:var(--sem-radius-sm); border:1px solid #f0ad4e; background:rgba(240,173,78,.12); font-size:12px; }
+
+/* ---- Tables (job history, inspector, panes) ---------------------------- */
 .sem-table { width:100%; font-size:12px; border-collapse:separate; border-spacing:0; margin-top:10px; }
-.sem-table th { padding:7px 10px; border-bottom:1px solid var(--sem-rule); text-align:left; color:var(--sem-muted); font-size:11px; font-weight:600; }
-.sem-table td { padding:7px 10px; border:0; text-align:left; vertical-align:middle; }
-.sem-table tbody tr:nth-child(even) td { background:var(--sem-stripe); }
+.sem-table th { padding:8px 10px; border-bottom:1px solid var(--sem-border); text-align:left; color:var(--sem-muted); font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.4px; }
+.sem-table td { padding:8px 10px; border:0; border-bottom:1px solid var(--sem-rule); text-align:left; vertical-align:middle; }
+.sem-table tbody tr:last-child td { border-bottom:0; }
 .sem-table tbody tr:hover td { background:var(--sem-hover); }
-.sem-table tbody tr td:first-child { border-radius:5px 0 0 5px; }
-.sem-table tbody tr td:last-child { border-radius:0 5px 5px 0; text-align:right; white-space:nowrap; }
-.sem-badge { display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; text-transform:capitalize; }
-.sem-badge-ok { background:#eaf6ed; color:#18773b; }
-.sem-badge-run { background:#e6f2ff; color:#146bad; }
-.sem-badge-err { background:#fdecea; color:#b42318; }
-.sem-badge-warn { background:#fff4e5; color:#b54708; }
-.sem-badge-muted { background:var(--sem-stripe); color:var(--sem-muted); }
+.sem-table tbody tr td:first-child { box-shadow:inset 3px 0 0 transparent; }
+.sem-table tbody tr:has(.sem-badge-ok) td:first-child { box-shadow:inset 3px 0 0 var(--sem-ok); }
+.sem-table tbody tr:has(.sem-badge-err) td:first-child { box-shadow:inset 3px 0 0 var(--sem-err); }
+.sem-table tbody tr:has(.sem-badge-run) td:first-child { box-shadow:inset 3px 0 0 var(--sem-info); }
+.sem-table tbody tr:has(.sem-badge-warn) td:first-child { box-shadow:inset 3px 0 0 var(--sem-warn); }
+.sem-table tbody tr td:last-child, .sem-table thead th:last-child { text-align:right; white-space:nowrap; }
+.sem-table td code { border-color:transparent; }
+
+/* ---- Badges ----------------------------------------------------------- */
+.sem-badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; text-transform:capitalize; line-height:1.5; }
+.sem-badge-ok { background:#e9f5ea; color:#2f6f2f; }
+.sem-badge-run { background:#e5f0fb; color:#1f65a3; }
+.sem-badge-err { background:#fbe9e8; color:#a8231f; }
+.sem-badge-warn { background:#fdf1df; color:#9a5a00; }
+.sem-badge-muted { background:var(--sem-stripe); color:var(--sem-muted); border:1px solid var(--sem-border); padding:1px 7px; }
 .sem-badge-os { background:var(--sem-chip-bg); color:var(--sem-chip-ink); text-transform:none; }
 .dark .sem-badge-ok { background:#243c2b; color:#62c462; }
 .dark .sem-badge-run { background:#23384d; color:#7cc0ff; }
@@ -86,9 +168,16 @@ body.sem-log-fullscreen-open { overflow:hidden; }
 .sem-confirm-dialog p { margin:0 0 14px; font-size:13px; line-height:1.45; }
 .sem-confirm-actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
 .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+/* Pill-style filter groups (views, target mode) */
 .sem-tabs { display:flex; gap:6px; flex-wrap:wrap; }
-.sem-tabs button { padding:5px 11px; border-radius:6px; border:1px solid var(--sem-border); background:var(--sem-card); color:var(--sem-ink); font-size:12px; font-weight:600; cursor:pointer; }
-.sem-tabs button[aria-selected="true"] { background:var(--sem-chip-bg); color:var(--sem-chip-ink); border-color:#84baf2; }
+.sem-tabs button { padding:4px 11px; border-radius:999px; border:1px solid var(--sem-border); background:var(--sem-card); color:var(--sem-ink); font-size:12px; font-weight:600; cursor:pointer; transition:background-color .12s ease, border-color .12s ease; }
+.sem-tabs button:hover { background:var(--sem-hover); }
+.sem-tabs button[aria-selected="true"] { background:var(--sem-accent-soft); color:var(--sem-accent); border-color:var(--sem-accent); }
+/* Section navigation (role="tablist"): underline tabs like the LibreNMS device tab bar */
+.sem-tabs[role="tablist"] { gap:2px; border-bottom:1px solid var(--sem-border); flex-wrap:wrap; align-items:flex-end; }
+.sem-tabs[role="tablist"] button { border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--sem-muted); padding:7px 12px 8px; margin-bottom:-1px; font-weight:600; }
+.sem-tabs[role="tablist"] button:hover { color:var(--sem-ink); background:transparent; border-bottom-color:var(--sem-border); }
+.sem-tabs[role="tablist"] button[aria-selected="true"] { color:var(--sem-accent); border-bottom-color:var(--sem-accent); background:transparent; }
 .sem-filter-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
 /* Global page: device picker table & group members */
 .sem-device-table .sem-device-host a { color:inherit; text-decoration:none; }
