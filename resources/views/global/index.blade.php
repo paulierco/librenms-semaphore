@@ -50,119 +50,18 @@
      data-sem-inventory-sync-url="{{ route('semaphore.inventories.sync') }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
-    <style>
-        .sem-wrap { --sem-border:#e5eaf2; --sem-card:#fff; --sem-muted:#68758a; --sem-ink:#1f2d42; --sem-stripe:#f6f8fb; --sem-hover:#edf4fd; --sem-rule:#edf0f5; --sem-chip-bg:#ecf3ff; --sem-chip-ink:#205a92; color:var(--sem-ink); }
-        .dark .sem-wrap { --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#7a8288; --sem-ink:#c8c8c8; --sem-stripe:#353a41; --sem-hover:#3b4450; --sem-rule:#3e444c; --sem-chip-bg:#3e444c; --sem-chip-ink:#c8c8c8; }
-        .sem-card { border:1px solid var(--sem-border); background:var(--sem-card); border-radius:9px; padding:16px 18px; margin-bottom:14px; }
-        .sem-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
-        .sem-head h3 { margin:0; font-size:18px; font-weight:650; }
-        .sem-sub { color:var(--sem-muted); font-size:12px; margin-top:2px; }
-        .sem-pill-ok { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#eaf6ed; color:#18773b; }
-        .dark .sem-pill-ok { background:#353a41; color:#62c462; }
-        .sem-pill-err { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#fdecea; color:#b42318; }
-        .sem-form-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; }
-        .sem-survey-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin-top:10px; padding:10px 12px; border-radius:7px; background:var(--sem-stripe); border:1px solid var(--sem-border); }
-        .sem-adv-drawer { margin-top:10px; border:1px solid var(--sem-border); border-radius:7px; padding:6px 12px; }
-        .sem-adv-drawer > summary { cursor:pointer; font-size:12px; font-weight:600; user-select:none; }
-        .sem-confirm-box { margin-top:10px; padding:10px 12px; border-radius:6px; border:1px solid #f0ad4e; background:rgba(240,173,78,.12); font-size:12px; }
-        .sem-members-box { margin-top:10px; padding:10px 12px; border-radius:7px; background:var(--sem-stripe); font-size:12px; }
-        .sem-member-chip { display:inline-block; margin:3px 4px 3px 0; padding:2px 8px; border-radius:12px; background:var(--sem-chip-bg); color:var(--sem-chip-ink); font-size:11px; text-decoration:none!important; }
-        .sem-table { width:100%; font-size:12px; border-collapse:separate; border-spacing:0; margin-top:10px; }
-        .sem-table th { padding:7px 10px; border-bottom:1px solid var(--sem-rule); text-align:left; color:var(--sem-muted); font-size:11px; font-weight:600; }
-        .sem-table td { padding:7px 10px; border:0; text-align:left; vertical-align:middle; }
-        .sem-table tbody tr:nth-child(even) td { background:var(--sem-stripe); }
-        .sem-table tbody tr:hover td { background:var(--sem-hover); }
-        .sem-table tbody tr td:first-child { border-radius:5px 0 0 5px; }
-        .sem-table tbody tr td:last-child { border-radius:0 5px 5px 0; text-align:right; white-space:nowrap; }
-        .sem-badge { display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; text-transform:capitalize; }
-        .sem-badge-ok { background:#eaf6ed; color:#18773b; }
-        .sem-badge-run { background:#e6f2ff; color:#146bad; }
-        .sem-badge-err { background:#fdecea; color:#b42318; }
-        .sem-badge-warn { background:#fff4e5; color:#b54708; }
-        .sem-badge-muted { background:var(--sem-stripe); color:var(--sem-muted); }
-        .dark .sem-badge-ok { background:#243c2b; color:#62c462; }
-        .dark .sem-badge-run { background:#23384d; color:#7cc0ff; }
-        .dark .sem-badge-err { background:#452325; color:#f98e8b; }
-        .dark .sem-badge-warn { background:#42341e; color:#f6c478; }
-        .sem-console-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
-        .sem-console { background:#11161d; color:#e5ecf4; border-radius:7px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12px; line-height:1.5; height:440px; min-height:160px; max-height:none; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-top:8px; resize:none; box-sizing:border-box; }
-        .sem-console-resize { height:16px; margin:2px 0 2px; cursor:ns-resize; display:flex; align-items:center; justify-content:center; touch-action:none; user-select:none; }
-        .sem-console-resize::before { content:""; width:72px; height:4px; border-radius:999px; background:#9aa4b2; opacity:.75; transition:opacity .15s ease, background .15s ease; }
-        .sem-console-resize:hover::before, .sem-console-resize:focus-visible::before, .sem-console-resize.is-dragging::before { opacity:1; background:#5b6675; }
-        .sem-console-resize:focus-visible { outline:2px solid #84baf2; outline-offset:2px; border-radius:4px; }
-        .sem-card.sem-log-fullscreen { position:fixed; inset:0; z-index:2050; margin:0 !important; border-radius:0; background:var(--sem-card,#fff); display:flex; flex-direction:column; padding:14px 18px; overflow:hidden; box-shadow:none; }
-        .sem-card.sem-log-fullscreen .sem-console { flex:1 1 auto; height:auto !important; min-height:0; margin-bottom:0; }
-        .sem-card.sem-log-fullscreen .sem-console-resize { display:none; }
-        .sem-card.sem-log-fullscreen .sem-console-head,
-        .sem-card.sem-log-fullscreen .sem-console-tools,
-        .sem-card.sem-log-fullscreen [data-sem-recap-panel],
-        .sem-card.sem-log-fullscreen [data-sem-validation-panel] { flex:0 0 auto; }
-        body.sem-log-fullscreen-open { overflow:hidden; }
-        .sem-console-line { min-height:1.4em; }
-        .sem-console-line.is-match { background:rgba(246,196,120,.2); border-radius:3px; }
-        .sem-ansi-red { color:#ff7b72; }
-        .sem-ansi-green { color:#7ee787; }
-        .sem-ansi-yellow { color:#f2cc60; }
-        .sem-ansi-blue { color:#79c0ff; }
-        .sem-ansi-magenta { color:#d2a8ff; }
-        .sem-ansi-cyan { color:#56d4dd; }
-        .sem-ansi-gray { color:#8b949e; }
-        .sem-ansi-bold { font-weight:700; }
-        .sem-hl-before { color:#79c0ff !important; font-weight:600; }
-        .sem-hl-after { color:#d2a8ff !important; font-weight:600; }
-        .sem-hl-up { color:#56d4dd !important; font-weight:700; }
-        .sem-hl-down { color:#ffa657 !important; font-weight:700; }
-        .sem-hl-bad { color:#ff7b72 !important; font-weight:700; }
-        .sem-hl-change { color:#f2cc60 !important; font-weight:700; }
-        .sem-hl-good { color:#7ee787 !important; font-weight:700; }
-        .sem-console-line.sem-console-title, .sem-console-line.sem-console-title span { color:#ffd166 !important; font-weight:700; }
-        .sem-console-line.sem-console-diff, .sem-console-line.sem-console-diff span { color:#f2cc60 !important; }
-        .sem-console-line.sem-console-result-line,
-        .sem-console-line.sem-console-result-line span { color:#f0f6fc !important; }
-        .sem-console-line.sem-console-result-line span.sem-hl-good { color:#7ee787 !important; font-weight:700; }
-        .sem-console-line.sem-console-result-line span.sem-hl-bad { color:#ff7b72 !important; font-weight:700; }
-        .sem-confirm-overlay { position:fixed; inset:0; z-index:2100; background:rgba(15,23,42,.55); display:flex; align-items:center; justify-content:center; padding:20px; }
-        .sem-confirm-dialog { background:var(--sem-card,#fff); color:var(--sem-ink,#1f2d42); border:1px solid var(--sem-border,#e5eaf2); border-radius:9px; padding:18px 20px; max-width:480px; width:100%; box-shadow:0 18px 40px rgba(0,0,0,.35); }
-        .dark .sem-confirm-dialog { background:#2e3338; color:#c8c8c8; border-color:#3e444c; }
-        .sem-confirm-dialog h4 { margin:0 0 8px; font-size:16px; font-weight:650; }
-        .sem-confirm-dialog p { margin:0 0 14px; font-size:13px; line-height:1.45; }
-        .sem-confirm-actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
-        .sem-device-table-wrap { margin-top:6px; max-height:340px; overflow:auto; border:1px solid var(--sem-border); border-radius:7px; background:var(--sem-card); }
-        .sem-device-table { width:100%; font-size:12px; border-collapse:collapse; margin:0; }
-        .sem-device-table thead th { position:sticky; top:0; z-index:1; background:var(--sem-card); padding:7px 10px; border-bottom:1px solid var(--sem-border); text-align:left; color:var(--sem-muted); font-size:11px; font-weight:600; white-space:nowrap; }
-        .sem-device-table tbody td { padding:6px 10px; border-bottom:1px solid var(--sem-rule); vertical-align:middle; text-align:left; background:transparent; }
-        .sem-device-table tbody tr:nth-child(even) td { background:var(--sem-stripe); }
-        .sem-device-table tbody tr:hover td { background:var(--sem-hover); }
-        .sem-device-table tbody tr:last-child td { border-bottom:0; }
-        .sem-device-table .sem-device-pick-cell { width:30px; text-align:center; padding-right:4px; }
-        .sem-device-table .sem-device-host { font-weight:600; color:var(--sem-ink); }
-        .sem-device-table .sem-device-host a { color:inherit; text-decoration:none; }
-        .sem-device-table .sem-device-host a:hover, .sem-device-table .sem-device-host a:focus-visible { color:#146bad; text-decoration:underline; outline:none; }
-        .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime, .sem-device-table .sem-device-model, .sem-device-table .sem-device-lastjob { white-space:nowrap; }
-        .sem-device-table .sem-device-loc { color:var(--sem-muted); }
-        .sem-device-table th.sem-device-sort { cursor:pointer; user-select:none; }
-        .sem-device-table th.sem-device-sort:hover, .sem-device-table th.sem-device-sort:focus-visible { color:var(--sem-ink); outline:none; }
-        .sem-device-table th.sem-device-sort .sem-sort-indicator { display:inline-block; width:10px; margin-left:3px; color:var(--sem-muted); font-size:10px; }
-        .sem-device-table th.sem-device-sort.is-asc .sem-sort-indicator::after { content:"▲"; color:#146bad; }
-        .sem-device-table th.sem-device-sort.is-desc .sem-sort-indicator::after { content:"▼"; color:#146bad; }
-        .sem-device-table .sem-device-maint { white-space:nowrap; }
-        .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
-        .sem-tabs { display:flex; gap:6px; flex-wrap:wrap; }
-        .sem-tabs button { padding:5px 11px; border-radius:6px; border:1px solid var(--sem-border); background:var(--sem-card); color:var(--sem-ink); font-size:12px; font-weight:600; cursor:pointer; }
-        .sem-tabs button[aria-selected="true"] { background:var(--sem-chip-bg); color:var(--sem-chip-ink); border-color:#84baf2; }
-        .sem-filter-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
-    </style>
+    @include('semaphore::hooks.styles')
 
     <div class="sem-card">
         <div class="sem-head">
             <div>
-                <h3 style="margin:0"><a href="{{ route('semaphore.global', $activeProjectId > 0 ? ['project' => $activeProjectId] : []) }}" onclick="window.location.reload(); return false;" title="Reload Semaphore Automation" style="color:inherit;text-decoration:none">Semaphore Automation</a></h3>
+                <h3><i class="fa fa-cogs sem-head-icon" aria-hidden="true"></i><a href="{{ route('semaphore.global', $activeProjectId > 0 ? ['project' => $activeProjectId] : []) }}" onclick="window.location.reload(); return false;" title="Reload Semaphore Automation" style="color:inherit;text-decoration:none">Semaphore Automation</a></h3>
                 <div class="sem-sub">
                     Run allowlisted Ansible playbooks across LibreNMS Device Groups (up to {{ $maxGroupHosts }} hosts per batch)
                     @if($inventoryEnabled && !empty($canManage)) · Dynamic inventory feed enabled at <code>/plugin/semaphore/inventory</code> @endif
                 </div>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="sem-head-actions">
                 @if(count($projects) > 1)
                     <form method="GET" action="{{ route('semaphore.global') }}" class="form-inline" style="display:inline-flex;align-items:center;gap:6px">
                         <label for="sem-project-select" class="sr-only">Semaphore project</label>
@@ -178,25 +77,27 @@
                         $lhSt = (string) ($lockHealth['status'] ?? 'ok');
                         $lhCls = $lhSt === 'ok' ? 'sem-pill-ok' : ($lhSt === 'degraded' ? 'sem-badge sem-badge-warn' : 'sem-pill-err');
                     @endphp
-                    <span class="{{ $lhCls }}" title="{{ $lockHealth['detail'] ?? '' }}">● Locks: {{ $lockHealth['backend'] ?? 'cache' }}</span>
+                    <span class="{{ $lhCls }}" title="{{ $lockHealth['detail'] ?? '' }}"><span class="sem-dot" aria-hidden="true"></span>Locks: {{ $lockHealth['backend'] ?? 'cache' }}</span>
                 @endif
                 @if((bool) config('semaphore.read_only_mode', false))
                     <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_READ_ONLY_MODE is enabled — playbook triggers and mutations are blocked">⚠ Read-Only Mode</span>
                 @endif
                 @if($apiReachable)
-                    <span class="sem-pill-ok">● Semaphore API reachable</span>
+                    <span class="sem-pill-ok"><span class="sem-dot" aria-hidden="true"></span>Semaphore API reachable</span>
                 @else
-                    <span class="sem-pill-err">● Semaphore API unavailable</span>
+                    <span class="sem-pill-err"><span class="sem-dot" aria-hidden="true"></span>Semaphore API unavailable</span>
                 @endif
             </div>
         </div>
 
-        @if($apiReachable)
+        @if($apiReachable && (int) (($stats ?? [])['total'] ?? 0) > 0)
             @include('semaphore::hooks.kpi-strip', ['stats' => $stats ?? []])
+        @elseif($apiReachable)
+            <div class="sem-kpi-empty" data-sem-kpi-empty><i class="fa fa-history" aria-hidden="true"></i> No runs yet in this project · {{ (int) (($stats ?? [])['activeSchedules'] ?? 0) }} active of {{ (int) (($stats ?? [])['totalSchedules'] ?? 0) }} schedules</div>
         @endif
         @if(($runningCount ?? 0) > 0)
-            <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
-                <i class="fa fa-spinner fa-spin"></i> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> in this project.
+            <div class="sem-banner sem-banner-run" data-sem-running-banner role="status">
+                <span class="sem-dot is-live" aria-hidden="true"></span> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> in this project.
             </div>
         @endif
         @if(!empty($warnings))
@@ -213,12 +114,28 @@
             <div class="alert alert-warning" style="margin-bottom:0">{{ $error }}</div>
         @elseif($canRun)
             @if(count($groups) === 0 && count($adhocDevices ?? []) === 0)
-                <div class="alert alert-info" style="margin-bottom:0">No LibreNMS Device Groups or authorized devices are accessible to your account.</div>
+                <div class="sem-empty">
+                    <div class="sem-empty-icon"><i class="fa fa-sitemap" aria-hidden="true"></i></div>
+                    <div>
+                        <div class="sem-empty-title">No device groups or devices available</div>
+                        <div class="sem-empty-body">No LibreNMS Device Groups or authorized devices are accessible to your account.</div>
+                    </div>
+                </div>
             @elseif(count($templates) === 0)
-                <div class="alert alert-info" style="margin-bottom:0">
-                    <strong>No usable Semaphore templates in this project.</strong>
-                    Check that templates exist in Semaphore, match <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and have <strong>Allow override limit</strong> (Limit prompt) enabled in Semaphore's template settings.
-                    @if(!empty($canManage)) <a href="{{ route('semaphore.settings') }}" style="margin-left:6px">Open Settings →</a> @endif
+                <div class="sem-empty">
+                    <div class="sem-empty-icon"><i class="fa fa-file-code-o" aria-hidden="true"></i></div>
+                    <div>
+                        <div class="sem-empty-title">No usable Semaphore templates in this project</div>
+                        <div class="sem-empty-body">
+                            A template shows up here when:
+                            <ul>
+                                <li>it exists in the selected Semaphore project,</li>
+                                <li>it matches <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and</li>
+                                <li><strong>Allow override limit</strong> (the Limit prompt) is enabled in its Semaphore settings.</li>
+                            </ul>
+                        </div>
+                        @if(!empty($canManage))<div class="sem-empty-action"><a href="{{ route('semaphore.settings') }}" class="btn btn-default btn-xs"><i class="fa fa-sliders"></i> Open Settings</a></div>@endif
+                    </div>
                 </div>
             @else
                 <div class="sem-tabs" style="margin-bottom:10px" role="group" aria-label="Target selection mode">

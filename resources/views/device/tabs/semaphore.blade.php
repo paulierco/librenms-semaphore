@@ -86,111 +86,21 @@
      data-sem-inventory-sync-url="{{ route('semaphore.inventories.sync') }}"
      data-sem-csrf="{{ csrf_token() }}"
      data-sem-can-run="{{ $canRun ? '1' : '0' }}">
-    <style>
-        .sem-wrap { --sem-border:#e5eaf2; --sem-card:#fff; --sem-muted:#68758a; --sem-ink:#1f2d42; --sem-stripe:#f6f8fb; --sem-hover:#edf4fd; --sem-rule:#edf0f5; --sem-chip-bg:#ecf3ff; --sem-chip-ink:#205a92; margin-top:12px; color:var(--sem-ink); }
-        .dark .sem-wrap { --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#7a8288; --sem-ink:#c8c8c8; --sem-stripe:#353a41; --sem-hover:#3b4450; --sem-rule:#3e444c; --sem-chip-bg:#3e444c; --sem-chip-ink:#c8c8c8; }
-        .sem-card { border:1px solid var(--sem-border); background:var(--sem-card); border-radius:9px; padding:16px 18px; margin-bottom:14px; }
-        .sem-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
-        .sem-head h3 { margin:0; font-size:17px; font-weight:650; }
-        .sem-sub { color:var(--sem-muted); font-size:12px; margin-top:2px; }
-        .sem-pill-ok { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#eaf6ed; color:#18773b; }
-        .dark .sem-pill-ok { background:#353a41; color:#62c462; }
-        .sem-pill-err { display:inline-block; border-radius:16px; padding:4px 10px; font-size:12px; font-weight:600; background:#fdecea; color:#b42318; }
-        .dark .sem-pill-err { background:#452325; color:#f98e8b; }
-        .sem-members-box { margin-top:10px; padding:10px 12px; border-radius:7px; border:1px solid var(--sem-border); background:var(--sem-stripe); font-size:12px; }
-        .sem-tpl-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:10px; }
-        .sem-tpl-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; margin-bottom:14px; }
-        .sem-tpl-card { border:1px solid var(--sem-border); background:var(--sem-stripe); border-radius:8px; padding:11px 13px; display:flex; flex-direction:column; justify-content:space-between; gap:8px; transition:border-color .12s ease, background-color .12s ease; }
-        .sem-tpl-card:hover { background:var(--sem-hover); }
-        .sem-tpl-card.is-active { border-color:#286fbc; box-shadow:0 0 0 1px rgba(40,111,188,.25); }
-        .sem-tpl-title { font-weight:650; font-size:13px; display:flex; align-items:center; justify-content:space-between; gap:6px; }
-        .sem-tpl-desc { font-size:11px; color:var(--sem-muted); line-height:1.4; }
-        .sem-tpl-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
-        .sem-form-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; }
-        .sem-survey-grid { display:flex; flex-wrap:wrap; gap:10px 14px; align-items:flex-end; margin-top:10px; padding:10px 12px; border-radius:7px; background:var(--sem-stripe); border:1px solid var(--sem-border); }
-        .sem-adv-drawer { margin-top:10px; border:1px solid var(--sem-border); border-radius:7px; padding:6px 12px; }
-        .sem-adv-drawer > summary { cursor:pointer; font-size:12px; font-weight:600; user-select:none; }
-        .sem-confirm-box { margin-top:10px; padding:10px 12px; border-radius:6px; border:1px solid #f0ad4e; background:rgba(240,173,78,.12); font-size:12px; }
-        .sem-table { width:100%; font-size:12px; border-collapse:separate; border-spacing:0; margin-top:10px; }
-        .sem-table th { padding:7px 10px; border-bottom:1px solid var(--sem-rule); text-align:left; color:var(--sem-muted); font-size:11px; font-weight:600; }
-        .sem-table td { padding:7px 10px; border:0; text-align:left; vertical-align:middle; }
-        .sem-table tbody tr:nth-child(even) td { background:var(--sem-stripe); }
-        .sem-table tbody tr:hover td { background:var(--sem-hover); }
-        .sem-table tbody tr td:first-child { border-radius:5px 0 0 5px; }
-        .sem-table tbody tr td:last-child { border-radius:0 5px 5px 0; text-align:right; white-space:nowrap; }
-        .sem-badge { display:inline-block; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; text-transform:capitalize; }
-        .sem-badge-ok { background:#eaf6ed; color:#18773b; }
-        .sem-badge-run { background:#e6f2ff; color:#146bad; }
-        .sem-badge-err { background:#fdecea; color:#b42318; }
-        .sem-badge-warn { background:#fff4e5; color:#b54708; }
-        .sem-badge-muted { background:var(--sem-stripe); color:var(--sem-muted); }
-        .sem-badge-os { background:var(--sem-chip-bg); color:var(--sem-chip-ink); text-transform:none; }
-        .dark .sem-badge-ok { background:#243c2b; color:#62c462; }
-        .dark .sem-badge-run { background:#23384d; color:#7cc0ff; }
-        .dark .sem-badge-err { background:#452325; color:#f98e8b; }
-        .dark .sem-badge-warn { background:#42341e; color:#f6c478; }
-        .sem-console-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
-        .sem-console { background:#11161d; color:#e5ecf4; border-radius:7px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12px; line-height:1.5; height:440px; min-height:160px; max-height:none; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-top:8px; resize:none; box-sizing:border-box; }
-        .sem-console-resize { height:16px; margin:2px 0 2px; cursor:ns-resize; display:flex; align-items:center; justify-content:center; touch-action:none; user-select:none; }
-        .sem-console-resize::before { content:""; width:72px; height:4px; border-radius:999px; background:#9aa4b2; opacity:.75; transition:opacity .15s ease, background .15s ease; }
-        .sem-console-resize:hover::before, .sem-console-resize:focus-visible::before, .sem-console-resize.is-dragging::before { opacity:1; background:#5b6675; }
-        .sem-console-resize:focus-visible { outline:2px solid #84baf2; outline-offset:2px; border-radius:4px; }
-        .sem-card.sem-log-fullscreen { position:fixed; inset:0; z-index:2050; margin:0 !important; border-radius:0; background:var(--sem-card,#fff); display:flex; flex-direction:column; padding:14px 18px; overflow:hidden; box-shadow:none; }
-        .sem-card.sem-log-fullscreen .sem-console { flex:1 1 auto; height:auto !important; min-height:0; margin-bottom:0; }
-        .sem-card.sem-log-fullscreen .sem-console-resize { display:none; }
-        .sem-card.sem-log-fullscreen .sem-console-head,
-        .sem-card.sem-log-fullscreen .sem-console-tools,
-        .sem-card.sem-log-fullscreen [data-sem-recap-panel],
-        .sem-card.sem-log-fullscreen [data-sem-validation-panel] { flex:0 0 auto; }
-        body.sem-log-fullscreen-open { overflow:hidden; }
-        .sem-console-line { min-height:1.4em; }
-        .sem-console-line.is-match { background:rgba(246,196,120,.2); border-radius:3px; }
-        .sem-ansi-red { color:#ff7b72; }
-        .sem-ansi-green { color:#7ee787; }
-        .sem-ansi-yellow { color:#f2cc60; }
-        .sem-ansi-blue { color:#79c0ff; }
-        .sem-ansi-magenta { color:#d2a8ff; }
-        .sem-ansi-cyan { color:#56d4dd; }
-        .sem-ansi-gray { color:#8b949e; }
-        .sem-ansi-bold { font-weight:700; }
-        .sem-hl-before { color:#79c0ff !important; font-weight:600; }
-        .sem-hl-after { color:#d2a8ff !important; font-weight:600; }
-        .sem-hl-up { color:#56d4dd !important; font-weight:700; }
-        .sem-hl-down { color:#ffa657 !important; font-weight:700; }
-        .sem-hl-bad { color:#ff7b72 !important; font-weight:700; }
-        .sem-hl-change { color:#f2cc60 !important; font-weight:700; }
-        .sem-hl-good { color:#7ee787 !important; font-weight:700; }
-        .sem-console-line.sem-console-title, .sem-console-line.sem-console-title span { color:#ffd166 !important; font-weight:700; }
-        .sem-console-line.sem-console-diff, .sem-console-line.sem-console-diff span { color:#f2cc60 !important; }
-        .sem-console-line.sem-console-result-line,
-        .sem-console-line.sem-console-result-line span { color:#f0f6fc !important; }
-        .sem-console-line.sem-console-result-line span.sem-hl-good { color:#7ee787 !important; font-weight:700; }
-        .sem-console-line.sem-console-result-line span.sem-hl-bad { color:#ff7b72 !important; font-weight:700; }
-        .sem-confirm-overlay { position:fixed; inset:0; z-index:2100; background:rgba(15,23,42,.55); display:flex; align-items:center; justify-content:center; padding:20px; }
-        .sem-confirm-dialog { background:var(--sem-card,#fff); color:var(--sem-ink,#1f2d42); border:1px solid var(--sem-border,#e5eaf2); border-radius:9px; padding:18px 20px; max-width:480px; width:100%; box-shadow:0 18px 40px rgba(0,0,0,.35); }
-        .dark .sem-confirm-dialog { background:#2e3338; color:#c8c8c8; border-color:#3e444c; }
-        .sem-confirm-dialog h4 { margin:0 0 8px; font-size:16px; font-weight:650; }
-        .sem-confirm-dialog p { margin:0 0 14px; font-size:13px; line-height:1.45; }
-        .sem-confirm-actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
-        .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
-        .sem-tabs { display:flex; gap:6px; flex-wrap:wrap; }
-        .sem-tabs button { padding:5px 11px; border-radius:6px; border:1px solid var(--sem-border); background:var(--sem-card); color:var(--sem-ink); font-size:12px; font-weight:600; cursor:pointer; }
-        .sem-tabs button[aria-selected="true"] { background:var(--sem-chip-bg); color:var(--sem-chip-ink); border-color:#84baf2; }
-        .sem-filter-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
-    </style>
+    @include('semaphore::hooks.styles')
 
     <div class="col-md-12">
         <div class="sem-card">
             <div class="sem-head">
                 <div>
-                    <h3>Semaphore Automation — {{ $device->hostname }}</h3>
-                    <div class="sem-sub">
-                        Ansible target: <code>{{ $targetHost ?? 'unavailable' }}</code>
-                        @if($deviceOs !== '') · OS: <code>{{ $deviceOs }}</code> @endif
-                        @if(!$canRun) · Read-only access (history &amp; logs only) @endif
+                    <h3><i class="fa fa-cogs sem-head-icon" aria-hidden="true"></i>Semaphore Automation</h3>
+                    <div class="sem-sub sem-meta">
+                        <span>Ansible target <code>{{ $targetHost ?? 'unavailable' }}</code></span>
+                        @if($deviceOs !== '')<span class="sem-badge sem-badge-os">{{ $deviceOs }}</span>@endif
+                        @if(!empty($device->hardware))<span class="sem-badge sem-badge-muted">{{ $device->hardware }}</span>@endif
+                        @if(!$canRun)<span>· Read-only access (history &amp; logs only)</span>@endif
                     </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <div class="sem-head-actions">
                     @if(count($projects) > 1)
                         <form method="GET" action="{{ route('device.semaphore', ['device' => $device->device_id]) }}" class="form-inline" style="display:inline-flex;align-items:center;gap:6px">
                             <label for="sem-project-select" class="sr-only">Semaphore project</label>
@@ -209,9 +119,9 @@
                         <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_READ_ONLY_MODE is enabled — playbook triggers and mutations are blocked">⚠ Read-Only Mode</span>
                     @endif
                     @if($apiReachable)
-                        <span class="sem-pill-ok">● Semaphore API reachable</span>
+                        <span class="sem-pill-ok"><span class="sem-dot" aria-hidden="true"></span>Semaphore API reachable</span>
                     @else
-                        <span class="sem-pill-err">● Semaphore API unavailable</span>
+                        <span class="sem-pill-err"><span class="sem-dot" aria-hidden="true"></span>Semaphore API unavailable</span>
                     @endif
                 </div>
             </div>
@@ -219,11 +129,11 @@
             @if($apiReachable && (int) ($stats['total'] ?? 0) > 0)
                 @include('semaphore::hooks.kpi-strip', ['stats' => $stats])
             @elseif($apiReachable)
-                <div class="sem-sub" style="margin-bottom:10px" data-sem-kpi-empty>No runs yet on this device · {{ (int) ($stats['activeSchedules'] ?? 0) }} active of {{ (int) ($stats['totalSchedules'] ?? 0) }} schedules</div>
+                <div class="sem-kpi-empty" data-sem-kpi-empty><i class="fa fa-history" aria-hidden="true"></i> No runs yet on this device · {{ (int) ($stats['activeSchedules'] ?? 0) }} active of {{ (int) ($stats['totalSchedules'] ?? 0) }} schedules</div>
             @endif
             @if($runningCount > 0)
-                <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
-                    <i class="fa fa-spinner fa-spin"></i> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> on {{ $device->hostname }}.
+                <div class="sem-banner sem-banner-run" data-sem-running-banner role="status">
+                    <span class="sem-dot is-live" aria-hidden="true"></span> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> on {{ $device->hostname }}.
                 </div>
             @endif
             @if(!empty($warnings))
@@ -240,16 +150,31 @@
                 <div class="alert alert-warning" style="margin-bottom:0">{{ $error }}</div>
             @elseif($canRun && $targetHost !== null)
                 @if(count($templates) === 0)
-                    <div class="alert alert-info" style="margin-bottom:0">
-                        <strong>No usable Semaphore templates in this project.</strong>
-                        Check that templates exist in Semaphore, match <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and have <strong>Allow override limit</strong> (Limit prompt) enabled in Semaphore's template settings.
-                        @if(!empty($canManage)) <a href="{{ route('semaphore.settings') }}" style="margin-left:6px">Open Settings →</a> @endif
+                    <div class="sem-empty">
+                        <div class="sem-empty-icon"><i class="fa fa-file-code-o" aria-hidden="true"></i></div>
+                        <div>
+                            <div class="sem-empty-title">No usable Semaphore templates in this project</div>
+                            <div class="sem-empty-body">
+                                A template shows up here when:
+                                <ul>
+                                    <li>it exists in the selected Semaphore project,</li>
+                                    <li>it matches <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and</li>
+                                    <li><strong>Allow override limit</strong> (the Limit prompt) is enabled in its Semaphore settings.</li>
+                                </ul>
+                            </div>
+                            @if(!empty($canManage))<div class="sem-empty-action"><a href="{{ route('semaphore.settings') }}" class="btn btn-default btn-xs"><i class="fa fa-sliders"></i> Open Settings</a></div>@endif
+                        </div>
                     </div>
                 @elseif(count($compatibleTemplates) === 0)
-                    <div class="alert alert-info" style="margin-bottom:0">
-                        <strong>No compatible Semaphore templates for this device.</strong>
-                        OS: <code>{{ $device->os }}</code> · Hardware model: <code>{{ $device->hardware ?: 'unknown' }}</code>.
-                        Incompatible templates are hidden based on template OS/model policies.
+                    <div class="sem-empty">
+                        <div class="sem-empty-icon"><i class="fa fa-filter" aria-hidden="true"></i></div>
+                        <div>
+                            <div class="sem-empty-title">No compatible Semaphore templates for this device</div>
+                            <div class="sem-empty-body">
+                                OS <code>{{ $device->os }}</code> · Hardware model <code>{{ $device->hardware ?: 'unknown' }}</code>.
+                                Templates whose OS/model policy doesn't match this device are hidden.
+                            </div>
+                        </div>
                     </div>
                 @else
                     {{-- Semaphore Views filter pills --}}
@@ -287,6 +212,7 @@
                                 }
                             @endphp
                             <div class="sem-tpl-card"
+                                 data-sem-risk="{{ (string) ($tpl['riskLevel'] ?? 'low') }}"
                                  data-sem-tpl-card="{{ $tpl['id'] }}"
                                  data-sem-tpl-text="{{ strtolower($tpl['name'].' '.$tpl['description'].' '.$tpl['playbook']) }}"
                                  data-sem-tpl-os="{{ !empty($tpl['matchesOs']) ? '1' : '0' }}"
@@ -302,7 +228,7 @@
                                         @if($tpl['playbook'] !== '')<code>{{ $tpl['playbook'] }}</code>@endif
                                         @if($tpl['description'] !== '') · {{ \Illuminate\Support\Str::limit($tpl['description'], 80) }}@endif
                                     </div>
-                                    <div style="margin-top:5px;display:flex;gap:4px;flex-wrap:wrap">
+                                    <div class="sem-tpl-tags">
                                         @php
                                             $rLvl = (string) ($tpl['riskLevel'] ?? 'low');
                                             $rLbl = (string) ($tpl['riskLabel'] ?? 'Low');
