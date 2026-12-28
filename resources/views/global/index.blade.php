@@ -236,7 +236,7 @@
                             <label style="font-size:12px"><input type="checkbox" name="diff" value="1"> Diff (<code>--diff</code>)</label>
                         </div>
                         <div class="checkbox" style="margin:0 4px 5px">
-                            <label style="font-size:12px"><input type="checkbox" name="debug" value="1"> Verbose</label>
+                            <label style="font-size:12px"><input type="checkbox" name="debug" value="1" checked> Verbose</label>
                         </div>
                         <button type="button" class="btn btn-default btn-sm" data-sem-preflight-btn title="Run LibreNMS readiness checks before executing">
                             <i class="fa fa-check-square-o"></i> Pre-flight check
