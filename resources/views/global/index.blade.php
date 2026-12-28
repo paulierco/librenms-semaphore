@@ -25,6 +25,8 @@
      data-sem-history-url="{{ route('semaphore.history') }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
      data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
+     data-sem-task-reports-url-template="{{ route('semaphore.tasks.reports', ['task' => 999999]) }}"
+     data-sem-task-report-file-url-template="{{ route('semaphore.tasks.report_file', ['task' => 999999]) }}"
      data-sem-stop-url-template="{{ route('semaphore.tasks.stop', ['task' => 999999]) }}"
      data-sem-task-delete-url-template="{{ route('semaphore.tasks.destroy', ['task' => 999999]) }}"
      data-sem-tpl-stop-all-url-template="{{ route('semaphore.templates.stop_all', ['template' => 999999]) }}"
@@ -83,7 +85,19 @@
         .dark .sem-badge-err { background:#452325; color:#f98e8b; }
         .dark .sem-badge-warn { background:#42341e; color:#f6c478; }
         .sem-console-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
-        .sem-console { background:#11161d; color:#e5ecf4; border-radius:7px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12px; line-height:1.5; max-height:440px; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-top:8px; }
+        .sem-console { background:#11161d; color:#e5ecf4; border-radius:7px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12px; line-height:1.5; height:440px; min-height:160px; max-height:none; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-top:8px; resize:none; box-sizing:border-box; }
+        .sem-console-resize { height:16px; margin:2px 0 2px; cursor:ns-resize; display:flex; align-items:center; justify-content:center; touch-action:none; user-select:none; }
+        .sem-console-resize::before { content:""; width:72px; height:4px; border-radius:999px; background:#9aa4b2; opacity:.75; transition:opacity .15s ease, background .15s ease; }
+        .sem-console-resize:hover::before, .sem-console-resize:focus-visible::before, .sem-console-resize.is-dragging::before { opacity:1; background:#5b6675; }
+        .sem-console-resize:focus-visible { outline:2px solid #84baf2; outline-offset:2px; border-radius:4px; }
+        .sem-card.sem-log-fullscreen { position:fixed; inset:0; z-index:2050; margin:0 !important; border-radius:0; background:var(--sem-card,#fff); display:flex; flex-direction:column; padding:14px 18px; overflow:hidden; box-shadow:none; }
+        .sem-card.sem-log-fullscreen .sem-console { flex:1 1 auto; height:auto !important; min-height:0; margin-bottom:0; }
+        .sem-card.sem-log-fullscreen .sem-console-resize { display:none; }
+        .sem-card.sem-log-fullscreen .sem-console-head,
+        .sem-card.sem-log-fullscreen .sem-console-tools,
+        .sem-card.sem-log-fullscreen [data-sem-recap-panel],
+        .sem-card.sem-log-fullscreen [data-sem-validation-panel] { flex:0 0 auto; }
+        body.sem-log-fullscreen-open { overflow:hidden; }
         .sem-console-line { min-height:1.4em; }
         .sem-console-line.is-match { background:rgba(246,196,120,.2); border-radius:3px; }
         .sem-ansi-red { color:#ff7b72; }
@@ -94,6 +108,42 @@
         .sem-ansi-cyan { color:#56d4dd; }
         .sem-ansi-gray { color:#8b949e; }
         .sem-ansi-bold { font-weight:700; }
+        .sem-hl-before { color:#79c0ff !important; font-weight:600; }
+        .sem-hl-after { color:#d2a8ff !important; font-weight:600; }
+        .sem-hl-up { color:#56d4dd !important; font-weight:700; }
+        .sem-hl-down { color:#ffa657 !important; font-weight:700; }
+        .sem-hl-bad { color:#ff7b72 !important; font-weight:700; }
+        .sem-hl-change { color:#f2cc60 !important; font-weight:700; }
+        .sem-hl-good { color:#7ee787 !important; font-weight:700; }
+        .sem-console-line.sem-console-title, .sem-console-line.sem-console-title span { color:#ffd166 !important; font-weight:700; }
+        .sem-console-line.sem-console-diff, .sem-console-line.sem-console-diff span { color:#f2cc60 !important; }
+        .sem-console-line.sem-console-result-line,
+        .sem-console-line.sem-console-result-line span { color:#f0f6fc !important; }
+        .sem-console-line.sem-console-result-line span.sem-hl-good { color:#7ee787 !important; font-weight:700; }
+        .sem-console-line.sem-console-result-line span.sem-hl-bad { color:#ff7b72 !important; font-weight:700; }
+        .sem-confirm-overlay { position:fixed; inset:0; z-index:2100; background:rgba(15,23,42,.55); display:flex; align-items:center; justify-content:center; padding:20px; }
+        .sem-confirm-dialog { background:var(--sem-card,#fff); color:var(--sem-ink,#1f2d42); border:1px solid var(--sem-border,#e5eaf2); border-radius:9px; padding:18px 20px; max-width:480px; width:100%; box-shadow:0 18px 40px rgba(0,0,0,.35); }
+        .dark .sem-confirm-dialog { background:#2e3338; color:#c8c8c8; border-color:#3e444c; }
+        .sem-confirm-dialog h4 { margin:0 0 8px; font-size:16px; font-weight:650; }
+        .sem-confirm-dialog p { margin:0 0 14px; font-size:13px; line-height:1.45; }
+        .sem-confirm-actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; }
+        .sem-device-table-wrap { margin-top:6px; max-height:340px; overflow:auto; border:1px solid var(--sem-border); border-radius:7px; background:var(--sem-card); }
+        .sem-device-table { width:100%; font-size:12px; border-collapse:collapse; margin:0; }
+        .sem-device-table thead th { position:sticky; top:0; z-index:1; background:var(--sem-card); padding:7px 10px; border-bottom:1px solid var(--sem-border); text-align:left; color:var(--sem-muted); font-size:11px; font-weight:600; white-space:nowrap; }
+        .sem-device-table tbody td { padding:6px 10px; border-bottom:1px solid var(--sem-rule); vertical-align:middle; text-align:left; background:transparent; }
+        .sem-device-table tbody tr:nth-child(even) td { background:var(--sem-stripe); }
+        .sem-device-table tbody tr:hover td { background:var(--sem-hover); }
+        .sem-device-table tbody tr:last-child td { border-bottom:0; }
+        .sem-device-table .sem-device-pick-cell { width:30px; text-align:center; padding-right:4px; }
+        .sem-device-table .sem-device-host { font-weight:600; color:var(--sem-ink); }
+        .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime { white-space:nowrap; }
+        .sem-device-table .sem-device-loc { color:var(--sem-muted); }
+        .sem-device-table th.sem-device-sort { cursor:pointer; user-select:none; }
+        .sem-device-table th.sem-device-sort:hover, .sem-device-table th.sem-device-sort:focus-visible { color:var(--sem-ink); outline:none; }
+        .sem-device-table th.sem-device-sort .sem-sort-indicator { display:inline-block; width:10px; margin-left:3px; color:var(--sem-muted); font-size:10px; }
+        .sem-device-table th.sem-device-sort.is-asc .sem-sort-indicator::after { content:"▲"; color:#146bad; }
+        .sem-device-table th.sem-device-sort.is-desc .sem-sort-indicator::after { content:"▼"; color:#146bad; }
+        .sem-device-table .sem-device-maint { white-space:nowrap; }
         .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
         .sem-tabs { display:flex; gap:6px; flex-wrap:wrap; }
         .sem-tabs button { padding:5px 11px; border-radius:6px; border:1px solid var(--sem-border); background:var(--sem-card); color:var(--sem-ink); font-size:12px; font-weight:600; cursor:pointer; }
@@ -224,7 +274,7 @@
                             <label style="font-size:12px"><input type="checkbox" name="diff" value="1"> Diff (<code>--diff</code>)</label>
                         </div>
                         <div class="checkbox" style="margin:0 4px 5px">
-                            <label style="font-size:12px"><input type="checkbox" name="debug" value="1"> Verbose</label>
+                            <label style="font-size:12px"><input type="checkbox" name="debug" value="1" checked> Verbose</label>
                         </div>
                         <button type="button" class="btn btn-default btn-sm" data-sem-preflight-btn title="Run LibreNMS readiness checks before executing">
                             <i class="fa fa-check-square-o"></i> Pre-flight check
@@ -273,7 +323,22 @@
                             <button type="button" class="btn btn-default btn-xs" data-sem-adhoc-canary>Pick 1 canary</button>
                             <span class="sem-sub" data-sem-adhoc-count style="margin-left:auto"></span>
                         </div>
-                        <div data-sem-adhoc-list style="max-height:190px;overflow:auto"></div>
+                        <div class="sem-device-table-wrap">
+                            <table class="sem-device-table" aria-label="Ad-hoc switch list">
+                                <thead>
+                                    <tr>
+                                        <th class="sem-device-pick-cell"><span class="sr-only">Select</span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="hostname" tabindex="0" aria-sort="none" title="Click to sort">Hostname<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="version" tabindex="0" aria-sort="none" title="Click to sort">Version<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="uptime" tabindex="0" aria-sort="none" title="Click to sort">Uptime<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="os" tabindex="0" aria-sort="none" title="Click to sort">OS<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="location" tabindex="0" aria-sort="none" title="Click to sort">Location<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="maintenance" tabindex="0" aria-sort="none" title="Click to sort">Maintenance<span class="sem-sort-indicator"></span></th>
+                                    </tr>
+                                </thead>
+                                <tbody data-sem-adhoc-list></tbody>
+                            </table>
+                        </div>
                     </div>
                     <div class="sem-confirm-box" data-sem-confirm-box hidden>
                         <strong>Safety confirmation:</strong> This template matches a disruptive/upgrade keyword. Type <code data-sem-confirm-target></code> to confirm (or enable <em>Dry run</em>):
@@ -306,14 +371,17 @@
                     <button type="button" class="btn btn-danger btn-xs" data-sem-stop hidden><i class="fa fa-stop"></i> Stop task</button>
                 @endif
                 <button type="button" class="btn btn-info btn-xs" data-sem-validate-btn hidden title="Compare before/after LibreNMS device health snapshot"><i class="fa fa-check-circle"></i> Validate after-state</button>
+                <button type="button" class="btn btn-default btn-xs" data-sem-console-fullscreen title="Toggle full-screen console" aria-pressed="false"><i class="fa fa-expand"></i> Full screen</button>
                 <button type="button" class="btn btn-default btn-xs" data-sem-copy-log>Copy log</button>
                 <a href="#" class="btn btn-default btn-xs" data-sem-download-log hidden><i class="fa fa-download"></i> Download .log</a>
+                <button type="button" class="btn btn-default btn-xs" data-sem-reports-btn hidden title="View per-switch report files, logs, transcripts and baselines from the runner"><i class="fa fa-folder-open"></i> Reports</button>
                 <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs" data-sem-external hidden>Open in Semaphore</a>
                 <button type="button" class="btn btn-default btn-xs" data-sem-close-log>Close</button>
             </div>
         </div>
         <div data-sem-recap-panel hidden style="margin-top:10px"></div>
         <div data-sem-validation-panel hidden style="margin-top:10px"></div>
+        <div data-sem-reports-panel hidden style="margin-top:10px"></div>
         <div class="sem-console-tools">
             <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
             <span class="sem-sub" data-sem-log-matches></span>
@@ -325,6 +393,7 @@
             </label>
         </div>
         <div class="sem-console" data-sem-console role="log" aria-live="polite">Waiting for output…</div>
+            <div class="sem-console-resize" data-sem-console-resize role="separator" aria-orientation="horizontal" aria-label="Resize console height" title="Drag to resize console height (double-click to reset)" tabindex="0"></div>
     </div>
 
     {{-- Recent Jobs & Schedules --}}

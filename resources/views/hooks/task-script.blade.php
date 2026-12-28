@@ -44,6 +44,8 @@
     const logStatus = root.querySelector('[data-sem-log-status]');
     const logMeta = root.querySelector('[data-sem-log-meta]');
     const consoleEl = root.querySelector('[data-sem-console]');
+    const fullscreenBtn = root.querySelector('[data-sem-console-fullscreen]');
+    const consoleResize = root.querySelector('[data-sem-console-resize]');
     const logSearch = root.querySelector('[data-sem-log-search]');
     const logMatches = root.querySelector('[data-sem-log-matches]');
     const autoScrollBox = root.querySelector('[data-sem-autoscroll]');
@@ -92,8 +94,136 @@
     let activeMaintScheduleId = 0;
     const copyBtn = root.querySelector('[data-sem-copy-log]');
     const downloadLink = root.querySelector('[data-sem-download-log]');
+    const reportsBtn = root.querySelector('[data-sem-reports-btn]');
+    const reportsPanel = root.querySelector('[data-sem-reports-panel]');
+    const taskReportsUrlTpl = root.dataset.semTaskReportsUrlTemplate || '';
+    const taskReportFileUrlTpl = root.dataset.semTaskReportFileUrlTemplate || '';
     const extLink = root.querySelector('[data-sem-external]');
     const closeBtn = root.querySelector('[data-sem-close-log]');
+
+    const CONSOLE_HEIGHT_KEY = 'sem-console-height';
+    const CONSOLE_MIN_HEIGHT = 160;
+    const CONSOLE_DEFAULT_HEIGHT = 440;
+
+    function clampConsoleHeight(height) {
+        const available = Math.max(CONSOLE_MIN_HEIGHT, (window.innerHeight || 800) - 140);
+        return Math.min(Math.max(Math.round(height), CONSOLE_MIN_HEIGHT), available);
+    }
+
+    function applyConsoleHeight(height, persist) {
+        if (!consoleEl) return;
+        const clamped = clampConsoleHeight(height);
+        consoleEl.style.height = clamped + 'px';
+        consoleEl.style.maxHeight = 'none';
+        if (persist) {
+            try { window.localStorage.setItem(CONSOLE_HEIGHT_KEY, String(clamped)); } catch (e) {}
+        }
+    }
+
+    function consoleIsFullscreen() {
+        return !!(logPanel && logPanel.classList.contains('sem-log-fullscreen'));
+    }
+
+    function setConsoleFullscreen(on) {
+        if (!logPanel) return;
+        logPanel.classList.toggle('sem-log-fullscreen', !!on);
+        document.body.classList.toggle('sem-log-fullscreen-open', !!on);
+        if (fullscreenBtn) {
+            fullscreenBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            fullscreenBtn.innerHTML = on
+                ? '<i class="fa fa-compress"></i> Exit full screen'
+                : '<i class="fa fa-expand"></i> Full screen';
+            fullscreenBtn.title = on ? 'Exit full-screen console' : 'Toggle full-screen console';
+        }
+        if (on && consoleEl) {
+            const scrollToBottom = () => {
+                if (!autoScrollBox || autoScrollBox.checked) consoleEl.scrollTop = consoleEl.scrollHeight;
+            };
+            if (typeof window.requestAnimationFrame === 'function') {
+                window.requestAnimationFrame(scrollToBottom);
+            } else {
+                scrollToBottom();
+            }
+        }
+    }
+
+    if (consoleEl) {
+        try {
+            const saved = parseInt(window.localStorage.getItem(CONSOLE_HEIGHT_KEY) || '', 10);
+            if (Number.isFinite(saved) && saved > 0) applyConsoleHeight(saved, false);
+        } catch (e) {}
+    }
+
+    if (consoleResize && consoleEl) {
+        let dragging = false;
+        let startY = 0;
+        let startHeight = 0;
+        const pointerY = (ev) => (ev.touches && ev.touches.length ? ev.touches[0].clientY : ev.clientY);
+        const onMove = (ev) => {
+            if (!dragging || consoleIsFullscreen()) return;
+            const y = pointerY(ev);
+            if (typeof y !== 'number') return;
+            const next = Math.min(Math.max(startHeight + (y - startY), CONSOLE_MIN_HEIGHT), Math.max(CONSOLE_MIN_HEIGHT, (window.innerHeight || 800) - 140));
+            consoleEl.style.height = next + 'px';
+            consoleEl.style.maxHeight = 'none';
+            if (ev.cancelable) ev.preventDefault();
+        };
+        const onEnd = () => {
+            if (!dragging) return;
+            dragging = false;
+            consoleResize.classList.remove('is-dragging');
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onEnd);
+            window.removeEventListener('touchmove', onMove);
+            window.removeEventListener('touchend', onEnd);
+            try {
+                window.localStorage.setItem(CONSOLE_HEIGHT_KEY, String(Math.round(consoleEl.getBoundingClientRect().height)));
+            } catch (e) {}
+        };
+        const onStart = (ev) => {
+            if (consoleIsFullscreen()) return;
+            if (typeof ev.button === 'number' && ev.button !== 0) return;
+            dragging = true;
+            startY = pointerY(ev);
+            startHeight = consoleEl.getBoundingClientRect().height;
+            consoleResize.classList.add('is-dragging');
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onEnd);
+            window.addEventListener('touchmove', onMove, { passive: false });
+            window.addEventListener('touchend', onEnd);
+            if (ev.cancelable) ev.preventDefault();
+        };
+        consoleResize.addEventListener('mousedown', onStart);
+        consoleResize.addEventListener('touchstart', onStart, { passive: false });
+        consoleResize.addEventListener('keydown', (ev) => {
+            if (consoleIsFullscreen()) return;
+            if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+            ev.preventDefault();
+            const current = consoleEl.getBoundingClientRect().height;
+            applyConsoleHeight(current + (ev.key === 'ArrowDown' ? 40 : -40), true);
+        });
+        consoleResize.addEventListener('dblclick', () => {
+            if (consoleIsFullscreen()) return;
+            consoleEl.style.height = CONSOLE_DEFAULT_HEIGHT + 'px';
+            consoleEl.style.maxHeight = 'none';
+            try { window.localStorage.removeItem(CONSOLE_HEIGHT_KEY); } catch (e) {}
+        });
+    }
+
+    if (fullscreenBtn) {
+        fullscreenBtn.addEventListener('click', () => setConsoleFullscreen(!consoleIsFullscreen()));
+    }
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && consoleIsFullscreen()) {
+            ev.preventDefault();
+            setConsoleFullscreen(false);
+        }
+    });
+    if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+            if (consoleIsFullscreen()) setConsoleFullscreen(false);
+        });
+    }
 
     let activeTaskId = null;
     let pollTimer = null;
@@ -101,6 +231,7 @@
     let logCursor = 0;
     let logTruncated = false;
     let lastTerminal = false;
+    let finalDrainPending = false;
     let runStartedAt = null;
     const MAX_CLIENT_LINES = 5000;
     const POLL_ACTIVE_MS = 2500;
@@ -162,6 +293,9 @@
             const wrap = document.createElement('div');
             wrap.className = 'form-group';
             wrap.style.marginBottom = '0';
+            wrap.style.flex = '1 1 320px';
+            wrap.style.minWidth = '280px';
+            wrap.style.maxWidth = '620px';
 
             const fieldId = 'sem-survey-' + String(sv.name || '').replace(/[^a-zA-Z0-9_-]/g, '_');
             const label = document.createElement('label');
@@ -193,13 +327,21 @@
                 input.className = 'form-control input-sm';
                 input.type = sv.type === 'secret' ? 'password' : (sv.type === 'int' || sv.type === 'integer' ? 'number' : 'text');
                 input.placeholder = sv.description || sv.name;
-                input.style.width = '185px';
             }
+            input.style.width = '100%';
             input.id = fieldId;
             if (sv.description) input.setAttribute('aria-label', (sv.title || sv.name) + ': ' + sv.description);
             input.setAttribute('data-sem-survey-field', sv.name);
             input.required = !!sv.required;
             wrap.appendChild(input);
+            if (sv.description) {
+                const help = document.createElement('div');
+                help.className = 'sem-sub';
+                help.style.fontSize = '11px';
+                help.style.marginTop = '3px';
+                help.textContent = sv.description;
+                wrap.appendChild(help);
+            }
             surveyContainer.appendChild(wrap);
         });
     }
@@ -348,17 +490,47 @@
     const adhocAllBtn = root.querySelector('[data-sem-adhoc-all]');
     const adhocNoneBtn = root.querySelector('[data-sem-adhoc-none]');
     const adhocCanaryBtn = root.querySelector('[data-sem-adhoc-canary]');
+    const adhocSortHeaders = Array.from(root.querySelectorAll('[data-sem-adhoc-sort]'));
+    const adhocCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    let adhocSortKey = '';
+    let adhocSortDir = 1;
 
+    function updateAdhocSortHeaders() {
+        adhocSortHeaders.forEach(th => {
+            const active = th.getAttribute('data-sem-adhoc-sort') === adhocSortKey;
+            th.classList.toggle('is-asc', active && adhocSortDir === 1);
+            th.classList.toggle('is-desc', active && adhocSortDir === -1);
+            th.setAttribute('aria-sort', !active ? 'none' : (adhocSortDir === 1 ? 'ascending' : 'descending'));
+        });
+    }
+    function adhocSortValue(device, key) {
+        if (key === 'uptime') return Number(device.uptime_seconds ?? -1);
+        if (key === 'maintenance') return device.inMaintenance ? 0 : 1;
+        if (key === 'version') return String(device.version || '');
+        if (key === 'hostname') return String(device.hostname || '');
+        if (key === 'location') return String(device.location || '');
+        if (key === 'os') return String(device.os || '');
+        return '';
+    }
     function filteredAdhocDevices() {
         const osVal = adhocOs ? adhocOs.value : '';
         const locVal = adhocLoc ? adhocLoc.value : '';
         const q = adhocSearch ? adhocSearch.value.trim().toLowerCase() : '';
-        return adhocDevicesData.filter(d => {
+        const list = adhocDevicesData.filter(d => {
             if (osVal && d.os !== osVal) return false;
             if (locVal && d.location !== locVal) return false;
             if (q && (String(d.hostname || '') + ' ' + String(d.display || '') + ' ' + String(d.os || '') + ' ' + String(d.location || '')).toLowerCase().indexOf(q) === -1) return false;
             return true;
         });
+        if (adhocSortKey) {
+            list.sort((a, b) => {
+                const av = adhocSortValue(a, adhocSortKey);
+                const bv = adhocSortValue(b, adhocSortKey);
+                const cmp = (typeof av === 'number' && typeof bv === 'number') ? (av - bv) : adhocCollator.compare(String(av), String(bv));
+                return cmp * adhocSortDir;
+            });
+        }
+        return list;
     }
     function renderAdhocList() {
         if (!adhocList) return;
@@ -368,37 +540,93 @@
             adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
         }
         if (!list.length) {
-            const empty = document.createElement('span');
-            empty.className = 'text-muted';
-            empty.textContent = 'No switches match the current OS / Location filter.';
-            adhocList.appendChild(empty);
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = 7;
+            td.className = 'text-muted';
+            td.textContent = 'No switches match the current OS / Location filter.';
+            tr.appendChild(td);
+            adhocList.appendChild(tr);
             return;
         }
+        const frag = document.createDocumentFragment();
         list.forEach(d => {
-            const lbl = document.createElement('label');
-            lbl.className = 'sem-member-chip';
-            lbl.style.cursor = 'pointer';
-            lbl.style.fontWeight = '500';
+            const tr = document.createElement('tr');
+            const tdPick = document.createElement('td');
+            tdPick.className = 'sem-device-pick-cell';
             const cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.checked = adhocSelected.has(Number(d.device_id));
             cb.value = String(d.device_id);
             cb.setAttribute('data-sem-adhoc-pick', String(d.device_id));
-            cb.style.marginRight = '5px';
-            cb.style.verticalAlign = 'middle';
+            cb.setAttribute('aria-label', 'Select ' + d.hostname);
             cb.addEventListener('change', () => {
                 if (cb.checked) adhocSelected.add(Number(d.device_id));
                 else adhocSelected.delete(Number(d.device_id));
                 if (adhocCount) adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
             });
-            lbl.appendChild(cb);
-            lbl.appendChild(document.createTextNode(d.hostname + ' (' + d.os + (d.location ? ' · ' + d.location : '') + ')' + (d.inMaintenance ? ' [maint]' : '')));
-            adhocList.appendChild(lbl);
+            tdPick.appendChild(cb);
+            const tdHost = document.createElement('td');
+            tdHost.className = 'sem-device-host';
+            tdHost.textContent = d.hostname;
+            if (d.display && d.display !== d.hostname) tdHost.title = d.display;
+            const tdVersion = document.createElement('td');
+            tdVersion.className = 'sem-device-version';
+            tdVersion.textContent = d.version || '—';
+            const tdUptime = document.createElement('td');
+            tdUptime.className = 'sem-device-uptime';
+            tdUptime.textContent = d.uptime || '—';
+            const tdOs = document.createElement('td');
+            tdOs.textContent = d.os || 'unknown';
+            const tdLoc = document.createElement('td');
+            tdLoc.className = 'sem-device-loc';
+            tdLoc.textContent = d.location || '—';
+            const tdMaint = document.createElement('td');
+            tdMaint.className = 'sem-device-maint';
+            if (d.inMaintenance) {
+                const badge = document.createElement('span');
+                badge.className = 'sem-badge sem-badge-warn';
+                badge.textContent = 'in maintenance';
+                tdMaint.appendChild(badge);
+            } else {
+                tdMaint.textContent = '—';
+            }
+            tr.appendChild(tdPick);
+            tr.appendChild(tdHost);
+            tr.appendChild(tdVersion);
+            tr.appendChild(tdUptime);
+            tr.appendChild(tdOs);
+            tr.appendChild(tdLoc);
+            tr.appendChild(tdMaint);
+            frag.appendChild(tr);
         });
+        adhocList.appendChild(frag);
     }
     if (adhocOs) adhocOs.addEventListener('change', renderAdhocList);
     if (adhocLoc) adhocLoc.addEventListener('change', renderAdhocList);
     if (adhocSearch) adhocSearch.addEventListener('input', renderAdhocList);
+    adhocSortHeaders.forEach(th => {
+        const toggleSort = () => {
+            const key = th.getAttribute('data-sem-adhoc-sort') || '';
+            if (!key) return;
+            if (adhocSortKey === key) {
+                adhocSortDir = adhocSortDir === 1 ? -1 : 1;
+            } else {
+                adhocSortKey = key;
+                adhocSortDir = 1;
+            }
+            updateAdhocSortHeaders();
+            renderAdhocList();
+        };
+        th.addEventListener('click', toggleSort);
+        th.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                toggleSort();
+            }
+        });
+    });
+    updateAdhocSortHeaders();
     if (adhocAllBtn) {
         adhocAllBtn.addEventListener('click', () => {
             filteredAdhocDevices().forEach(d => adhocSelected.add(Number(d.device_id)));
@@ -934,6 +1162,73 @@
         90: 'sem-ansi-gray'
     };
 
+    function semanticConsoleClass(token) {
+        const t = String(token || '').toLowerCase();
+        if (t === 'before') return 'sem-hl-before';
+        if (t === 'after') return 'sem-hl-after';
+        if (t === 'up') return 'sem-hl-up';
+        if (t === 'down') return 'sem-hl-down';
+        if (t === 'missing' || t === 'lost' || t === 'failed' || t === 'fail' || t === 'invalid' || t === 'poe lost') return 'sem-hl-bad';
+        if (t === 'new/changed' || t === 'new' || t === 'poe new') return 'sem-hl-change';
+        if (t === 'valid' || t === 'passed' || t === 'pass') return 'sem-hl-good';
+        return '';
+    }
+
+    function applySemanticConsoleColors(lineEl) {
+        if (!lineEl) return;
+        const fullText = lineEl.textContent || '';
+        if (fullText.indexOf('BEFORE VS. AFTER REPORT') !== -1) {
+            lineEl.classList.add('sem-console-title');
+        }
+        if (/^\s*-?\s*DIFF\s*-/.test(fullText)) {
+            lineEl.classList.add('sem-console-diff');
+        }
+        const prevLine = lineEl.previousElementSibling;
+        const prevWasResult = !!(prevLine && prevLine.classList && prevLine.classList.contains('sem-console-result-line'));
+        const isResultLine = /PRE-FLIGHT\s+(PASS|FAIL)\b/i.test(fullText)
+            || (prevWasResult && /^\s+\S/.test(fullText) && !/^\s*(ok:|changed:|failed=|TASK \[|PLAY RECAP)/.test(fullText));
+        if (isResultLine) {
+            lineEl.classList.add('sem-console-result-line');
+        }
+        const tokenRe = /\b(PoE Lost|PoE New|New\/Changed|Before|After|UP|DOWN|Missing|MISSING|Lost|LOST|Failed|FAILED|Fail|FAIL|Invalid|INVALID|Valid|VALID|Passed|PASSED|Pass|PASS)\b/g;
+        const walker = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT, null);
+        const textNodes = [];
+        let currentNode;
+        while ((currentNode = walker.nextNode())) {
+            textNodes.push(currentNode);
+        }
+        textNodes.forEach(textNode => {
+            const text = textNode.nodeValue || '';
+            tokenRe.lastIndex = 0;
+            if (!tokenRe.test(text)) return;
+            tokenRe.lastIndex = 0;
+            const frag = document.createDocumentFragment();
+            let last = 0;
+            let match;
+            while ((match = tokenRe.exec(text)) !== null) {
+                if (match.index > last) {
+                    frag.appendChild(document.createTextNode(text.slice(last, match.index)));
+                }
+                const cls = semanticConsoleClass(match[0]);
+                if (cls) {
+                    const span = document.createElement('span');
+                    span.className = cls;
+                    span.textContent = match[0];
+                    frag.appendChild(span);
+                } else {
+                    frag.appendChild(document.createTextNode(match[0]));
+                }
+                last = tokenRe.lastIndex;
+            }
+            if (last < text.length) {
+                frag.appendChild(document.createTextNode(text.slice(last)));
+            }
+            if (textNode.parentNode) {
+                textNode.parentNode.replaceChild(frag, textNode);
+            }
+        });
+    }
+
     function appendAnsiLine(container, rawText, highlight) {
         const div = document.createElement('div');
         div.className = 'sem-console-line' + (highlight ? ' is-match' : '');
@@ -974,6 +1269,7 @@
             }
         }
         container.appendChild(div);
+        applySemanticConsoleColors(div);
     }
 
     // Ansible PLAY RECAP parser (per-host ok/changed/unreachable/failed/skipped summary).
@@ -1230,9 +1526,20 @@
             updateTabTitle(taskId, task.status || 'unknown', lastTerminal);
             if (lastTerminal) {
                 stopPolling();
+                if (!finalDrainPending) {
+                    // Re-fetch once after the short server cache expires to pick up any
+                    // last output batch flushed just after the terminal status update.
+                    finalDrainPending = true;
+                    pollTimer = setTimeout(() => {
+                        if (activeTaskId !== null) fetchTaskLog(activeTaskId);
+                    }, 2600);
+                    return;
+                }
+                finalDrainPending = false;
                 refreshHistory();
                 maybeNotifyDone(taskId, task.status || 'finished', logTitle ? logTitle.textContent : '');
             } else {
+                finalDrainPending = false;
                 scheduleNextPoll();
             }
         } catch (err) {
@@ -1249,8 +1556,11 @@
         logCursor = 0;
         logTruncated = false;
         lastTerminal = false;
+        finalDrainPending = false;
         runStartedAt = Date.now();
         if (logPanel) logPanel.hidden = false;
+        if (reportsPanel) { reportsPanel.hidden = true; reportsPanel.textContent = ''; }
+        if (reportsBtn) reportsBtn.hidden = !(taskReportsUrlTpl && taskReportFileUrlTpl);
         if (recapPanel) { recapPanel.hidden = true; recapPanel.textContent = ''; }
         if (validationPanel) { validationPanel.hidden = true; validationPanel.textContent = ''; }
         if (validateBtn) { validateBtn.hidden = true; validateBtn.disabled = false; validateBtn.textContent = 'Validate after-state'; }
@@ -1268,11 +1578,159 @@
         });
     });
 
+    function formatReportBytes(bytes) {
+        const n = Number(bytes || 0);
+        if (n < 1024) return n + ' B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+        return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+    function reportKindLabel(kind) {
+        const k = String(kind || '');
+        if (k === 'report') return 'Report';
+        if (k === 'progress') return 'Progress log';
+        if (k === 'transcript') return 'CLI transcript';
+        if (k === 'baseline') return 'Baseline JSON';
+        return k || 'File';
+    }
+    function reportFileUrl(taskId, fileName, download) {
+        let url = taskReportFileUrlTpl.replace('999999', String(taskId));
+        url += '?file=' + encodeURIComponent(fileName);
+        if (download) url += '&download=1';
+        if (projectId) url += '&project=' + encodeURIComponent(String(projectId));
+        return url;
+    }
+    function renderTaskReports(taskId, data) {
+        if (!reportsPanel) return;
+        reportsPanel.textContent = '';
+        reportsPanel.hidden = false;
+        const box = document.createElement('div');
+        box.className = 'sem-members-box';
+        const head = document.createElement('div');
+        head.style.display = 'flex';
+        head.style.alignItems = 'center';
+        head.style.justifyContent = 'space-between';
+        head.style.gap = '8px';
+        const title = document.createElement('strong');
+        const files = Array.isArray(data.files) ? data.files : [];
+        title.textContent = 'Task #' + taskId + ' reports (' + files.length + ')';
+        head.appendChild(title);
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'btn btn-default btn-xs';
+        close.textContent = 'Close';
+        close.addEventListener('click', () => { reportsPanel.hidden = true; reportsPanel.textContent = ''; });
+        head.appendChild(close);
+        box.appendChild(head);
+        if (!files.length) {
+            const empty = document.createElement('div');
+            empty.className = 'text-muted';
+            empty.style.marginTop = '6px';
+            empty.textContent = 'No report files found for the devices in this task yet.';
+            box.appendChild(empty);
+            reportsPanel.appendChild(box);
+            return;
+        }
+        const wrap = document.createElement('div');
+        wrap.style.overflowX = 'auto';
+        const table = document.createElement('table');
+        table.className = 'sem-table';
+        const thead = document.createElement('thead');
+        const htr = document.createElement('tr');
+        ['Host', 'Type', 'File', 'Size', 'Modified', 'Actions'].forEach(label => {
+            const th = document.createElement('th');
+            th.textContent = label;
+            htr.appendChild(th);
+        });
+        thead.appendChild(htr);
+        table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        files.forEach(f => {
+            const tr = document.createElement('tr');
+            const tdHost = document.createElement('td');
+            tdHost.textContent = f.host || '—';
+            const tdKind = document.createElement('td');
+            tdKind.textContent = reportKindLabel(f.kind);
+            const tdFile = document.createElement('td');
+            const code = document.createElement('code');
+            code.style.fontSize = '11px';
+            code.textContent = f.name || '';
+            tdFile.appendChild(code);
+            const tdSize = document.createElement('td');
+            tdSize.textContent = formatReportBytes(f.size);
+            const tdTime = document.createElement('td');
+            tdTime.textContent = f.mtime ? new Date(Number(f.mtime) * 1000).toLocaleString() : '—';
+            const tdAct = document.createElement('td');
+            const view = document.createElement('a');
+            view.className = 'btn btn-default btn-xs';
+            view.target = '_blank';
+            view.rel = 'noopener noreferrer';
+            view.href = reportFileUrl(taskId, f.name || '', false);
+            view.textContent = 'View';
+            const dl = document.createElement('a');
+            dl.className = 'btn btn-default btn-xs';
+            dl.style.marginLeft = '4px';
+            dl.href = reportFileUrl(taskId, f.name || '', true);
+            dl.textContent = 'Download';
+            tdAct.appendChild(view);
+            tdAct.appendChild(dl);
+            tr.appendChild(tdHost); tr.appendChild(tdKind); tr.appendChild(tdFile);
+            tr.appendChild(tdSize); tr.appendChild(tdTime); tr.appendChild(tdAct);
+            tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        box.appendChild(wrap);
+        reportsPanel.appendChild(box);
+    }
+    async function loadTaskReports(taskId) {
+        if (!reportsPanel || !taskReportsUrlTpl || activeTaskId === null) return;
+        reportsPanel.hidden = false;
+        reportsPanel.textContent = '';
+        const loading = document.createElement('div');
+        loading.className = 'sem-members-box text-muted';
+        loading.textContent = 'Loading task reports…';
+        reportsPanel.appendChild(loading);
+        try {
+            const url = withProject(taskReportsUrlTpl.replace('999999', String(taskId)));
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                reportsPanel.textContent = '';
+                const err = document.createElement('div');
+                err.className = 'alert alert-warning';
+                err.style.margin = '0';
+                err.textContent = (data && data.error) ? data.error : 'Unable to load task reports.';
+                reportsPanel.appendChild(err);
+                return;
+            }
+            renderTaskReports(taskId, data);
+        } catch (e) {
+            reportsPanel.textContent = '';
+            const err = document.createElement('div');
+            err.className = 'alert alert-warning';
+            err.style.margin = '0';
+            err.textContent = 'Reports request error: ' + String(e);
+            reportsPanel.appendChild(err);
+        }
+    }
+    if (reportsBtn) {
+        reportsBtn.addEventListener('click', () => {
+            if (activeTaskId === null) return;
+            if (reportsPanel && !reportsPanel.hidden) {
+                reportsPanel.hidden = true;
+                reportsPanel.textContent = '';
+                return;
+            }
+            loadTaskReports(activeTaskId);
+        });
+    }
     if (closeBtn) {
         closeBtn.addEventListener('click', () => {
             stopPolling();
             activeTaskId = null;
             restoreTabTitle();
+            if (reportsPanel) { reportsPanel.hidden = true; reportsPanel.textContent = ''; }
+            if (reportsBtn) reportsBtn.hidden = true;
             if (logPanel) logPanel.hidden = true;
         });
     }
@@ -1575,18 +2033,86 @@
         });
     }
 
+    function confirmStopTaskDialog(taskId) {
+        return new Promise(resolve => {
+            if (!document.body || typeof document.body.appendChild !== 'function') {
+                resolve(false);
+                return;
+            }
+            const overlay = document.createElement('div');
+            overlay.className = 'sem-confirm-overlay';
+            overlay.setAttribute('role', 'dialog');
+            overlay.setAttribute('aria-modal', 'true');
+            overlay.setAttribute('aria-labelledby', 'sem-stop-confirm-title');
+
+            const dialog = document.createElement('div');
+            dialog.className = 'sem-confirm-dialog';
+
+            const title = document.createElement('h4');
+            title.id = 'sem-stop-confirm-title';
+            title.textContent = 'Stop task #' + taskId + '?';
+
+            const msg = document.createElement('p');
+            msg.textContent = 'This sends a stop request to Semaphore immediately. If a switch upgrade or reload is in progress, it may not complete cleanly. Are you sure you want to stop this task?';
+
+            const actions = document.createElement('div');
+            actions.className = 'sem-confirm-actions';
+
+            const cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.className = 'btn btn-default btn-sm';
+            cancel.textContent = 'Cancel';
+
+            const confirm = document.createElement('button');
+            confirm.type = 'button';
+            confirm.className = 'btn btn-danger btn-sm';
+            confirm.textContent = 'Yes, stop task';
+
+            function close(confirmed) {
+                document.removeEventListener('keydown', onKey);
+                if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                resolve(confirmed);
+            }
+            function onKey(ev) {
+                if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    close(false);
+                }
+            }
+
+            cancel.addEventListener('click', () => close(false));
+            confirm.addEventListener('click', () => close(true));
+            overlay.addEventListener('click', ev => {
+                if (ev.target === overlay) close(false);
+            });
+            document.addEventListener('keydown', onKey);
+
+            actions.appendChild(cancel);
+            actions.appendChild(confirm);
+            dialog.appendChild(title);
+            dialog.appendChild(msg);
+            dialog.appendChild(actions);
+            overlay.appendChild(dialog);
+            document.body.appendChild(overlay);
+            if (typeof cancel.focus === 'function') cancel.focus();
+        });
+    }
+
     if (stopBtn) {
         stopBtn.addEventListener('click', async () => {
-            if (activeTaskId === null) return;
+            if (activeTaskId === null || stopBtn.disabled) return;
+            const taskId = activeTaskId;
+            const confirmed = await confirmStopTaskDialog(taskId);
+            if (!confirmed) return;
             stopBtn.disabled = true;
             try {
-                const url = withProject(stopUrlTpl.replace('999999', String(activeTaskId)));
+                const url = withProject(stopUrlTpl.replace('999999', String(taskId)));
                 await fetch(url, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
                     body: JSON.stringify({ project_id: projectId })
                 });
-                fetchTaskLog(activeTaskId);
+                fetchTaskLog(taskId);
             } finally {
                 stopBtn.disabled = false;
             }
@@ -1612,35 +2138,66 @@
         if (submitBtn) submitBtn.disabled = true;
         root.querySelectorAll('[data-sem-quick-dry]').forEach(b => { b.disabled = true; });
         try {
-            const { res, data } = await semFetchJson(runUrl, {
-                method: 'POST',
-                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
-                body: JSON.stringify(payload)
-            });
-            if (!res.ok || !data.ok) {
-                if (data.preflight) renderPreflightReport(data.preflight);
-                if (formError) { formError.textContent = data.error || 'Failed to start Semaphore task.'; formError.hidden = false; }
+            let requestPayload = payload;
+            let maintenancePrompted = false;
+            while (true) {
+                const { res, data } = await semFetchJson(runUrl, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify(requestPayload)
+                });
+                if (!res.ok || !data.ok) {
+                    if (!maintenancePrompted && data.maintenance_required) {
+                        maintenancePrompted = true;
+                        const minutes = Number(data.suggested_maintenance_minutes || 60);
+                        const targetLabel = mode === 'device'
+                            ? (root.dataset.semTargetName || 'this switch')
+                            : 'the selected switch(es)';
+                        const promptText = 'LibreNMS maintenance is required for ' + targetLabel + '.\n\n'
+                            + 'Create a LibreNMS maintenance window automatically for ' + minutes + ' minutes and continue?\n\n'
+                            + 'OK = Yes, create maintenance and continue\nCancel = No, stop';
+                        const approved = (typeof window !== 'undefined' && typeof window.confirm === 'function')
+                            ? window.confirm(promptText)
+                            : false;
+                        if (!approved) {
+                            if (formError) {
+                                formError.textContent = 'Run stopped: no LibreNMS maintenance window was created for ' + targetLabel + '.';
+                                formError.hidden = false;
+                            }
+                            return;
+                        }
+                        const maintSelect = form ? form.querySelector('select[name="maintenance_minutes"]') : null;
+                        if (maintSelect && Array.from(maintSelect.options).some(opt => Number(opt.value) === minutes)) {
+                            maintSelect.value = String(minutes);
+                        }
+                        requestPayload = Object.assign({}, requestPayload, { maintenance_minutes: minutes });
+                        continue;
+                    }
+                    if (data.preflight) renderPreflightReport(data.preflight);
+                    if (formError) { formError.textContent = data.error || 'Failed to start Semaphore task.'; formError.hidden = false; }
+                    return;
+                }
+                if (confirmInput) confirmInput.value = '';
+                activeMaintScheduleId = Number(data.maintenance_schedule_id || 0);
+                if (formNotice) {
+                    const notes = [];
+                    if (Number(data.maintenance_minutes || 0) > 0 && activeMaintScheduleId > 0) {
+                        notes.push('LibreNMS Maintenance Mode scheduled for ' + data.maintenance_minutes + ' minutes (schedule #' + activeMaintScheduleId + ') — alerts silenced during execution.');
+                    }
+                    if (Array.isArray(data.excludedHosts) && data.excludedHosts.length > 0) {
+                        notes.push('Excluded ' + data.excludedHosts.length + ' switch(es) already in LibreNMS maintenance: ' + data.excludedHosts.join(', '));
+                    }
+                    if (notes.length > 0) {
+                        formNotice.textContent = notes.join(' ');
+                        formNotice.hidden = false;
+                    }
+                }
+                const t = data.task || {};
+                const tpl = templatesData.find(x => Number(x.id) === Number(requestPayload.template_id));
+                const tplName = tpl ? tpl.name : ('Template #' + requestPayload.template_id);
+                openLog(t.id, '#' + t.id + ' · ' + tplName);
                 return;
             }
-            if (confirmInput) confirmInput.value = '';
-            activeMaintScheduleId = Number(data.maintenance_schedule_id || 0);
-            if (formNotice) {
-                const notes = [];
-                if (Number(data.maintenance_minutes || 0) > 0 && activeMaintScheduleId > 0) {
-                    notes.push('LibreNMS Maintenance Mode scheduled for ' + data.maintenance_minutes + ' minutes (schedule #' + activeMaintScheduleId + ') — alerts silenced during execution.');
-                }
-                if (Array.isArray(data.excludedHosts) && data.excludedHosts.length > 0) {
-                    notes.push('Excluded ' + data.excludedHosts.length + ' switch(es) already in LibreNMS maintenance: ' + data.excludedHosts.join(', '));
-                }
-                if (notes.length > 0) {
-                    formNotice.textContent = notes.join(' ');
-                    formNotice.hidden = false;
-                }
-            }
-            const t = data.task || {};
-            const tpl = templatesData.find(x => Number(x.id) === Number(payload.template_id));
-            const tplName = tpl ? tpl.name : ('Template #' + payload.template_id);
-            openLog(t.id, '#' + t.id + ' · ' + tplName);
         } catch (err) {
             if (formError) { formError.textContent = 'Request error: ' + String(err); formError.hidden = false; }
         } finally {

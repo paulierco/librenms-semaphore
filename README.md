@@ -58,6 +58,7 @@ Available to read-write/admin users (toggleable via `SEMAPHORE_MANAGE_PROJECT` /
 - Built-in **Test connection & list projects** button that verifies connectivity, shows Semaphore/Ansible versions, and displays clickable project chips to fill in `SEMAPHORE_PROJECT_ID`.
 
 ### LibreNMS-Native Integrations
+- **Maintenance Prompt:** When a template requires maintenance and the target is not covered, the run form offers a yes/no prompt to create a LibreNMS maintenance window automatically and continue; choosing No stops without creating one.
 - **LibreNMS Scheduled Maintenance Sync & Exclusion:**
   - Displays live **In LibreNMS Maintenance** badges on the device Automation tab and `[maint]` tags on switch chips in the Group/Ad-hoc Runner.
   - Supports **Exclude in-maintenance** (`SEMAPHORE_EXCLUDE_IN_MAINTENANCE`, plus per-run checkbox) to skip switches already under maintenance, **Require maintenance window** (`SEMAPHORE_REQUIRE_MAINTENANCE`) for disruptive/upgrade jobs, and default **Auto-Maintenance Mode** (`SEMAPHORE_AUTO_MAINTENANCE_MINUTES` — `15m / 30m / 60m / 2h`, skipping already-covered switches).
@@ -162,6 +163,10 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES` | `false` | Allow admins to create unattended Semaphore cron schedules for disruptive/upgrade templates (blocked by default) |
 | `SEMAPHORE_SCHEDULE_TIMEZONE` | `UTC` | Timezone matching Semaphore's cron scheduler for next-run previews (e.g. `Europe/London`, `America/New_York`) |
 | `SEMAPHORE_MAX_LOG_LINES` | `5000` | Maximum console output lines retained/returned per task poll (clamped `100–50000`) |
+| `SEMAPHORE_REPORTS_URL` | Empty | Optional override for the runner Reports API base URL; when empty it is derived as `http://<SEMAPHORE_URL host>:<SEMAPHORE_REPORTS_PORT>` |
+| `SEMAPHORE_REPORTS_TOKEN` | Empty | Shared token for the runner Reports API (sent as `X-Reports-Token`) |
+| `SEMAPHORE_REPORTS_PORT` | `8767` | Port used when deriving the Reports API URL from the `SEMAPHORE_URL` hostname |
+| `SEMAPHORE_REPORTS_TIMEOUT_SECONDS` | `10` | HTTP timeout in seconds for runner report requests (clamped `2–30`) |
 | `SEMAPHORE_ALLOWED_GIT_REFS` | Empty | Optional comma-separated allowlist of permitted Git branch/tag patterns (e.g. `main,release/*,v*,sha` where `sha` allows 7–40 hex commit pinning; fails closed if malformed) |
 | `SEMAPHORE_PREFLIGHT_ENFORCE` | `false` | Hard-block job execution when Pre-flight checks report blockers (`Deployment blocked — resolve failed checks first.`) |
 | `SEMAPHORE_PREFLIGHT_SSH` | `false` | Include fast TCP port 22 SSH reachability probes in Pre-flight checks (batches up to 25 hosts) |

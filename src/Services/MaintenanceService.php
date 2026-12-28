@@ -93,12 +93,12 @@ final class MaintenanceService
 
             if ($state === self::STATE_UNKNOWN) {
                 $unknownTargets[] = $c['target'];
-                $eligible[] = [
+                $eligible[] = array_merge($c, [
                     'device_id' => $c['device_id'],
                     'target' => $c['target'],
                     'maintenance_state' => self::STATE_UNKNOWN,
                     'in_maintenance' => false,
-                ];
+                ]);
                 $uncoveredIds[] = $c['device_id'];
                 continue;
             }
@@ -108,12 +108,12 @@ final class MaintenanceService
                 continue;
             }
 
-            $eligible[] = [
+            $eligible[] = array_merge($c, [
                 'device_id' => $c['device_id'],
                 'target' => $c['target'],
                 'maintenance_state' => $state,
                 'in_maintenance' => $state === self::STATE_ACTIVE,
-            ];
+            ]);
             if ($state !== self::STATE_ACTIVE) {
                 $uncoveredIds[] = $c['device_id'];
             }

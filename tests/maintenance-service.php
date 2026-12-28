@@ -50,4 +50,15 @@ $alreadyCovered = MaintenanceService::evaluateTargets([
 assertMaint($alreadyCovered['blockedByRequire'] === false && $alreadyCovered['uncoveredIds'] === [],
     'evaluateTargets allows disruptive job when device is already in LibreNMS maintenance');
 
+// 6. Eligible targets keep device metadata (hostname/os/hardware) for template compatibility checks.
+$meta = MaintenanceService::evaluateTargets([
+    ['device_id' => 9, 'hostname' => 'sw9.lan', 'os' => 'aos6', 'hardware' => 'OS6350-P24', 'target' => 'sw9.lan', 'maintenance_state' => 'inactive'],
+], false, false, 0, false, false);
+assertMaint(
+    ($meta['eligible'][0]['hostname'] ?? '') === 'sw9.lan'
+    && ($meta['eligible'][0]['os'] ?? '') === 'aos6'
+    && ($meta['eligible'][0]['hardware'] ?? '') === 'OS6350-P24',
+    'evaluateTargets preserves hostname/os/hardware in eligible targets'
+);
+
 echo "All MaintenanceService v0.11.0 tests passed.\n";
