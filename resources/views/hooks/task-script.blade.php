@@ -227,6 +227,7 @@
     let logCursor = 0;
     let logTruncated = false;
     let lastTerminal = false;
+    let finalDrainPending = false;
     let runStartedAt = null;
     const MAX_CLIENT_LINES = 5000;
     const POLL_ACTIVE_MS = 2500;
@@ -1454,9 +1455,20 @@
             updateTabTitle(taskId, task.status || 'unknown', lastTerminal);
             if (lastTerminal) {
                 stopPolling();
+                if (!finalDrainPending) {
+                    // Re-fetch once after the short server cache expires to pick up any
+                    // last output batch flushed just after the terminal status update.
+                    finalDrainPending = true;
+                    pollTimer = setTimeout(() => {
+                        if (activeTaskId !== null) fetchTaskLog(activeTaskId);
+                    }, 2600);
+                    return;
+                }
+                finalDrainPending = false;
                 refreshHistory();
                 maybeNotifyDone(taskId, task.status || 'finished', logTitle ? logTitle.textContent : '');
             } else {
+                finalDrainPending = false;
                 scheduleNextPoll();
             }
         } catch (err) {
@@ -1473,6 +1485,7 @@
         logCursor = 0;
         logTruncated = false;
         lastTerminal = false;
+        finalDrainPending = false;
         runStartedAt = Date.now();
         if (logPanel) logPanel.hidden = false;
         if (recapPanel) { recapPanel.hidden = true; recapPanel.textContent = ''; }

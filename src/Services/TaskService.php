@@ -477,7 +477,9 @@ final class TaskService
             $terminal = SemaphorePolicy::isTerminalStatus((string) $task['status']);
 
             if (class_exists(Cache::class)) {
-                // Terminal tasks are immutable (buffer 120s); active tasks coalesce rapid polls for 2s.
+                // Keep the cache very short even for terminal tasks: Semaphore can expose a
+                // terminal status just before the last output batch is visible, and caching
+                // that partial snapshot would hide the final report for the whole TTL.
                 // Cap cached output lines to prevent Redis/DB cache bloat on very large Ansible runs (#21).
                 $maxCachedLines = max($cap * 2, 10000);
                 $cacheLines = count($rawOutput) > $maxCachedLines ? array_slice($rawOutput, -$maxCachedLines) : $rawOutput;
@@ -485,7 +487,7 @@ final class TaskService
                     'task' => $task,
                     'rawOutput' => $cacheLines,
                     'terminal' => $terminal,
-                ], $terminal ? 120 : 2);
+                ], 2);
             }
         }
 
