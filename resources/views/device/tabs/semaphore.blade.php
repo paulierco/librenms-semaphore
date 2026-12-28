@@ -522,7 +522,7 @@
                     <button type="button" class="btn btn-default" data-sem-status-filter="success">Success</button>
                     <button type="button" class="btn btn-default" data-sem-status-filter="failed">Failed</button>
                 </div>
-                <input type="search" class="form-control input-sm" data-sem-history-search aria-label="Filter jobs by template, limit, or message" placeholder="Filter jobs…" style="width:200px">
+                <input type="search" class="form-control input-sm" data-sem-history-search aria-label="Filter jobs" placeholder="Filter jobs…" style="width:200px">
             </div>
 
             @foreach(['device' => $deviceTasks, 'all' => $allTasks] as $tabKey => $rows)
