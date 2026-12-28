@@ -552,6 +552,7 @@
     function adhocSortValue(device, key) {
         if (key === 'uptime') return Number(device.uptime_seconds ?? -1);
         if (key === 'maintenance') return device.inMaintenance ? 0 : 1;
+        if (key === 'hardware') return String(device.hardware || '');
         if (key === 'version') return String(device.version || '');
         if (key === 'hostname') return String(device.hostname || '');
         if (key === 'location') return String(device.location || '');
@@ -593,7 +594,7 @@
         if (!list.length) {
             const tr = document.createElement('tr');
             const td = document.createElement('td');
-            td.colSpan = 7;
+            td.colSpan = 8;
             td.className = 'text-muted';
             td.textContent = 'No compatible switches match the selected template and OS / Location filter.';
             tr.appendChild(td);
@@ -627,6 +628,9 @@
             tdHost.className = 'sem-device-host';
             tdHost.textContent = d.hostname;
             if (d.display && d.display !== d.hostname) tdHost.title = d.display;
+            const tdModel = document.createElement('td');
+            tdModel.className = 'sem-device-model';
+            tdModel.textContent = d.hardware || '—';
             const tdVersion = document.createElement('td');
             tdVersion.className = 'sem-device-version';
             tdVersion.textContent = d.version || '—';
@@ -650,6 +654,7 @@
             }
             tr.appendChild(tdPick);
             tr.appendChild(tdHost);
+            tr.appendChild(tdModel);
             tr.appendChild(tdVersion);
             tr.appendChild(tdUptime);
             tr.appendChild(tdOs);
