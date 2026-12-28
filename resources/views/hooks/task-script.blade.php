@@ -505,33 +505,59 @@
             adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
         }
         if (!list.length) {
-            const empty = document.createElement('span');
-            empty.className = 'text-muted';
-            empty.textContent = 'No switches match the current OS / Location filter.';
-            adhocList.appendChild(empty);
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = 5;
+            td.className = 'text-muted';
+            td.textContent = 'No switches match the current OS / Location filter.';
+            tr.appendChild(td);
+            adhocList.appendChild(tr);
             return;
         }
+        const frag = document.createDocumentFragment();
         list.forEach(d => {
-            const lbl = document.createElement('label');
-            lbl.className = 'sem-member-chip';
-            lbl.style.cursor = 'pointer';
-            lbl.style.fontWeight = '500';
+            const tr = document.createElement('tr');
+            const tdPick = document.createElement('td');
+            tdPick.className = 'sem-device-pick-cell';
             const cb = document.createElement('input');
             cb.type = 'checkbox';
             cb.checked = adhocSelected.has(Number(d.device_id));
             cb.value = String(d.device_id);
             cb.setAttribute('data-sem-adhoc-pick', String(d.device_id));
-            cb.style.marginRight = '5px';
-            cb.style.verticalAlign = 'middle';
+            cb.setAttribute('aria-label', 'Select ' + d.hostname);
             cb.addEventListener('change', () => {
                 if (cb.checked) adhocSelected.add(Number(d.device_id));
                 else adhocSelected.delete(Number(d.device_id));
                 if (adhocCount) adhocCount.textContent = adhocSelected.size + ' selected · ' + list.length + ' shown';
             });
-            lbl.appendChild(cb);
-            lbl.appendChild(document.createTextNode(d.hostname + ' (' + d.os + (d.location ? ' · ' + d.location : '') + ')' + (d.inMaintenance ? ' [maint]' : '')));
-            adhocList.appendChild(lbl);
+            tdPick.appendChild(cb);
+            const tdHost = document.createElement('td');
+            tdHost.className = 'sem-device-host';
+            tdHost.textContent = d.hostname;
+            if (d.display && d.display !== d.hostname) tdHost.title = d.display;
+            const tdOs = document.createElement('td');
+            tdOs.textContent = d.os || 'unknown';
+            const tdLoc = document.createElement('td');
+            tdLoc.className = 'sem-device-loc';
+            tdLoc.textContent = d.location || '—';
+            const tdMaint = document.createElement('td');
+            tdMaint.className = 'sem-device-maint';
+            if (d.inMaintenance) {
+                const badge = document.createElement('span');
+                badge.className = 'sem-badge sem-badge-warn';
+                badge.textContent = 'in maintenance';
+                tdMaint.appendChild(badge);
+            } else {
+                tdMaint.textContent = '—';
+            }
+            tr.appendChild(tdPick);
+            tr.appendChild(tdHost);
+            tr.appendChild(tdOs);
+            tr.appendChild(tdLoc);
+            tr.appendChild(tdMaint);
+            frag.appendChild(tr);
         });
+        adhocList.appendChild(frag);
     }
     if (adhocOs) adhocOs.addEventListener('change', renderAdhocList);
     if (adhocLoc) adhocLoc.addEventListener('change', renderAdhocList);

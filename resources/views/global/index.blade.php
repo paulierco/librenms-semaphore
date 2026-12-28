@@ -115,6 +115,17 @@
         .sem-hl-good { color:#7ee787 !important; font-weight:700; }
         .sem-console-line.sem-console-title, .sem-console-line.sem-console-title span { color:#ffd166 !important; font-weight:700; }
         .sem-console-line.sem-console-diff, .sem-console-line.sem-console-diff span { color:#f2cc60 !important; }
+        .sem-device-table-wrap { margin-top:6px; max-height:340px; overflow:auto; border:1px solid var(--sem-border); border-radius:7px; background:var(--sem-card); }
+        .sem-device-table { width:100%; font-size:12px; border-collapse:collapse; margin:0; }
+        .sem-device-table thead th { position:sticky; top:0; z-index:1; background:var(--sem-card); padding:7px 10px; border-bottom:1px solid var(--sem-border); text-align:left; color:var(--sem-muted); font-size:11px; font-weight:600; white-space:nowrap; }
+        .sem-device-table tbody td { padding:6px 10px; border-bottom:1px solid var(--sem-rule); vertical-align:middle; text-align:left; background:transparent; }
+        .sem-device-table tbody tr:nth-child(even) td { background:var(--sem-stripe); }
+        .sem-device-table tbody tr:hover td { background:var(--sem-hover); }
+        .sem-device-table tbody tr:last-child td { border-bottom:0; }
+        .sem-device-table .sem-device-pick-cell { width:30px; text-align:center; padding-right:4px; }
+        .sem-device-table .sem-device-host { font-weight:600; color:var(--sem-ink); }
+        .sem-device-table .sem-device-loc { color:var(--sem-muted); }
+        .sem-device-table .sem-device-maint { white-space:nowrap; }
         .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
         .sem-tabs { display:flex; gap:6px; flex-wrap:wrap; }
         .sem-tabs button { padding:5px 11px; border-radius:6px; border:1px solid var(--sem-border); background:var(--sem-card); color:var(--sem-ink); font-size:12px; font-weight:600; cursor:pointer; }
@@ -294,7 +305,20 @@
                             <button type="button" class="btn btn-default btn-xs" data-sem-adhoc-canary>Pick 1 canary</button>
                             <span class="sem-sub" data-sem-adhoc-count style="margin-left:auto"></span>
                         </div>
-                        <div data-sem-adhoc-list style="max-height:190px;overflow:auto"></div>
+                        <div class="sem-device-table-wrap">
+                            <table class="sem-device-table" aria-label="Ad-hoc switch list">
+                                <thead>
+                                    <tr>
+                                        <th class="sem-device-pick-cell"><span class="sr-only">Select</span></th>
+                                        <th>Hostname</th>
+                                        <th>OS</th>
+                                        <th>Location</th>
+                                        <th>Maintenance</th>
+                                    </tr>
+                                </thead>
+                                <tbody data-sem-adhoc-list></tbody>
+                            </table>
+                        </div>
                     </div>
                     <div class="sem-confirm-box" data-sem-confirm-box hidden>
                         <strong>Safety confirmation:</strong> This template matches a disruptive/upgrade keyword. Type <code data-sem-confirm-target></code> to confirm (or enable <em>Dry run</em>):
