@@ -157,10 +157,10 @@
                             <div class="sem-empty-body">
                                 A template shows up here when:
                                 <ul>
-                                    <li>it exists in the selected Semaphore project,</li>
-                                    <li>it matches <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and</li>
-                                    <li><strong>Allow override limit</strong> (the Limit prompt) is enabled in its Semaphore settings.</li>
+                                    <li>it exists in the selected Semaphore project, and</li>
+                                    <li>it matches <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set).</li>
                                 </ul>
+                                To run it, also enable <strong>Allow override limit</strong> (the Limit prompt) in its Semaphore settings.
                             </div>
                             @if(!empty($canManage))<div class="sem-empty-action"><a href="{{ route('semaphore.settings') }}" class="btn btn-default btn-xs"><i class="fa fa-sliders"></i> Open Settings</a></div>@endif
                         </div>

@@ -1,0 +1,204 @@
+# Configuration reference
+
+Every setting can go in `/opt/librenms/.env`. The ones marked **UI** can also be changed under **Overview → Plugins → Semaphore Settings**.
+
+**Which value wins:**
+1. A value saved in the settings page.
+2. Otherwise, the `.env` value.
+3. Otherwise, the operational profile (if `SEMAPHORE_PROFILE` is set), then the built-in default.
+
+After editing `.env`, run `php artisan config:clear` if your config is cached. **Reset to .env defaults** on the settings page clears everything saved in the UI. The API token saved in the UI is stored encrypted and never shown again.
+
+Back to the [README](../README.md).
+
+---
+
+## Contents
+
+- [Connection](#connection)
+- [Display](#display)
+- [Templates and runs](#templates-and-runs)
+- [Safety](#safety)
+- [Maintenance windows](#maintenance-windows)
+- [Pre-flight checks](#pre-flight-checks)
+- [Approvals and change tickets](#approvals-and-change-tickets)
+- [Rolling deployments](#rolling-deployments)
+- [Ansible targeting and dynamic inventory](#dynamic-inventory)
+- [Managing Semaphore from LibreNMS](#managing-semaphore-from-librenms)
+- [Integrations](#integrations)
+- [Operational profiles](#operational-profiles)
+
+---
+
+## Connection
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_URL` | *(empty)* | ✓ | Semaphore base URL, e.g. `https://semaphore.example.net`. Must be HTTPS unless plain HTTP is allowed. |
+| `SEMAPHORE_TOKEN` | *(empty)* | ✓ | Semaphore API bearer token. |
+| `SEMAPHORE_PROJECT_ID` | `0` | ✓ | One project (`1`), several (`1,2,3`) with a switcher in the UI, or `auto` for every project the token can see. |
+| `SEMAPHORE_ALLOW_HTTP` | `false` | ✓ | Allow plain HTTP. The token is then sent unencrypted, so use this only on a trusted network. |
+| `SEMAPHORE_CA_BUNDLE` | *(empty)* | ✓ | Path to a PEM file with your internal CA, if Semaphore's certificate is signed by it. |
+| `SEMAPHORE_TIMEOUT_SECONDS` | `10` | ✓ | API timeout (2–30). |
+| `SEMAPHORE_TEMPLATE_CACHE_SECONDS` | `60` | ✓ | How long the template list is cached (0–600). |
+
+## Display
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_DEVICE_TAB` | `true` | ✓ | Show the **Automation** tab on device pages. |
+| `SEMAPHORE_OVERVIEW_PANEL` | `false` | ✓ | Show a small last-job card on the device Overview page. |
+| `SEMAPHORE_SHOW_LINK` | `true` | ✓ | Show links that open a task in Semaphore. |
+| `SEMAPHORE_MAX_LOG_LINES` | `5000` | ✓ | Console lines kept per task (100–50000). |
+| `SEMAPHORE_SCHEDULE_TIMEZONE` | `UTC` | ✓ | Timezone of Semaphore's scheduler, used for "next run" times. |
+
+## Templates and runs
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_ALLOWED_TEMPLATES` | *(empty = all)* | ✓ | Comma-separated template IDs that LibreNMS may show and run. |
+| `SEMAPHORE_MAX_GROUP_HOSTS` | `50` | ✓ | Maximum devices in one group run (1–200). |
+| `SEMAPHORE_ALLOWED_GIT_REFS` | *(empty = any)* | ✓ | Branches or tags users may pick, e.g. `main,release/*,v*`. Add `sha` to allow commit hashes. |
+| `SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES` | `false` | ✓ | Allow cron schedules for templates that need typed confirmation (upgrades, reboots…). |
+
+Template **policies** (risk level, supported OS/models, maximum parallel hosts, and required maintenance, backup or approval) are set per template on the settings page under *Template risk & compatibility policies*.
+
+## Safety
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_CONFIRM_KEYWORDS` | `upgrade,firmware,reboot,reload,reset,wipe,factory` | ✓ | Templates whose name contains one of these words need the hostname (or group name) typed before they run. |
+| `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES` | *(empty)* | ✓ | Template IDs you have reviewed as safe in `--check` mode. Only these skip the confirmation and maintenance guards during a dry run. |
+| `SEMAPHORE_READ_ONLY_MODE` | `false` | ✓ | Emergency switch: blocks every run, schedule, rollout and change. Viewing still works. |
+| `SEMAPHORE_REDACT_LOGS` | `true` | ✓ | Remove passwords, tokens and private keys from console output, downloads and report files. Best effort. |
+| `SEMAPHORE_RBAC_ENABLED` | `false` | ✓ | Turn on the automation roles (NOC / Engineer / Senior / Admin), assigned per user on the settings page. |
+| `SEMAPHORE_ALLOW_TEAM_TASK_CONTROL` | `false` | ✓ | Let an engineer stop or delete another engineer's job, if they have `update` on all of its devices. |
+| `SEMAPHORE_LOCK_TTL_SECONDS` | `1800` | | How long a device lock lasts before it must be renewed (60–7200). It's renewed while a job runs. |
+
+## Maintenance windows
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_AUTO_MAINTENANCE_MINUTES` | `0` | ✓ | Maintenance length pre-selected on run forms: `0` (off), `15`, `30`, `60` or `120`. |
+| `SEMAPHORE_REQUIRE_MAINTENANCE` | `false` | ✓ | Disruptive jobs need an active LibreNMS maintenance window (or one created for the run). If missing, the run form offers to create one. |
+| `SEMAPHORE_EXCLUDE_IN_MAINTENANCE` | `false` | ✓ | In group runs, skip devices already in maintenance by default. |
+
+## Pre-flight checks
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_PREFLIGHT_ENFORCE` | `false` | ✓ | Block the run when a pre-flight check fails. When off, failures are only shown. |
+| `SEMAPHORE_PREFLIGHT_SSH` | `false` | ✓ | Add a TCP 22 reachability check. |
+| `SEMAPHORE_PREFLIGHT_RULES` | *(empty = smart defaults)* | ✓ | Checks per template, e.g. `2:snmp,ssh,storage,alerts,maintenance,jobs; 5:snmp,jobs`. |
+| `SEMAPHORE_PREFLIGHT_MAX_POLL_AGE_MINUTES` | `15` | | The SNMP check fails if LibreNMS last polled the device longer ago than this. |
+| `SEMAPHORE_OXIDIZED_MAX_AGE_HOURS` | `24` | | The backup check fails if the last Oxidized backup is older than this. |
+
+## Approvals and change tickets
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_APPROVAL_TTL_HOURS` | `24` | | How long an approved request stays usable (1–168). Each approval is used once and is tied to the exact template, devices and options. |
+| `SEMAPHORE_ROLLOUT_APPROVAL_TTL_HOURS` | `168` | | Maximum lifetime of an approval claimed by a rolling deployment (1–720). |
+| `SEMAPHORE_SERVICENOW_REQUIRE_TICKET` | `false` | ✓ | High and critical templates need a change ticket number. If ServiceNow is configured, the ticket is also checked live; otherwise only its format is checked. |
+| `SEMAPHORE_SERVICENOW_TICKET_REGEX` | `/\ACHG[0-9]{6,10}\z/i` | | Format of a valid ticket number. |
+
+Which templates need approval, and how many approvers, is set by the template policy's risk level. Nobody can approve their own request.
+
+## Rolling deployments
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_BACKGROUND_ROLLOUTS` | `true` | | Advance rollouts in the background through the LibreNMS scheduler (`semaphore:rollout-tick`). |
+| `SEMAPHORE_REDUNDANT_PAIRS` | *(empty)* | | Device pairs that must never be in the same wave, e.g. `core01:core02,fw-east:fw-west`. |
+
+<a id="dynamic-inventory"></a>
+## Ansible targeting and dynamic inventory
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_TARGET_FIELD` | `hostname` | ✓ | What the plugin passes to `--limit`: the device `hostname` or its `ip`. Must match the names in your Ansible inventory. |
+| `SEMAPHORE_INVENTORY_ENABLED` | `false` | ✓ | Enable the JSON inventory endpoint at `/plugin/semaphore/inventory`. |
+
+**Using the dynamic inventory**
+
+1. Enable it (setting above).
+2. Create a LibreNMS API token for a read-only user who can see the devices you want in Ansible.
+3. Copy [`scripts/librenms_inventory.py`](../scripts/librenms_inventory.py) into your Ansible repository and make it executable.
+4. In Semaphore, add an inventory of type **File** pointing to the script, and set `LIBRENMS_URL` and `LIBRENMS_TOKEN` in the template's environment.
+
+Hosts get `ansible_host` and `ansible_network_os`, and are grouped as `os_<os>` and `group_<device group>`.
+
+If you'd rather not run a script, **Project info → Sync from LibreNMS** writes the same data into a static Semaphore inventory.
+
+## Managing Semaphore from LibreNMS
+
+Both settings are off by default and only affect admins (`plugin.admin`).
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_MANAGE_PROJECT` | `false` | ✓ | Create, edit and delete templates, views, repositories, inventories, variable groups, keys, integrations and runners. Also project backup and restore. |
+| `SEMAPHORE_MANAGE_USERS` | `false` | ✓ | Create and delete Semaphore users and API tokens. This makes LibreNMS admins Semaphore admins; leave it off unless you need it. |
+
+## Integrations
+
+### Oxidized
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_OXIDIZED_URL` | *(empty)* | | Oxidized REST URL. If empty, LibreNMS's own `oxidized.url` is used when Oxidized is enabled there. |
+| `SEMAPHORE_OXIDIZED_AUTO_BACKUP` | `false` | | Request an Oxidized backup before and after every real (non-dry-run) job. |
+
+### ServiceNow
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_SERVICENOW_URL` | *(empty)* | ✓ | Instance URL. Enables live ticket checks and work notes. |
+| `SEMAPHORE_SERVICENOW_TOKEN` | *(empty)* | | API bearer token. |
+
+Ticket enforcement itself is under [Approvals and change tickets](#approvals-and-change-tickets).
+
+### Nautobot
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_NAUTOBOT_URL` | *(empty)* | | Nautobot base URL, for role, site and intended-config details. |
+| `SEMAPHORE_NAUTOBOT_TOKEN` | *(empty)* | | API token. |
+
+### Runner reports
+
+Shows per-switch report and log files in the console. This needs a separate read-only reports service running on the Semaphore runner. That service is **not part of this repository**.
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_REPORTS_TOKEN` | *(empty)* | | Shared token for the reports service. The feature is off while this is empty. |
+| `SEMAPHORE_REPORTS_URL` | *(empty)* | | Reports service URL. If empty, it uses the scheme and host of `SEMAPHORE_URL` with the port below. |
+| `SEMAPHORE_REPORTS_PORT` | `8767` | | Port used when the URL is derived. |
+| `SEMAPHORE_REPORTS_TIMEOUT_SECONDS` | `10` | | Timeout (2–30). |
+| `SEMAPHORE_REPORTS_MAX_BYTES` | `5242880` | | Largest file the plugin will fetch (64 KiB – 25 MiB). |
+
+### Alert templates
+
+To link LibreNMS alert notifications to the device's Automation tab, add this to an alert template:
+
+```blade
+@includeIf('semaphore::alerts.device-action', ['alert' => $alert, 'html' => true])
+```
+
+## Operational profiles
+
+`SEMAPHORE_PROFILE` applies a preset of safety settings. Values saved on the settings page still override it.
+
+| Profile | In short |
+|---|---|
+| `custom` *(default)* | No preset; plain defaults. |
+| `development` | Guards off, redaction on. |
+| `read_only_diagnostics` | Read-only mode on; project and user management off. |
+| `standard_production` | Pre-flight enforced, maintenance required, Oxidized backups, background rollouts. |
+| `critical_infrastructure` | As standard, plus SSH pre-flight, RBAC, ServiceNow tickets, no team task control. |
+| `ot_production` | As critical, plus skip devices in maintenance, 30-minute auto-maintenance, stricter freshness limits, max 25 hosts per group run. |
+
+## Not currently used
+
+| Setting | Default | Note |
+|---|---|---|
+| `SEMAPHORE_EXPERIMENTAL_MODULES` | `false` | Defined in `config/semaphore.php`, but nothing reads it yet. Changing it has no effect. |
