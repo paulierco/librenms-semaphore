@@ -6,19 +6,7 @@
     $isEmbedded = !empty($embedded);
 @endphp
 <div class="sem-settings-wrap" data-sem-settings-root data-sem-test-url="{{ route('semaphore.settings.test') }}" data-sem-csrf="{{ csrf_token() }}">
-    <style>
-        .sem-settings-wrap { --sem-border:#e5eaf2; --sem-card:#fff; --sem-muted:#68758a; --sem-ink:#1f2d42; --sem-stripe:#f6f8fb; color:var(--sem-ink); }
-        .dark .sem-settings-wrap { --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#9aa3ad; --sem-ink:#d6d9dd; --sem-stripe:#353a41; }
-        .sem-set-card { border:1px solid var(--sem-border); background:var(--sem-card); border-radius:9px; padding:16px 18px; margin-bottom:14px; }
-        .sem-set-section { border:1px solid var(--sem-border); background:var(--sem-stripe); border-radius:7px; padding:12px 14px; margin-bottom:12px; }
-        .sem-set-section h4 { margin:0 0 10px; font-size:13px; font-weight:650; }
-        .sem-set-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px 16px; align-items:start; }
-        .sem-set-sub { color:var(--sem-muted); font-size:11px; margin-top:3px; line-height:1.4; }
-        .sem-set-check { display:block; position:relative; padding-left:22px; font-size:12px; font-weight:normal; line-height:1.45; margin:6px 0; cursor:pointer; }
-        .sem-set-check > input[type="checkbox"] { position:absolute; left:0; top:3px; margin:0; }
-        .sem-set-checks-grid { grid-column:1 / -1; display:grid; grid-template-columns:1fr; gap:2px; padding-top:4px; }
-        .sem-settings-wrap label > code { color:var(--sem-muted); background:rgba(127,127,127,.10); font-size:10px; font-weight:500; padding:1px 4px; border-radius:3px; }
-    </style>
+@include('semaphore::hooks.styles')
 
     <div class="sem-set-card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
