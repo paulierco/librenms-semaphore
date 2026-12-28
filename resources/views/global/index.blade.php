@@ -154,7 +154,7 @@
     <div class="sem-card">
         <div class="sem-head">
             <div>
-                <h3>Semaphore Automation</h3>
+                <h3 style="margin:0"><a href="{{ route('semaphore.global', $activeProjectId > 0 ? ['project' => $activeProjectId] : []) }}" onclick="window.location.reload(); return false;" title="Reload Semaphore Automation" style="color:inherit;text-decoration:none">Semaphore Automation</a></h3>
                 <div class="sem-sub">
                     Run allowlisted Ansible playbooks across LibreNMS Device Groups (up to {{ $maxGroupHosts }} hosts per batch)
                     @if($inventoryEnabled && !empty($canManage)) · Dynamic inventory feed enabled at <code>/plugin/semaphore/inventory</code> @endif

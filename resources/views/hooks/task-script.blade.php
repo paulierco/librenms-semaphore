@@ -224,6 +224,11 @@
             if (consoleIsFullscreen()) setConsoleFullscreen(false);
         });
     }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pageshow', (ev) => {
+            if (ev && ev.persisted) window.location.reload();
+        });
+    }
 
     let activeTaskId = null;
     let pollTimer = null;

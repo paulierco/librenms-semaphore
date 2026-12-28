@@ -165,7 +165,7 @@ final class SemaphoreGlobalController
             $error = ErrorSanitizer::capture($e, 'Unable to reach Semaphore API.', ['view' => 'SemaphoreGlobalController'])['message'];
         }
 
-        return view('semaphore::global.index', [
+        return response()->view('semaphore::global.index', [
             'canRun' => $canRun,
             'canManage' => $canManage,
             'canManageUsers' => $canManageUsers,
@@ -204,6 +204,8 @@ final class SemaphoreGlobalController
             'apiReachable' => $error === null,
             'maxGroupHosts' => max(1, min(200, (int) config('semaphore.max_group_hosts', 50))),
             'inventoryEnabled' => (bool) config('semaphore.inventory_enabled', false),
-        ]);
+        ])->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->header('Pragma', 'no-cache')
+            ->header('Expires', '0');
     }
 }
