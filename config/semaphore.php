@@ -25,6 +25,10 @@ return [
     'confirm_keywords' => (string) env('SEMAPHORE_CONFIRM_KEYWORDS', 'upgrade,firmware,reboot,reload,reset,wipe,factory'),
     // Maximum number of hosts allowed in a single LibreNMS Device Group batch run (clamped 1-200).
     'max_group_hosts' => (int) env('SEMAPHORE_MAX_GROUP_HOSTS', 50),
+    // Read-only runner reports API (serves per-switch report/log/baseline files to the task console).
+    'reports_api_url' => rtrim((string) env('SEMAPHORE_REPORTS_URL', ''), '/'),
+    'reports_api_token' => (string) env('SEMAPHORE_REPORTS_TOKEN', ''),
+    'reports_api_timeout_seconds' => (int) env('SEMAPHORE_REPORTS_TIMEOUT_SECONDS', 10),
     // Optional direct link to Semaphore UI in task rows (requires browser reachability).
     'show_direct_link' => (bool) env('SEMAPHORE_SHOW_LINK', true),
     // Opt-in Sanctum-authenticated dynamic Ansible inventory endpoint (/plugin/semaphore/inventory).

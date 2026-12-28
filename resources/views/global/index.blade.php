@@ -25,6 +25,8 @@
      data-sem-history-url="{{ route('semaphore.history') }}"
      data-sem-task-url-template="{{ route('semaphore.tasks.show', ['task' => 999999]) }}"
      data-sem-download-url-template="{{ route('semaphore.tasks.download', ['task' => 999999]) }}"
+     data-sem-task-reports-url-template="{{ route('semaphore.tasks.reports', ['task' => 999999]) }}"
+     data-sem-task-report-file-url-template="{{ route('semaphore.tasks.report_file', ['task' => 999999]) }}"
      data-sem-stop-url-template="{{ route('semaphore.tasks.stop', ['task' => 999999]) }}"
      data-sem-task-delete-url-template="{{ route('semaphore.tasks.destroy', ['task' => 999999]) }}"
      data-sem-tpl-stop-all-url-template="{{ route('semaphore.templates.stop_all', ['template' => 999999]) }}"
@@ -366,12 +368,14 @@
                 <button type="button" class="btn btn-default btn-xs" data-sem-console-fullscreen title="Toggle full-screen console" aria-pressed="false"><i class="fa fa-expand"></i> Full screen</button>
                 <button type="button" class="btn btn-default btn-xs" data-sem-copy-log>Copy log</button>
                 <a href="#" class="btn btn-default btn-xs" data-sem-download-log hidden><i class="fa fa-download"></i> Download .log</a>
+                <button type="button" class="btn btn-default btn-xs" data-sem-reports-btn hidden title="View per-switch report files, logs, transcripts and baselines from the runner"><i class="fa fa-folder-open"></i> Reports</button>
                 <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs" data-sem-external hidden>Open in Semaphore</a>
                 <button type="button" class="btn btn-default btn-xs" data-sem-close-log>Close</button>
             </div>
         </div>
         <div data-sem-recap-panel hidden style="margin-top:10px"></div>
         <div data-sem-validation-panel hidden style="margin-top:10px"></div>
+        <div data-sem-reports-panel hidden style="margin-top:10px"></div>
         <div class="sem-console-tools">
             <input type="search" class="form-control input-sm" data-sem-log-search placeholder="Search in console output…" aria-label="Search console output" style="width:230px">
             <span class="sem-sub" data-sem-log-matches></span>

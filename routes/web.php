@@ -15,6 +15,7 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePlanController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePolicyController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreRolloutController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreReportController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreSettingsController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
 
@@ -204,6 +205,14 @@ Route::middleware(['web', 'auth'])->group(function (): void {
     Route::get('/plugin/semaphore/tasks/{task}/download', [SemaphoreTaskController::class, 'download'])
         ->whereNumber('task')
         ->name('semaphore.tasks.download');
+
+    Route::get('/plugin/semaphore/tasks/{task}/reports', [SemaphoreReportController::class, 'reports'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.reports');
+
+    Route::get('/plugin/semaphore/tasks/{task}/reports/file', [SemaphoreReportController::class, 'file'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.report_file');
 
     Route::post('/plugin/semaphore/tasks/{task}/stop', [SemaphoreTaskController::class, 'stop'])
         ->whereNumber('task')

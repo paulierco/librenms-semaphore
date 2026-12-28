@@ -94,6 +94,10 @@
     let activeMaintScheduleId = 0;
     const copyBtn = root.querySelector('[data-sem-copy-log]');
     const downloadLink = root.querySelector('[data-sem-download-log]');
+    const reportsBtn = root.querySelector('[data-sem-reports-btn]');
+    const reportsPanel = root.querySelector('[data-sem-reports-panel]');
+    const taskReportsUrlTpl = root.dataset.semTaskReportsUrlTemplate || '';
+    const taskReportFileUrlTpl = root.dataset.semTaskReportFileUrlTemplate || '';
     const extLink = root.querySelector('[data-sem-external]');
     const closeBtn = root.querySelector('[data-sem-close-log]');
 
@@ -1555,6 +1559,8 @@
         finalDrainPending = false;
         runStartedAt = Date.now();
         if (logPanel) logPanel.hidden = false;
+        if (reportsPanel) { reportsPanel.hidden = true; reportsPanel.textContent = ''; }
+        if (reportsBtn) reportsBtn.hidden = !(taskReportsUrlTpl && taskReportFileUrlTpl);
         if (recapPanel) { recapPanel.hidden = true; recapPanel.textContent = ''; }
         if (validationPanel) { validationPanel.hidden = true; validationPanel.textContent = ''; }
         if (validateBtn) { validateBtn.hidden = true; validateBtn.disabled = false; validateBtn.textContent = 'Validate after-state'; }
@@ -1572,11 +1578,159 @@
         });
     });
 
+    function formatReportBytes(bytes) {
+        const n = Number(bytes || 0);
+        if (n < 1024) return n + ' B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+        return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+    function reportKindLabel(kind) {
+        const k = String(kind || '');
+        if (k === 'report') return 'Report';
+        if (k === 'progress') return 'Progress log';
+        if (k === 'transcript') return 'CLI transcript';
+        if (k === 'baseline') return 'Baseline JSON';
+        return k || 'File';
+    }
+    function reportFileUrl(taskId, fileName, download) {
+        let url = taskReportFileUrlTpl.replace('999999', String(taskId));
+        url += '?file=' + encodeURIComponent(fileName);
+        if (download) url += '&download=1';
+        if (projectId) url += '&project=' + encodeURIComponent(String(projectId));
+        return url;
+    }
+    function renderTaskReports(taskId, data) {
+        if (!reportsPanel) return;
+        reportsPanel.textContent = '';
+        reportsPanel.hidden = false;
+        const box = document.createElement('div');
+        box.className = 'sem-members-box';
+        const head = document.createElement('div');
+        head.style.display = 'flex';
+        head.style.alignItems = 'center';
+        head.style.justifyContent = 'space-between';
+        head.style.gap = '8px';
+        const title = document.createElement('strong');
+        const files = Array.isArray(data.files) ? data.files : [];
+        title.textContent = 'Task #' + taskId + ' reports (' + files.length + ')';
+        head.appendChild(title);
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'btn btn-default btn-xs';
+        close.textContent = 'Close';
+        close.addEventListener('click', () => { reportsPanel.hidden = true; reportsPanel.textContent = ''; });
+        head.appendChild(close);
+        box.appendChild(head);
+        if (!files.length) {
+            const empty = document.createElement('div');
+            empty.className = 'text-muted';
+            empty.style.marginTop = '6px';
+            empty.textContent = 'No report files found for the devices in this task yet.';
+            box.appendChild(empty);
+            reportsPanel.appendChild(box);
+            return;
+        }
+        const wrap = document.createElement('div');
+        wrap.style.overflowX = 'auto';
+        const table = document.createElement('table');
+        table.className = 'sem-table';
+        const thead = document.createElement('thead');
+        const htr = document.createElement('tr');
+        ['Host', 'Type', 'File', 'Size', 'Modified', 'Actions'].forEach(label => {
+            const th = document.createElement('th');
+            th.textContent = label;
+            htr.appendChild(th);
+        });
+        thead.appendChild(htr);
+        table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        files.forEach(f => {
+            const tr = document.createElement('tr');
+            const tdHost = document.createElement('td');
+            tdHost.textContent = f.host || '—';
+            const tdKind = document.createElement('td');
+            tdKind.textContent = reportKindLabel(f.kind);
+            const tdFile = document.createElement('td');
+            const code = document.createElement('code');
+            code.style.fontSize = '11px';
+            code.textContent = f.name || '';
+            tdFile.appendChild(code);
+            const tdSize = document.createElement('td');
+            tdSize.textContent = formatReportBytes(f.size);
+            const tdTime = document.createElement('td');
+            tdTime.textContent = f.mtime ? new Date(Number(f.mtime) * 1000).toLocaleString() : '—';
+            const tdAct = document.createElement('td');
+            const view = document.createElement('a');
+            view.className = 'btn btn-default btn-xs';
+            view.target = '_blank';
+            view.rel = 'noopener noreferrer';
+            view.href = reportFileUrl(taskId, f.name || '', false);
+            view.textContent = 'View';
+            const dl = document.createElement('a');
+            dl.className = 'btn btn-default btn-xs';
+            dl.style.marginLeft = '4px';
+            dl.href = reportFileUrl(taskId, f.name || '', true);
+            dl.textContent = 'Download';
+            tdAct.appendChild(view);
+            tdAct.appendChild(dl);
+            tr.appendChild(tdHost); tr.appendChild(tdKind); tr.appendChild(tdFile);
+            tr.appendChild(tdSize); tr.appendChild(tdTime); tr.appendChild(tdAct);
+            tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        box.appendChild(wrap);
+        reportsPanel.appendChild(box);
+    }
+    async function loadTaskReports(taskId) {
+        if (!reportsPanel || !taskReportsUrlTpl || activeTaskId === null) return;
+        reportsPanel.hidden = false;
+        reportsPanel.textContent = '';
+        const loading = document.createElement('div');
+        loading.className = 'sem-members-box text-muted';
+        loading.textContent = 'Loading task reports…';
+        reportsPanel.appendChild(loading);
+        try {
+            const url = withProject(taskReportsUrlTpl.replace('999999', String(taskId)));
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                reportsPanel.textContent = '';
+                const err = document.createElement('div');
+                err.className = 'alert alert-warning';
+                err.style.margin = '0';
+                err.textContent = (data && data.error) ? data.error : 'Unable to load task reports.';
+                reportsPanel.appendChild(err);
+                return;
+            }
+            renderTaskReports(taskId, data);
+        } catch (e) {
+            reportsPanel.textContent = '';
+            const err = document.createElement('div');
+            err.className = 'alert alert-warning';
+            err.style.margin = '0';
+            err.textContent = 'Reports request error: ' + String(e);
+            reportsPanel.appendChild(err);
+        }
+    }
+    if (reportsBtn) {
+        reportsBtn.addEventListener('click', () => {
+            if (activeTaskId === null) return;
+            if (reportsPanel && !reportsPanel.hidden) {
+                reportsPanel.hidden = true;
+                reportsPanel.textContent = '';
+                return;
+            }
+            loadTaskReports(activeTaskId);
+        });
+    }
     if (closeBtn) {
         closeBtn.addEventListener('click', () => {
             stopPolling();
             activeTaskId = null;
             restoreTabTitle();
+            if (reportsPanel) { reportsPanel.hidden = true; reportsPanel.textContent = ''; }
+            if (reportsBtn) reportsBtn.hidden = true;
             if (logPanel) logPanel.hidden = true;
         });
     }
