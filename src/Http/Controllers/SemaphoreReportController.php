@@ -28,6 +28,13 @@ class SemaphoreReportController
     private function apiConfig(): ?array
     {
         $url = rtrim(trim((string) config('semaphore.reports_api_url', '')), '/');
+        if ($url === '') {
+            $host = parse_url(trim((string) config('semaphore.url', '')), PHP_URL_HOST);
+            if (is_string($host) && $host !== '') {
+                $port = max(1, min(65535, (int) config('semaphore.reports_api_port', 8767)));
+                $url = 'http://'.$host.':'.$port;
+            }
+        }
         $token = trim((string) config('semaphore.reports_api_token', ''));
         if ($url === '' || $token === '') {
             return null;
