@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.1
+
+### UI Refresh & Shared Stylesheet Consolidation (PR #37)
+- **Unified Shared Stylesheet:** Replaced duplicated inline `<style>` blocks across `device/tabs/semaphore.blade.php`, `global/index.blade.php`, `settings-panel.blade.php`, and the unused `shared-styles.blade.php` with a single design-token stylesheet partial (`resources/views/hooks/styles.blade.php`).
+- **Refreshed Components:** Updated the device Automation tab, global Automation page, and `kpi-strip.blade.php` to use the unified design tokens and refreshed UI components.
+- **Tests:** Updated `tests/p3-hardening.php` to assert styles against `resources/views/hooks/styles.blade.php`.
+
 ## v1.1.0
 
 ### Security Hardening, Rollout-Bound Approvals, Hardened Reports Client, Real SQLite E2E Tests, CI PHPUnit/PHPStan & Modular Frontend JS
