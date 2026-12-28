@@ -55,13 +55,13 @@
     <div class="sem-card">
         <div class="sem-head">
             <div>
-                <h3 style="margin:0"><a href="{{ route('semaphore.global', $activeProjectId > 0 ? ['project' => $activeProjectId] : []) }}" onclick="window.location.reload(); return false;" title="Reload Semaphore Automation" style="color:inherit;text-decoration:none">Semaphore Automation</a></h3>
+                <h3><i class="fa fa-cogs sem-head-icon" aria-hidden="true"></i><a href="{{ route('semaphore.global', $activeProjectId > 0 ? ['project' => $activeProjectId] : []) }}" onclick="window.location.reload(); return false;" title="Reload Semaphore Automation" style="color:inherit;text-decoration:none">Semaphore Automation</a></h3>
                 <div class="sem-sub">
                     Run allowlisted Ansible playbooks across LibreNMS Device Groups (up to {{ $maxGroupHosts }} hosts per batch)
                     @if($inventoryEnabled && !empty($canManage)) · Dynamic inventory feed enabled at <code>/plugin/semaphore/inventory</code> @endif
                 </div>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="sem-head-actions">
                 @if(count($projects) > 1)
                     <form method="GET" action="{{ route('semaphore.global') }}" class="form-inline" style="display:inline-flex;align-items:center;gap:6px">
                         <label for="sem-project-select" class="sr-only">Semaphore project</label>
@@ -77,25 +77,27 @@
                         $lhSt = (string) ($lockHealth['status'] ?? 'ok');
                         $lhCls = $lhSt === 'ok' ? 'sem-pill-ok' : ($lhSt === 'degraded' ? 'sem-badge sem-badge-warn' : 'sem-pill-err');
                     @endphp
-                    <span class="{{ $lhCls }}" title="{{ $lockHealth['detail'] ?? '' }}">● Locks: {{ $lockHealth['backend'] ?? 'cache' }}</span>
+                    <span class="{{ $lhCls }}" title="{{ $lockHealth['detail'] ?? '' }}"><span class="sem-dot" aria-hidden="true"></span>Locks: {{ $lockHealth['backend'] ?? 'cache' }}</span>
                 @endif
                 @if((bool) config('semaphore.read_only_mode', false))
                     <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_READ_ONLY_MODE is enabled — playbook triggers and mutations are blocked">⚠ Read-Only Mode</span>
                 @endif
                 @if($apiReachable)
-                    <span class="sem-pill-ok">● Semaphore API reachable</span>
+                    <span class="sem-pill-ok"><span class="sem-dot" aria-hidden="true"></span>Semaphore API reachable</span>
                 @else
-                    <span class="sem-pill-err">● Semaphore API unavailable</span>
+                    <span class="sem-pill-err"><span class="sem-dot" aria-hidden="true"></span>Semaphore API unavailable</span>
                 @endif
             </div>
         </div>
 
-        @if($apiReachable)
+        @if($apiReachable && (int) (($stats ?? [])['total'] ?? 0) > 0)
             @include('semaphore::hooks.kpi-strip', ['stats' => $stats ?? []])
+        @elseif($apiReachable)
+            <div class="sem-kpi-empty" data-sem-kpi-empty><i class="fa fa-history" aria-hidden="true"></i> No runs yet in this project · {{ (int) (($stats ?? [])['activeSchedules'] ?? 0) }} active of {{ (int) (($stats ?? [])['totalSchedules'] ?? 0) }} schedules</div>
         @endif
         @if(($runningCount ?? 0) > 0)
-            <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
-                <i class="fa fa-spinner fa-spin"></i> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> in this project.
+            <div class="sem-banner sem-banner-run" data-sem-running-banner role="status">
+                <span class="sem-dot is-live" aria-hidden="true"></span> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> in this project.
             </div>
         @endif
         @if(!empty($warnings))
@@ -112,12 +114,28 @@
             <div class="alert alert-warning" style="margin-bottom:0">{{ $error }}</div>
         @elseif($canRun)
             @if(count($groups) === 0 && count($adhocDevices ?? []) === 0)
-                <div class="alert alert-info" style="margin-bottom:0">No LibreNMS Device Groups or authorized devices are accessible to your account.</div>
+                <div class="sem-empty">
+                    <div class="sem-empty-icon"><i class="fa fa-sitemap" aria-hidden="true"></i></div>
+                    <div>
+                        <div class="sem-empty-title">No device groups or devices available</div>
+                        <div class="sem-empty-body">No LibreNMS Device Groups or authorized devices are accessible to your account.</div>
+                    </div>
+                </div>
             @elseif(count($templates) === 0)
-                <div class="alert alert-info" style="margin-bottom:0">
-                    <strong>No usable Semaphore templates in this project.</strong>
-                    Check that templates exist in Semaphore, match <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and have <strong>Allow override limit</strong> (Limit prompt) enabled in Semaphore's template settings.
-                    @if(!empty($canManage)) <a href="{{ route('semaphore.settings') }}" style="margin-left:6px">Open Settings →</a> @endif
+                <div class="sem-empty">
+                    <div class="sem-empty-icon"><i class="fa fa-file-code-o" aria-hidden="true"></i></div>
+                    <div>
+                        <div class="sem-empty-title">No usable Semaphore templates in this project</div>
+                        <div class="sem-empty-body">
+                            A template shows up here when:
+                            <ul>
+                                <li>it exists in the selected Semaphore project,</li>
+                                <li>it matches <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and</li>
+                                <li><strong>Allow override limit</strong> (the Limit prompt) is enabled in its Semaphore settings.</li>
+                            </ul>
+                        </div>
+                        @if(!empty($canManage))<div class="sem-empty-action"><a href="{{ route('semaphore.settings') }}" class="btn btn-default btn-xs"><i class="fa fa-sliders"></i> Open Settings</a></div>@endif
+                    </div>
                 </div>
             @else
                 <div class="sem-tabs" style="margin-bottom:10px" role="group" aria-label="Target selection mode">

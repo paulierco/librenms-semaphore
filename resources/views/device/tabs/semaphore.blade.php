@@ -92,14 +92,15 @@
         <div class="sem-card">
             <div class="sem-head">
                 <div>
-                    <h3>Semaphore Automation — {{ $device->hostname }}</h3>
-                    <div class="sem-sub">
-                        Ansible target: <code>{{ $targetHost ?? 'unavailable' }}</code>
-                        @if($deviceOs !== '') · OS: <code>{{ $deviceOs }}</code> @endif
-                        @if(!$canRun) · Read-only access (history &amp; logs only) @endif
+                    <h3><i class="fa fa-cogs sem-head-icon" aria-hidden="true"></i>Semaphore Automation</h3>
+                    <div class="sem-sub sem-meta">
+                        <span>Ansible target <code>{{ $targetHost ?? 'unavailable' }}</code></span>
+                        @if($deviceOs !== '')<span class="sem-badge sem-badge-os">{{ $deviceOs }}</span>@endif
+                        @if(!empty($device->hardware))<span class="sem-badge sem-badge-muted">{{ $device->hardware }}</span>@endif
+                        @if(!$canRun)<span>· Read-only access (history &amp; logs only)</span>@endif
                     </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <div class="sem-head-actions">
                     @if(count($projects) > 1)
                         <form method="GET" action="{{ route('device.semaphore', ['device' => $device->device_id]) }}" class="form-inline" style="display:inline-flex;align-items:center;gap:6px">
                             <label for="sem-project-select" class="sr-only">Semaphore project</label>
@@ -118,9 +119,9 @@
                         <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_READ_ONLY_MODE is enabled — playbook triggers and mutations are blocked">⚠ Read-Only Mode</span>
                     @endif
                     @if($apiReachable)
-                        <span class="sem-pill-ok">● Semaphore API reachable</span>
+                        <span class="sem-pill-ok"><span class="sem-dot" aria-hidden="true"></span>Semaphore API reachable</span>
                     @else
-                        <span class="sem-pill-err">● Semaphore API unavailable</span>
+                        <span class="sem-pill-err"><span class="sem-dot" aria-hidden="true"></span>Semaphore API unavailable</span>
                     @endif
                 </div>
             </div>
@@ -128,11 +129,11 @@
             @if($apiReachable && (int) ($stats['total'] ?? 0) > 0)
                 @include('semaphore::hooks.kpi-strip', ['stats' => $stats])
             @elseif($apiReachable)
-                <div class="sem-sub" style="margin-bottom:10px" data-sem-kpi-empty>No runs yet on this device · {{ (int) ($stats['activeSchedules'] ?? 0) }} active of {{ (int) ($stats['totalSchedules'] ?? 0) }} schedules</div>
+                <div class="sem-kpi-empty" data-sem-kpi-empty><i class="fa fa-history" aria-hidden="true"></i> No runs yet on this device · {{ (int) ($stats['activeSchedules'] ?? 0) }} active of {{ (int) ($stats['totalSchedules'] ?? 0) }} schedules</div>
             @endif
             @if($runningCount > 0)
-                <div class="alert alert-info" data-sem-running-banner style="margin-bottom:10px;padding:8px 12px;font-size:12px">
-                    <i class="fa fa-spinner fa-spin"></i> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> on {{ $device->hostname }}.
+                <div class="sem-banner sem-banner-run" data-sem-running-banner role="status">
+                    <span class="sem-dot is-live" aria-hidden="true"></span> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> on {{ $device->hostname }}.
                 </div>
             @endif
             @if(!empty($warnings))
@@ -149,16 +150,31 @@
                 <div class="alert alert-warning" style="margin-bottom:0">{{ $error }}</div>
             @elseif($canRun && $targetHost !== null)
                 @if(count($templates) === 0)
-                    <div class="alert alert-info" style="margin-bottom:0">
-                        <strong>No usable Semaphore templates in this project.</strong>
-                        Check that templates exist in Semaphore, match <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and have <strong>Allow override limit</strong> (Limit prompt) enabled in Semaphore's template settings.
-                        @if(!empty($canManage)) <a href="{{ route('semaphore.settings') }}" style="margin-left:6px">Open Settings →</a> @endif
+                    <div class="sem-empty">
+                        <div class="sem-empty-icon"><i class="fa fa-file-code-o" aria-hidden="true"></i></div>
+                        <div>
+                            <div class="sem-empty-title">No usable Semaphore templates in this project</div>
+                            <div class="sem-empty-body">
+                                A template shows up here when:
+                                <ul>
+                                    <li>it exists in the selected Semaphore project,</li>
+                                    <li>it matches <code>SEMAPHORE_ALLOWED_TEMPLATES</code> (if set), and</li>
+                                    <li><strong>Allow override limit</strong> (the Limit prompt) is enabled in its Semaphore settings.</li>
+                                </ul>
+                            </div>
+                            @if(!empty($canManage))<div class="sem-empty-action"><a href="{{ route('semaphore.settings') }}" class="btn btn-default btn-xs"><i class="fa fa-sliders"></i> Open Settings</a></div>@endif
+                        </div>
                     </div>
                 @elseif(count($compatibleTemplates) === 0)
-                    <div class="alert alert-info" style="margin-bottom:0">
-                        <strong>No compatible Semaphore templates for this device.</strong>
-                        OS: <code>{{ $device->os }}</code> · Hardware model: <code>{{ $device->hardware ?: 'unknown' }}</code>.
-                        Incompatible templates are hidden based on template OS/model policies.
+                    <div class="sem-empty">
+                        <div class="sem-empty-icon"><i class="fa fa-filter" aria-hidden="true"></i></div>
+                        <div>
+                            <div class="sem-empty-title">No compatible Semaphore templates for this device</div>
+                            <div class="sem-empty-body">
+                                OS <code>{{ $device->os }}</code> · Hardware model <code>{{ $device->hardware ?: 'unknown' }}</code>.
+                                Templates whose OS/model policy doesn't match this device are hidden.
+                            </div>
+                        </div>
                     </div>
                 @else
                     {{-- Semaphore Views filter pills --}}
@@ -196,6 +212,7 @@
                                 }
                             @endphp
                             <div class="sem-tpl-card"
+                                 data-sem-risk="{{ (string) ($tpl['riskLevel'] ?? 'low') }}"
                                  data-sem-tpl-card="{{ $tpl['id'] }}"
                                  data-sem-tpl-text="{{ strtolower($tpl['name'].' '.$tpl['description'].' '.$tpl['playbook']) }}"
                                  data-sem-tpl-os="{{ !empty($tpl['matchesOs']) ? '1' : '0' }}"
@@ -211,7 +228,7 @@
                                         @if($tpl['playbook'] !== '')<code>{{ $tpl['playbook'] }}</code>@endif
                                         @if($tpl['description'] !== '') · {{ \Illuminate\Support\Str::limit($tpl['description'], 80) }}@endif
                                     </div>
-                                    <div style="margin-top:5px;display:flex;gap:4px;flex-wrap:wrap">
+                                    <div class="sem-tpl-tags">
                                         @php
                                             $rLvl = (string) ($tpl['riskLevel'] ?? 'low');
                                             $rLbl = (string) ($tpl['riskLabel'] ?? 'Low');
