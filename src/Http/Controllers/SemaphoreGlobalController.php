@@ -107,6 +107,7 @@ final class SemaphoreGlobalController
                     'device_id' => (int) $dev->device_id,
                     'hostname' => (string) $dev->hostname,
                     'display' => (string) ($dev->display ?: $dev->hostname),
+                    'device_url' => route('device.overview', ['device' => (int) $dev->device_id]),
                     'os' => $osName,
                     'hardware' => trim((string) ($dev->hardware ?? '')),
                     'version' => trim((string) ($dev->version ?? '')),

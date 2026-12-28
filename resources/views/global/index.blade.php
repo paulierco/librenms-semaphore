@@ -136,6 +136,8 @@
         .sem-device-table tbody tr:last-child td { border-bottom:0; }
         .sem-device-table .sem-device-pick-cell { width:30px; text-align:center; padding-right:4px; }
         .sem-device-table .sem-device-host { font-weight:600; color:var(--sem-ink); }
+        .sem-device-table .sem-device-host a { color:inherit; text-decoration:none; }
+        .sem-device-table .sem-device-host a:hover, .sem-device-table .sem-device-host a:focus-visible { color:#146bad; text-decoration:underline; outline:none; }
         .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime, .sem-device-table .sem-device-model, .sem-device-table .sem-device-lastjob { white-space:nowrap; }
         .sem-device-table .sem-device-loc { color:var(--sem-muted); }
         .sem-device-table th.sem-device-sort { cursor:pointer; user-select:none; }

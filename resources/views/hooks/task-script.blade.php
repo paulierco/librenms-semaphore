@@ -635,7 +635,15 @@
             tdPick.appendChild(cb);
             const tdHost = document.createElement('td');
             tdHost.className = 'sem-device-host';
-            tdHost.textContent = d.hostname;
+            if (d.device_url) {
+                const hostLink = document.createElement('a');
+                hostLink.href = d.device_url;
+                hostLink.textContent = d.hostname;
+                hostLink.title = 'Open LibreNMS device page';
+                tdHost.appendChild(hostLink);
+            } else {
+                tdHost.textContent = d.hostname;
+            }
             if (d.display && d.display !== d.hostname) tdHost.title = d.display;
             const tdModel = document.createElement('td');
             tdModel.className = 'sem-device-model';
