@@ -44,6 +44,8 @@
     const logStatus = root.querySelector('[data-sem-log-status]');
     const logMeta = root.querySelector('[data-sem-log-meta]');
     const consoleEl = root.querySelector('[data-sem-console]');
+    const fullscreenBtn = root.querySelector('[data-sem-console-fullscreen]');
+    const consoleResize = root.querySelector('[data-sem-console-resize]');
     const logSearch = root.querySelector('[data-sem-log-search]');
     const logMatches = root.querySelector('[data-sem-log-matches]');
     const autoScrollBox = root.querySelector('[data-sem-autoscroll]');
@@ -94,6 +96,130 @@
     const downloadLink = root.querySelector('[data-sem-download-log]');
     const extLink = root.querySelector('[data-sem-external]');
     const closeBtn = root.querySelector('[data-sem-close-log]');
+
+    const CONSOLE_HEIGHT_KEY = 'sem-console-height';
+    const CONSOLE_MIN_HEIGHT = 160;
+    const CONSOLE_DEFAULT_HEIGHT = 440;
+
+    function clampConsoleHeight(height) {
+        const available = Math.max(CONSOLE_MIN_HEIGHT, (window.innerHeight || 800) - 140);
+        return Math.min(Math.max(Math.round(height), CONSOLE_MIN_HEIGHT), available);
+    }
+
+    function applyConsoleHeight(height, persist) {
+        if (!consoleEl) return;
+        const clamped = clampConsoleHeight(height);
+        consoleEl.style.height = clamped + 'px';
+        consoleEl.style.maxHeight = 'none';
+        if (persist) {
+            try { window.localStorage.setItem(CONSOLE_HEIGHT_KEY, String(clamped)); } catch (e) {}
+        }
+    }
+
+    function consoleIsFullscreen() {
+        return !!(logPanel && logPanel.classList.contains('sem-log-fullscreen'));
+    }
+
+    function setConsoleFullscreen(on) {
+        if (!logPanel) return;
+        logPanel.classList.toggle('sem-log-fullscreen', !!on);
+        document.body.classList.toggle('sem-log-fullscreen-open', !!on);
+        if (fullscreenBtn) {
+            fullscreenBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            fullscreenBtn.innerHTML = on
+                ? '<i class="fa fa-compress"></i> Exit full screen'
+                : '<i class="fa fa-expand"></i> Full screen';
+            fullscreenBtn.title = on ? 'Exit full-screen console' : 'Toggle full-screen console';
+        }
+        if (on && consoleEl) {
+            const scrollToBottom = () => {
+                if (!autoScrollBox || autoScrollBox.checked) consoleEl.scrollTop = consoleEl.scrollHeight;
+            };
+            if (typeof window.requestAnimationFrame === 'function') {
+                window.requestAnimationFrame(scrollToBottom);
+            } else {
+                scrollToBottom();
+            }
+        }
+    }
+
+    if (consoleEl) {
+        try {
+            const saved = parseInt(window.localStorage.getItem(CONSOLE_HEIGHT_KEY) || '', 10);
+            if (Number.isFinite(saved) && saved > 0) applyConsoleHeight(saved, false);
+        } catch (e) {}
+    }
+
+    if (consoleResize && consoleEl) {
+        let dragging = false;
+        let startY = 0;
+        let startHeight = 0;
+        const pointerY = (ev) => (ev.touches && ev.touches.length ? ev.touches[0].clientY : ev.clientY);
+        const onMove = (ev) => {
+            if (!dragging || consoleIsFullscreen()) return;
+            const y = pointerY(ev);
+            if (typeof y !== 'number') return;
+            const next = Math.min(Math.max(startHeight + (y - startY), CONSOLE_MIN_HEIGHT), Math.max(CONSOLE_MIN_HEIGHT, (window.innerHeight || 800) - 140));
+            consoleEl.style.height = next + 'px';
+            consoleEl.style.maxHeight = 'none';
+            if (ev.cancelable) ev.preventDefault();
+        };
+        const onEnd = () => {
+            if (!dragging) return;
+            dragging = false;
+            consoleResize.classList.remove('is-dragging');
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onEnd);
+            window.removeEventListener('touchmove', onMove);
+            window.removeEventListener('touchend', onEnd);
+            try {
+                window.localStorage.setItem(CONSOLE_HEIGHT_KEY, String(Math.round(consoleEl.getBoundingClientRect().height)));
+            } catch (e) {}
+        };
+        const onStart = (ev) => {
+            if (consoleIsFullscreen()) return;
+            if (typeof ev.button === 'number' && ev.button !== 0) return;
+            dragging = true;
+            startY = pointerY(ev);
+            startHeight = consoleEl.getBoundingClientRect().height;
+            consoleResize.classList.add('is-dragging');
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onEnd);
+            window.addEventListener('touchmove', onMove, { passive: false });
+            window.addEventListener('touchend', onEnd);
+            if (ev.cancelable) ev.preventDefault();
+        };
+        consoleResize.addEventListener('mousedown', onStart);
+        consoleResize.addEventListener('touchstart', onStart, { passive: false });
+        consoleResize.addEventListener('keydown', (ev) => {
+            if (consoleIsFullscreen()) return;
+            if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+            ev.preventDefault();
+            const current = consoleEl.getBoundingClientRect().height;
+            applyConsoleHeight(current + (ev.key === 'ArrowDown' ? 40 : -40), true);
+        });
+        consoleResize.addEventListener('dblclick', () => {
+            if (consoleIsFullscreen()) return;
+            consoleEl.style.height = CONSOLE_DEFAULT_HEIGHT + 'px';
+            consoleEl.style.maxHeight = 'none';
+            try { window.localStorage.removeItem(CONSOLE_HEIGHT_KEY); } catch (e) {}
+        });
+    }
+
+    if (fullscreenBtn) {
+        fullscreenBtn.addEventListener('click', () => setConsoleFullscreen(!consoleIsFullscreen()));
+    }
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && consoleIsFullscreen()) {
+            ev.preventDefault();
+            setConsoleFullscreen(false);
+        }
+    });
+    if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+            if (consoleIsFullscreen()) setConsoleFullscreen(false);
+        });
+    }
 
     let activeTaskId = null;
     let pollTimer = null;

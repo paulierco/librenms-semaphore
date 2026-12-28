@@ -83,7 +83,19 @@
         .dark .sem-badge-err { background:#452325; color:#f98e8b; }
         .dark .sem-badge-warn { background:#42341e; color:#f6c478; }
         .sem-console-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
-        .sem-console { background:#11161d; color:#e5ecf4; border-radius:7px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12px; line-height:1.5; max-height:440px; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-top:8px; }
+        .sem-console { background:#11161d; color:#e5ecf4; border-radius:7px; padding:12px 14px; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:12px; line-height:1.5; height:440px; min-height:160px; max-height:none; overflow:auto; white-space:pre-wrap; word-break:break-word; margin-top:8px; resize:none; box-sizing:border-box; }
+        .sem-console-resize { height:16px; margin:2px 0 2px; cursor:ns-resize; display:flex; align-items:center; justify-content:center; touch-action:none; user-select:none; }
+        .sem-console-resize::before { content:""; width:72px; height:4px; border-radius:999px; background:#9aa4b2; opacity:.75; transition:opacity .15s ease, background .15s ease; }
+        .sem-console-resize:hover::before, .sem-console-resize:focus-visible::before, .sem-console-resize.is-dragging::before { opacity:1; background:#5b6675; }
+        .sem-console-resize:focus-visible { outline:2px solid #84baf2; outline-offset:2px; border-radius:4px; }
+        .sem-card.sem-log-fullscreen { position:fixed; inset:0; z-index:2050; margin:0 !important; border-radius:0; background:var(--sem-card,#fff); display:flex; flex-direction:column; padding:14px 18px; overflow:hidden; box-shadow:none; }
+        .sem-card.sem-log-fullscreen .sem-console { flex:1 1 auto; height:auto !important; min-height:0; margin-bottom:0; }
+        .sem-card.sem-log-fullscreen .sem-console-resize { display:none; }
+        .sem-card.sem-log-fullscreen .sem-console-head,
+        .sem-card.sem-log-fullscreen .sem-console-tools,
+        .sem-card.sem-log-fullscreen [data-sem-recap-panel],
+        .sem-card.sem-log-fullscreen [data-sem-validation-panel] { flex:0 0 auto; }
+        body.sem-log-fullscreen-open { overflow:hidden; }
         .sem-console-line { min-height:1.4em; }
         .sem-console-line.is-match { background:rgba(246,196,120,.2); border-radius:3px; }
         .sem-ansi-red { color:#ff7b72; }
@@ -306,6 +318,7 @@
                     <button type="button" class="btn btn-danger btn-xs" data-sem-stop hidden><i class="fa fa-stop"></i> Stop task</button>
                 @endif
                 <button type="button" class="btn btn-info btn-xs" data-sem-validate-btn hidden title="Compare before/after LibreNMS device health snapshot"><i class="fa fa-check-circle"></i> Validate after-state</button>
+                <button type="button" class="btn btn-default btn-xs" data-sem-console-fullscreen title="Toggle full-screen console" aria-pressed="false"><i class="fa fa-expand"></i> Full screen</button>
                 <button type="button" class="btn btn-default btn-xs" data-sem-copy-log>Copy log</button>
                 <a href="#" class="btn btn-default btn-xs" data-sem-download-log hidden><i class="fa fa-download"></i> Download .log</a>
                 <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-default btn-xs" data-sem-external hidden>Open in Semaphore</a>
@@ -325,6 +338,7 @@
             </label>
         </div>
         <div class="sem-console" data-sem-console role="log" aria-live="polite">Waiting for output…</div>
+            <div class="sem-console-resize" data-sem-console-resize role="separator" aria-orientation="horizontal" aria-label="Resize console height" title="Drag to resize console height (double-click to reset)" tabindex="0"></div>
     </div>
 
     {{-- Recent Jobs & Schedules --}}
