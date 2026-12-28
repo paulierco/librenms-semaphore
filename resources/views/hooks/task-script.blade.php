@@ -1071,6 +1071,66 @@
         90: 'sem-ansi-gray'
     };
 
+    function semanticConsoleClass(token) {
+        const t = String(token || '').toLowerCase();
+        if (t === 'before') return 'sem-hl-before';
+        if (t === 'after') return 'sem-hl-after';
+        if (t === 'up') return 'sem-hl-up';
+        if (t === 'down') return 'sem-hl-down';
+        if (t === 'missing' || t === 'lost' || t === 'failed' || t === 'invalid' || t === 'poe lost') return 'sem-hl-bad';
+        if (t === 'new/changed' || t === 'new' || t === 'poe new') return 'sem-hl-change';
+        if (t === 'valid' || t === 'passed') return 'sem-hl-good';
+        return '';
+    }
+
+    function applySemanticConsoleColors(lineEl) {
+        if (!lineEl) return;
+        const fullText = lineEl.textContent || '';
+        if (fullText.indexOf('BEFORE VS. AFTER REPORT') !== -1) {
+            lineEl.classList.add('sem-console-title');
+        }
+        if (/^\s*-?\s*DIFF\s*-/.test(fullText)) {
+            lineEl.classList.add('sem-console-diff');
+        }
+        const tokenRe = /\b(PoE Lost|PoE New|New\/Changed|Before|After|UP|DOWN|Missing|MISSING|Lost|LOST|Failed|FAILED|Invalid|INVALID|Valid|VALID|Passed|PASSED)\b/g;
+        const walker = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT, null);
+        const textNodes = [];
+        let currentNode;
+        while ((currentNode = walker.nextNode())) {
+            textNodes.push(currentNode);
+        }
+        textNodes.forEach(textNode => {
+            const text = textNode.nodeValue || '';
+            tokenRe.lastIndex = 0;
+            if (!tokenRe.test(text)) return;
+            tokenRe.lastIndex = 0;
+            const frag = document.createDocumentFragment();
+            let last = 0;
+            let match;
+            while ((match = tokenRe.exec(text)) !== null) {
+                if (match.index > last) {
+                    frag.appendChild(document.createTextNode(text.slice(last, match.index)));
+                }
+                const cls = semanticConsoleClass(match[0]);
+                if (cls) {
+                    const span = document.createElement('span');
+                    span.className = cls;
+                    span.textContent = match[0];
+                    frag.appendChild(span);
+                } else {
+                    frag.appendChild(document.createTextNode(match[0]));
+                }
+                last = tokenRe.lastIndex;
+            }
+            if (last < text.length) {
+                frag.appendChild(document.createTextNode(text.slice(last)));
+            }
+            if (textNode.parentNode) {
+                textNode.parentNode.replaceChild(frag, textNode);
+            }
+        });
+    }
+
     function appendAnsiLine(container, rawText, highlight) {
         const div = document.createElement('div');
         div.className = 'sem-console-line' + (highlight ? ' is-match' : '');
@@ -1110,6 +1170,7 @@
                 div.appendChild(document.createTextNode(tail));
             }
         }
+        applySemanticConsoleColors(div);
         container.appendChild(div);
     }
 
