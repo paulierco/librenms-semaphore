@@ -160,6 +160,10 @@
         .sem-hl-good { color:#7ee787 !important; font-weight:700; }
         .sem-console-line.sem-console-title, .sem-console-line.sem-console-title span { color:#ffd166 !important; font-weight:700; }
         .sem-console-line.sem-console-diff, .sem-console-line.sem-console-diff span { color:#f2cc60 !important; }
+        .sem-console-line.sem-console-result-line,
+        .sem-console-line.sem-console-result-line span { color:#f0f6fc !important; }
+        .sem-console-line.sem-console-result-line span.sem-hl-good { color:#7ee787 !important; font-weight:700; }
+        .sem-console-line.sem-console-result-line span.sem-hl-bad { color:#ff7b72 !important; font-weight:700; }
         .sem-console-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
         .sem-tabs { display:flex; gap:6px; flex-wrap:wrap; }
         .sem-tabs button { padding:5px 11px; border-radius:6px; border:1px solid var(--sem-border); background:var(--sem-card); color:var(--sem-ink); font-size:12px; font-weight:600; cursor:pointer; }

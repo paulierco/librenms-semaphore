@@ -1104,9 +1104,9 @@
         if (t === 'after') return 'sem-hl-after';
         if (t === 'up') return 'sem-hl-up';
         if (t === 'down') return 'sem-hl-down';
-        if (t === 'missing' || t === 'lost' || t === 'failed' || t === 'invalid' || t === 'poe lost') return 'sem-hl-bad';
+        if (t === 'missing' || t === 'lost' || t === 'failed' || t === 'fail' || t === 'invalid' || t === 'poe lost') return 'sem-hl-bad';
         if (t === 'new/changed' || t === 'new' || t === 'poe new') return 'sem-hl-change';
-        if (t === 'valid' || t === 'passed') return 'sem-hl-good';
+        if (t === 'valid' || t === 'passed' || t === 'pass') return 'sem-hl-good';
         return '';
     }
 
@@ -1119,7 +1119,14 @@
         if (/^\s*-?\s*DIFF\s*-/.test(fullText)) {
             lineEl.classList.add('sem-console-diff');
         }
-        const tokenRe = /\b(PoE Lost|PoE New|New\/Changed|Before|After|UP|DOWN|Missing|MISSING|Lost|LOST|Failed|FAILED|Invalid|INVALID|Valid|VALID|Passed|PASSED)\b/g;
+        const prevLine = lineEl.previousElementSibling;
+        const prevWasResult = !!(prevLine && prevLine.classList && prevLine.classList.contains('sem-console-result-line'));
+        const isResultLine = /PRE-FLIGHT\s+(PASS|FAIL)\b/i.test(fullText)
+            || (prevWasResult && /^\s+\S/.test(fullText) && !/^\s*(ok:|changed:|failed=|TASK \[|PLAY RECAP)/.test(fullText));
+        if (isResultLine) {
+            lineEl.classList.add('sem-console-result-line');
+        }
+        const tokenRe = /\b(PoE Lost|PoE New|New\/Changed|Before|After|UP|DOWN|Missing|MISSING|Lost|LOST|Failed|FAILED|Fail|FAIL|Invalid|INVALID|Valid|VALID|Passed|PASSED|Pass|PASS)\b/g;
         const walker = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT, null);
         const textNodes = [];
         let currentNode;
@@ -1197,8 +1204,8 @@
                 div.appendChild(document.createTextNode(tail));
             }
         }
-        applySemanticConsoleColors(div);
         container.appendChild(div);
+        applySemanticConsoleColors(div);
     }
 
     // Ansible PLAY RECAP parser (per-host ok/changed/unreachable/failed/skipped summary).
