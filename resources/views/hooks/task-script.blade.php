@@ -2033,18 +2033,86 @@
         });
     }
 
+    function confirmStopTaskDialog(taskId) {
+        return new Promise(resolve => {
+            if (!document.body || typeof document.body.appendChild !== 'function') {
+                resolve(false);
+                return;
+            }
+            const overlay = document.createElement('div');
+            overlay.className = 'sem-confirm-overlay';
+            overlay.setAttribute('role', 'dialog');
+            overlay.setAttribute('aria-modal', 'true');
+            overlay.setAttribute('aria-labelledby', 'sem-stop-confirm-title');
+
+            const dialog = document.createElement('div');
+            dialog.className = 'sem-confirm-dialog';
+
+            const title = document.createElement('h4');
+            title.id = 'sem-stop-confirm-title';
+            title.textContent = 'Stop task #' + taskId + '?';
+
+            const msg = document.createElement('p');
+            msg.textContent = 'This sends a stop request to Semaphore immediately. If a switch upgrade or reload is in progress, it may not complete cleanly. Are you sure you want to stop this task?';
+
+            const actions = document.createElement('div');
+            actions.className = 'sem-confirm-actions';
+
+            const cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.className = 'btn btn-default btn-sm';
+            cancel.textContent = 'Cancel';
+
+            const confirm = document.createElement('button');
+            confirm.type = 'button';
+            confirm.className = 'btn btn-danger btn-sm';
+            confirm.textContent = 'Yes, stop task';
+
+            function close(confirmed) {
+                document.removeEventListener('keydown', onKey);
+                if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                resolve(confirmed);
+            }
+            function onKey(ev) {
+                if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    close(false);
+                }
+            }
+
+            cancel.addEventListener('click', () => close(false));
+            confirm.addEventListener('click', () => close(true));
+            overlay.addEventListener('click', ev => {
+                if (ev.target === overlay) close(false);
+            });
+            document.addEventListener('keydown', onKey);
+
+            actions.appendChild(cancel);
+            actions.appendChild(confirm);
+            dialog.appendChild(title);
+            dialog.appendChild(msg);
+            dialog.appendChild(actions);
+            overlay.appendChild(dialog);
+            document.body.appendChild(overlay);
+            if (typeof cancel.focus === 'function') cancel.focus();
+        });
+    }
+
     if (stopBtn) {
         stopBtn.addEventListener('click', async () => {
-            if (activeTaskId === null) return;
+            if (activeTaskId === null || stopBtn.disabled) return;
+            const taskId = activeTaskId;
+            const confirmed = await confirmStopTaskDialog(taskId);
+            if (!confirmed) return;
             stopBtn.disabled = true;
             try {
-                const url = withProject(stopUrlTpl.replace('999999', String(activeTaskId)));
+                const url = withProject(stopUrlTpl.replace('999999', String(taskId)));
                 await fetch(url, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
                     body: JSON.stringify({ project_id: projectId })
                 });
-                fetchTaskLog(activeTaskId);
+                fetchTaskLog(taskId);
             } finally {
                 stopBtn.disabled = false;
             }
