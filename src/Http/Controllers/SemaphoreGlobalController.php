@@ -17,6 +17,7 @@ use LibreNMS\Plugins\Semaphore\Services\FirmwareComplianceService;
 use LibreNMS\Plugins\Semaphore\Services\FirmwarePolicyStore;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
+use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
@@ -164,6 +165,46 @@ final class SemaphoreGlobalController
         } catch (\Throwable $e) {
             $error = ErrorSanitizer::capture($e, 'Unable to reach Semaphore API.', ['view' => 'SemaphoreGlobalController'])['message'];
         }
+
+        // Attach the latest recorded task for each ad-hoc switch.
+        $latestRuns = app(RunRecordStore::class)->latestForDevices($activeProjectId);
+        $recentByTaskId = [];
+        foreach ($recentTasks as $rt) {
+            if (is_array($rt) && isset($rt['id'])) {
+                $recentByTaskId[(int) $rt['id']] = $rt;
+            }
+        }
+        $templateNames = [];
+        foreach ($templates as $tpl) {
+            if (is_array($tpl) && isset($tpl['id'])) {
+                $templateNames[(int) $tpl['id']] = (string) ($tpl['name'] ?? ('Template #'.(int) $tpl['id']));
+            }
+        }
+        foreach ($adhocDevices as &$adhocDev) {
+            $run = $latestRuns[(int) $adhocDev['device_id']] ?? null;
+            if ($run === null) {
+                $adhocDev['last_job'] = null;
+                continue;
+            }
+            $taskId = (int) $run['task_id'];
+            $rt = $recentByTaskId[$taskId] ?? null;
+            $created = (string) ($rt['created'] ?? '');
+            if ($created === '' && $run['created_at'] !== '') {
+                try {
+                    $created = \Illuminate\Support\Carbon::parse($run['created_at'])->utc()->toIso8601String();
+                } catch (\Throwable) {
+                    $created = $run['created_at'];
+                }
+            }
+            $adhocDev['last_job'] = [
+                'task_id' => $taskId,
+                'template_name' => (string) ($rt['template_name'] ?? ($templateNames[(int) $run['template_id']] ?? ('Template #'.(int) $run['template_id']))),
+                'status' => (string) ($rt['status'] ?? ($run['status'] !== '' ? $run['status'] : '')),
+                'created' => $created,
+                'url' => (string) ($rt['url'] ?? ''),
+            ];
+        }
+        unset($adhocDev);
 
         return response()->view('semaphore::global.index', [
             'canRun' => $canRun,

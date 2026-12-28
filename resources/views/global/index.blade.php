@@ -136,7 +136,7 @@
         .sem-device-table tbody tr:last-child td { border-bottom:0; }
         .sem-device-table .sem-device-pick-cell { width:30px; text-align:center; padding-right:4px; }
         .sem-device-table .sem-device-host { font-weight:600; color:var(--sem-ink); }
-        .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime, .sem-device-table .sem-device-model { white-space:nowrap; }
+        .sem-device-table .sem-device-version, .sem-device-table .sem-device-uptime, .sem-device-table .sem-device-model, .sem-device-table .sem-device-lastjob { white-space:nowrap; }
         .sem-device-table .sem-device-loc { color:var(--sem-muted); }
         .sem-device-table th.sem-device-sort { cursor:pointer; user-select:none; }
         .sem-device-table th.sem-device-sort:hover, .sem-device-table th.sem-device-sort:focus-visible { color:var(--sem-ink); outline:none; }
@@ -335,6 +335,7 @@
                                         <th class="sem-device-sort" data-sem-adhoc-sort="os" tabindex="0" aria-sort="none" title="Click to sort">OS<span class="sem-sort-indicator"></span></th>
                                         <th class="sem-device-sort" data-sem-adhoc-sort="location" tabindex="0" aria-sort="none" title="Click to sort">Location<span class="sem-sort-indicator"></span></th>
                                         <th class="sem-device-sort" data-sem-adhoc-sort="maintenance" tabindex="0" aria-sort="none" title="Click to sort">Maintenance<span class="sem-sort-indicator"></span></th>
+                                        <th class="sem-device-sort" data-sem-adhoc-sort="last_job" tabindex="0" aria-sort="none" title="Click to sort">Last job<span class="sem-sort-indicator"></span></th>
                                     </tr>
                                 </thead>
                                 <tbody data-sem-adhoc-list></tbody>

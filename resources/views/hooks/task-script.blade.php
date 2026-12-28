@@ -562,6 +562,10 @@
         if (key === 'hostname') return String(device.hostname || '');
         if (key === 'location') return String(device.location || '');
         if (key === 'os') return String(device.os || '');
+        if (key === 'last_job') {
+            const created = device.last_job && device.last_job.created ? Date.parse(device.last_job.created) : 0;
+            return Number.isNaN(created) ? 0 : created;
+        }
         return '';
     }
     function filteredAdhocDevices() {
@@ -599,7 +603,7 @@
         if (!list.length) {
             const tr = document.createElement('tr');
             const td = document.createElement('td');
-            td.colSpan = 8;
+            td.colSpan = 9;
             td.className = 'text-muted';
             td.textContent = 'No compatible switches match the selected template and OS / Location filter.';
             tr.appendChild(td);
@@ -657,6 +661,37 @@
             } else {
                 tdMaint.textContent = '—';
             }
+            const tdLast = document.createElement('td');
+            tdLast.className = 'sem-device-lastjob';
+            if (d.last_job && d.last_job.task_id) {
+                const job = d.last_job;
+                const when = job.created ? Date.parse(job.created) : NaN;
+                let rel = '—';
+                if (!Number.isNaN(when)) {
+                    const sec = Math.max(0, Math.round((Date.now() - when) / 1000));
+                    if (sec < 60) rel = 'just now';
+                    else if (sec < 3600) rel = Math.floor(sec / 60) + 'm ago';
+                    else if (sec < 86400) rel = Math.floor(sec / 3600) + 'h ago';
+                    else if (sec < 14 * 86400) rel = Math.floor(sec / 86400) + 'd ago';
+                    else rel = new Date(when).toLocaleDateString();
+                }
+                const label = '#' + job.task_id + ' · ' + rel;
+                if (job.url) {
+                    const link = document.createElement('a');
+                    link.href = job.url;
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    link.textContent = label;
+                    tdLast.appendChild(link);
+                } else {
+                    tdLast.textContent = label;
+                }
+                const fullTime = (!Number.isNaN(when)) ? new Date(when).toLocaleString() : (job.created || '');
+                tdLast.title = (job.template_name || 'Task') + (job.status ? ' · ' + job.status : '') + (fullTime ? ' · ' + fullTime : '');
+            } else {
+                tdLast.textContent = '—';
+                tdLast.title = 'No job recorded for this device';
+            }
             tr.appendChild(tdPick);
             tr.appendChild(tdHost);
             tr.appendChild(tdModel);
@@ -665,6 +700,7 @@
             tr.appendChild(tdOs);
             tr.appendChild(tdLoc);
             tr.appendChild(tdMaint);
+            tr.appendChild(tdLast);
             frag.appendChild(tr);
         });
         adhocList.appendChild(frag);
