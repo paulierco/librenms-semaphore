@@ -163,6 +163,9 @@ If LibreNMS caches config, run `php artisan config:clear`.
 | `SEMAPHORE_ALLOW_DISRUPTIVE_SCHEDULES` | `false` | Allow admins to create unattended Semaphore cron schedules for disruptive/upgrade templates (blocked by default) |
 | `SEMAPHORE_SCHEDULE_TIMEZONE` | `UTC` | Timezone matching Semaphore's cron scheduler for next-run previews (e.g. `Europe/London`, `America/New_York`) |
 | `SEMAPHORE_MAX_LOG_LINES` | `5000` | Maximum console output lines retained/returned per task poll (clamped `100–50000`) |
+| `SEMAPHORE_REPORTS_URL` | Empty | Base URL of the runner read-only Reports API (e.g. `http://10.8.138.141:8767`) |
+| `SEMAPHORE_REPORTS_TOKEN` | Empty | Shared token for the runner Reports API (sent as `X-Reports-Token`) |
+| `SEMAPHORE_REPORTS_TIMEOUT_SECONDS` | `10` | HTTP timeout in seconds for runner report requests (clamped `2–30`) |
 | `SEMAPHORE_ALLOWED_GIT_REFS` | Empty | Optional comma-separated allowlist of permitted Git branch/tag patterns (e.g. `main,release/*,v*,sha` where `sha` allows 7–40 hex commit pinning; fails closed if malformed) |
 | `SEMAPHORE_PREFLIGHT_ENFORCE` | `false` | Hard-block job execution when Pre-flight checks report blockers (`Deployment blocked — resolve failed checks first.`) |
 | `SEMAPHORE_PREFLIGHT_SSH` | `false` | Include fast TCP port 22 SSH reachability probes in Pre-flight checks (batches up to 25 hosts) |

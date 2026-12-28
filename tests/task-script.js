@@ -30,8 +30,39 @@ function makeEl(extra = {}) {
         attrs,
         get textContent() { return _text; },
         set textContent(v) { _text = String(v); this.children = []; },
-        classList: { toggle() {} },
-        appendChild(c) { this.children.push(c); return c; },
+        classList: {
+            _set: new Set(),
+            toggle(c, force) {
+                const on = force === undefined ? !this._set.has(c) : !!force;
+                if (on) this._set.add(c); else this._set.delete(c);
+                return on;
+            },
+            add(c) { this._set.add(c); },
+            remove(c) { this._set.delete(c); },
+            contains(c) { return this._set.has(c); },
+        },
+        appendChild(c) {
+            if (c && c.isFragment) {
+                (c.children || []).forEach(child => { child.parentNode = this; this.children.push(child); });
+                return c;
+            }
+            if (c && typeof c === 'object') c.parentNode = this;
+            this.children.push(c);
+            return c;
+        },
+        replaceChild(newNode, oldNode) {
+            const idx = this.children.indexOf(oldNode);
+            if (idx >= 0) {
+                if (newNode && newNode.isFragment) {
+                    (newNode.children || []).forEach(child => { child.parentNode = this; });
+                    this.children.splice(idx, 1, ...(newNode.children || []));
+                } else {
+                    if (newNode && typeof newNode === 'object') newNode.parentNode = this;
+                    this.children.splice(idx, 1, newNode);
+                }
+            }
+            return oldNode;
+        },
         setAttribute(k, v) { attrs[k] = String(v); this[k] = v; },
         getAttribute(k) { return attrs[k] ?? null; },
         addEventListener(ev, fn) { handlers[ev] = fn; },
@@ -240,9 +271,39 @@ async function main() {
 
     const doc = {
         title: 'LibreNMS Automation',
+        hidden: false,
+        body: { classList: { add: () => {}, remove: () => {}, contains: () => false } },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        execCommand: () => false,
         querySelector: s => s === '[data-sem-root]' ? root : null,
         createElement: tag => makeEl({ tag }),
-        createTextNode: text => ({ text }),
+        createTextNode: text => ({ nodeType: 3, nodeValue: text, textContent: text, parentNode: null }),
+        createDocumentFragment: () => ({
+            nodeType: 11,
+            isFragment: true,
+            children: [],
+            appendChild(c) {
+                if (c && c.isFragment) {
+                    (c.children || []).forEach(child => this.children.push(child));
+                } else {
+                    this.children.push(c);
+                }
+                return c;
+            },
+        }),
+        createTreeWalker(rootEl) {
+            const nodes = [];
+            const walk = node => {
+                (node.children || []).forEach(c => {
+                    if (c && c.nodeType === 3) nodes.push(c);
+                    else if (c) walk(c);
+                });
+            };
+            walk(rootEl);
+            let i = 0;
+            return { nextNode() { return i < nodes.length ? nodes[i++] : null; } };
+        },
     };
 
     let scheduledPolls = 0;
@@ -254,6 +315,7 @@ async function main() {
         setTimeout: () => { scheduledPolls++; return 1; },
         clearTimeout: () => { cleared = true; },
         navigator: {},
+        NodeFilter: { SHOW_TEXT: 4 },
         Date, Math, Number, String, Array, JSON,
     });
 
@@ -281,7 +343,7 @@ async function main() {
     assert.match(downloadLink.href, /\/tasks\/77\/download\?project=3/);
     assert.equal(recapPanel.hidden, false);
     assert.equal(rediscoverBtn.hidden, false);
-    assert.equal(scheduledPolls, 0);
+    assert.equal(scheduledPolls, 1); // one final-drain re-fetch is scheduled after terminal status
     assert.match(doc.title, /^✓ #77 success — LibreNMS Automation$/);
 
     // Force LibreNMS discovery button triggers rediscover endpoint.

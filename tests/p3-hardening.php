@@ -26,8 +26,9 @@ $check = static function (bool $cond, string $label) use (&$pass): void {
 // #21
 $taskSvc = $read('src/Services/TaskService.php');
 $check(
-    str_contains($taskSvc, '$maxCachedLines = max($cap * 2, 10000);') && str_contains($taskSvc, '$terminal ? 120 : 2'),
-    '#21 TaskService caps cached live log output lines and uses 2s coalesce TTL'
+    str_contains($taskSvc, '$maxCachedLines = max($cap * 2, 10000);')
+    && preg_match('/Cache::put\(\$cacheKey,\s*\[\s*\'task\' => \$task,\s*\'rawOutput\' => \$cacheLines,\s*\'terminal\' => \$terminal,\s*\], 2\);/s', $taskSvc) === 1,
+    '#21 TaskService caps cached live log output lines and uses short 2s cache TTL'
 );
 
 // #26, #27, #28 on device tab
