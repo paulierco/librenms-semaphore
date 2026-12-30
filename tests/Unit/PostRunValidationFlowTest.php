@@ -69,7 +69,7 @@ final class PostRunValidationFlowTest extends TestCase
 
     public function testClosedBrowserFlowTickMarksTerminalReleasesLockWaitsForFreshPollThenValidates(): void
     {
-        $now = strtotime('2026-12-30 12:00:00');
+        $now = time();
         $beforePoll = date('Y-m-d H:i:s', $now - 180);
         $taskEndIso = gmdate('Y-m-d\TH:i:s\Z', $now - 30);
         $taskEndExpected = date('Y-m-d H:i:s', $now - 30);
@@ -159,7 +159,7 @@ final class PostRunValidationFlowTest extends TestCase
     public function testPendingValidationTimesOutToInconclusive(): void
     {
         $GLOBALS['__semaphore_test_config']['semaphore.validation_timeout_minutes'] = 30;
-        $finishedTs = strtotime('2026-12-30 12:00:00');
+        $finishedTs = time();
         $stalePoll = date('Y-m-d H:i:s', $finishedTs - 120);
 
         DB::table('devices')->insert([
@@ -208,7 +208,7 @@ final class PostRunValidationFlowTest extends TestCase
 
     public function testRebootingSwitchStaysPendingWhileDownThenValidatesOnceBackUpAndPolled(): void
     {
-        $finishedTs = strtotime('2026-12-30 12:00:00');
+        $finishedTs = time();
         $beforePoll = date('Y-m-d H:i:s', $finishedTs - 120);
 
         DB::table('devices')->insert([
@@ -270,7 +270,7 @@ final class PostRunValidationFlowTest extends TestCase
     public function testSwitchStillDownAtTimeoutFailsAsUnreachableInsteadOfInconclusive(): void
     {
         $GLOBALS['__semaphore_test_config']['semaphore.validation_timeout_minutes'] = 30;
-        $finishedTs = strtotime('2026-12-30 12:00:00');
+        $finishedTs = time();
         $beforePoll = date('Y-m-d H:i:s', $finishedTs - 120);
 
         DB::table('devices')->insert([
@@ -325,7 +325,7 @@ final class PostRunValidationFlowTest extends TestCase
 
     public function testDryRunsNullDryRunRolloutsAndProtectedStatusesAreSkippedAndUntouched(): void
     {
-        $now = strtotime('2026-12-30 12:00:00');
+        $now = time();
         DB::table('devices')->insert([
             'device_id' => 20,
             'hostname' => 'sw-guard-01',
@@ -444,7 +444,7 @@ final class PostRunValidationFlowTest extends TestCase
 
     public function testTickRoundRobinsOpenRunsWithoutStarvationAndStopsAfter24HoursLoggingOnce(): void
     {
-        $now = strtotime('2026-12-30 15:00:00');
+        $now = time();
         DB::table('devices')->insert([
             'device_id' => 45,
             'hostname' => 'sw-rr-01',
@@ -681,7 +681,7 @@ final class PostRunValidationFlowTest extends TestCase
 
     public function testTickBoundsApiCallsAndTotalRunsAndRespectsReadOnlyModeForOxidized(): void
     {
-        $now = strtotime('2026-12-30 14:00:00');
+        $now = time();
         DB::table('devices')->insert([
             'device_id' => 40,
             'hostname' => 'sw-batch-01',
