@@ -54,11 +54,11 @@ final class SemaphoreServiceProvider extends ServiceProvider
             $plugins->publishHook(self::NAME, SettingsHook::class, SemaphoreSettings::class);
         }
 
-        // 4.10 Persistent background deployment controller via Laravel Scheduler (`schedule:run`)
+        // 4.10 Persistent background deployment & automatic post-run validation via Laravel Scheduler (`schedule:run`)
         if ($this->app->runningInConsole() && class_exists(SemaphoreRolloutTickCommand::class)) {
             $this->commands([SemaphoreRolloutTickCommand::class]);
         }
-        if ((bool) config('semaphore.background_rollouts', true) && class_exists(Schedule::class)) {
+        if (((bool) config('semaphore.background_rollouts', true) || (bool) config('semaphore.auto_validation', true)) && class_exists(Schedule::class)) {
             $this->app->booted(function (): void {
                 try {
                     $schedule = $this->app->make(Schedule::class);

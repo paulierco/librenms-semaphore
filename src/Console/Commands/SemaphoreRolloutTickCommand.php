@@ -6,46 +6,69 @@ namespace LibreNMS\Plugins\Semaphore\Console\Commands;
 
 use Illuminate\Console\Command;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\PostRunValidationService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutService;
 
 /**
- * Persistent background deployment controller command (Section 4.10).
+ * Persistent background deployment & post-run validation controller command (Section 4.10).
  * Scheduled every minute via Laravel's scheduler (`schedule:run`) so rolling
- * deployments advance, soak, validate, and reconcile automatically even when
- * no engineer browser session is open or after a web server restart.
+ * deployments advance, soak, validate, and reconcile automatically and completed
+ * non-dry-run jobs receive fresh-poll Change impact validation even when no
+ * engineer browser session is open.
  */
 final class SemaphoreRolloutTickCommand extends Command
 {
-    protected $signature = 'semaphore:rollout-tick {--dry-run : List active rollouts without advancing them}';
+    protected $signature = 'semaphore:rollout-tick {--dry-run : Report status without modifying rollouts or validations}';
 
-    protected $description = 'Advance active LibreNMS Semaphore rolling deployments and reconcile interrupted waves';
+    protected $description = 'Advance active LibreNMS Semaphore rolling deployments and process automatic post-run validations';
 
-    public function handle(RolloutService $rollouts): int
+    public function handle(RolloutService $rollouts, ?PostRunValidationService $postValidation = null): int
     {
         if (! SemaphoreServiceProvider::isEnabled() || ! SemaphoreServiceProvider::isConfigured()) {
             return self::SUCCESS;
         }
-        if ((bool) config('semaphore.read_only_mode', false)) {
-            $this->info('Semaphore plugin is in read-only mode; skipping rollout tick.');
-
-            return self::SUCCESS;
-        }
         if ($this->option('dry-run')) {
-            $this->info('Dry-run mode enabled; no rollout state changes executed.');
+            $this->info('Dry-run mode enabled; no rollout or validation state changes executed.');
 
             return self::SUCCESS;
         }
 
-        $res = $rollouts->reconcileActiveRollouts('scheduler');
-        $this->info(sprintf(
-            'Semaphore rollout tick: checked=%d advanced=%d reconciled=%d errors=%d',
-            $res['checked'],
-            $res['advanced'],
-            $res['reconciled'],
-            count($res['errors'])
-        ));
-        foreach ($res['errors'] as $err) {
-            $this->warn($err);
+        $readOnly = (bool) config('semaphore.read_only_mode', false);
+
+        if ((bool) config('semaphore.background_rollouts', true)) {
+            if ($readOnly) {
+                $this->info('Semaphore plugin is in read-only mode; skipping rollout progression.');
+            } else {
+                $res = $rollouts->reconcileActiveRollouts('scheduler');
+                $this->info(sprintf(
+                    'Semaphore rollout tick: checked=%d advanced=%d reconciled=%d errors=%d',
+                    $res['checked'],
+                    $res['advanced'],
+                    $res['reconciled'],
+                    count($res['errors'])
+                ));
+                foreach ($res['errors'] as $err) {
+                    $this->warn($err);
+                }
+            }
+        }
+
+        if ((bool) config('semaphore.auto_validation', true)) {
+            $valSvc = $postValidation ?? app(PostRunValidationService::class);
+            $valRes = $valSvc->tick();
+            $this->info(sprintf(
+                'Semaphore post-run validation tick: reconciled=%d apiCalls=%d pending=%d validated=%d inconclusive=%d stillPending=%d errors=%d',
+                $valRes['reconciled'],
+                $valRes['apiCalls'],
+                $valRes['checkedPending'],
+                $valRes['validated'],
+                $valRes['inconclusive'],
+                $valRes['stillPending'],
+                count($valRes['errors'])
+            ));
+            foreach ($valRes['errors'] as $err) {
+                $this->warn($err);
+            }
         }
 
         return self::SUCCESS;

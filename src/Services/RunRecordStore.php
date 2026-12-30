@@ -20,6 +20,13 @@ class RunRecordStore
 {
     public const TABLE = 'semaphore_runs';
 
+    /** Special terminal/error statuses that must never be overwritten by terminal polling or validation ticks. */
+    public const PROTECTED_STATUSES = [
+        'limit_violation',
+        'ambiguous_timeout',
+        'failed_trigger',
+    ];
+
     private static bool $tableChecked = false;
 
     public static function resetTableCheckCache(): void
@@ -79,6 +86,10 @@ class RunRecordStore
         }
         $cleanIds = array_values(array_unique(array_filter(array_map('intval', $deviceIds), static fn (int $id): bool => $id > 0)));
         $now = now();
+        $dryRun = array_key_exists('dry_run', $meta) && $meta['dry_run'] !== null
+            ? (bool) $meta['dry_run']
+            : null;
+        $rolloutId = ! empty($meta['rollout_id']) ? (int) $meta['rollout_id'] : null;
 
         return (int) DB::table(self::TABLE)->insertGetId([
             'run_uuid' => (string) ($meta['run_uuid'] ?? self::generateUuid()),
@@ -89,10 +100,12 @@ class RunRecordStore
             'user_id' => $userId,
             'username' => substr($username, 0, 100),
             'device_ids' => json_encode($cleanIds),
+            'dry_run' => $dryRun,
             'git_ref' => ! empty($meta['git_ref']) ? substr((string) $meta['git_ref'], 0, 120) : null,
             'maintenance_schedule_id' => $maintenanceScheduleId,
             'change_ticket' => ! empty($meta['change_ticket']) ? substr((string) $meta['change_ticket'], 0, 64) : null,
             'approval_id' => ! empty($meta['approval_id']) ? (int) $meta['approval_id'] : null,
+            'rollout_id' => $rolloutId,
             'approval_state' => substr((string) ($meta['approval_state'] ?? 'not_required'), 0, 24),
             'status' => 'pending',
             'validation_state' => 'not_run',
@@ -156,15 +169,139 @@ class RunRecordStore
         ]);
     }
 
-    public function markTerminalStatus(int $recordId, string $status): void
+    public function markTerminalStatus(int $recordId, string $status, ?string $finishedAt = null): bool
     {
         if ($recordId <= 0 || ! $this->ensureTable()) {
-            return;
+            return false;
         }
-        DB::table(self::TABLE)->where('id', $recordId)->update([
-            'status' => substr(strtolower(trim($status)), 0, 32),
+        $cleanStatus = substr(strtolower(trim($status)), 0, 32);
+        if ($cleanStatus === '' || in_array($cleanStatus, self::PROTECTED_STATUSES, true)) {
+            return false;
+        }
+        $update = [
+            'status' => $cleanStatus,
             'updated_at' => now(),
-        ]);
+        ];
+        if ($finishedAt !== null && trim($finishedAt) !== '') {
+            $update['finished_at'] = trim($finishedAt);
+        }
+
+        $affected = DB::table(self::TABLE)
+            ->where('id', $recordId)
+            ->whereNotIn('status', self::PROTECTED_STATUSES)
+            ->update($update);
+
+        return $affected > 0;
+    }
+
+    /**
+     * Transition a run's validation_state from 'not_run' to 'validation_pending'.
+     * Idempotent: will not clobber already-completed validations or protected statuses.
+     */
+    public function markValidationPending(int $recordId): bool
+    {
+        if ($recordId <= 0 || ! $this->ensureTable()) {
+            return false;
+        }
+
+        $affected = DB::table(self::TABLE)
+            ->where('id', $recordId)
+            ->where('validation_state', 'not_run')
+            ->whereNotIn('status', self::PROTECTED_STATUSES)
+            ->update([
+                'validation_state' => DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING,
+                'updated_at' => now(),
+            ]);
+
+        return $affected > 0;
+    }
+
+    /**
+     * Oldest-first bounded batch of open (submitted/running) non-dry-run, non-rollout runs
+     * that may have reached a terminal state while no browser was open.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function findOpenNonRolloutRuns(int $limit = 10): array
+    {
+        if (! $this->ensureTable()) {
+            return [];
+        }
+
+        $rows = DB::table(self::TABLE)
+            ->whereIn('status', ['submitted', 'running'])
+            ->whereNotNull('task_id')
+            ->where('dry_run', false)
+            ->whereNull('rollout_id')
+            ->where(static function ($q): void {
+                $q->whereNull('idempotency_key')
+                    ->orWhere('idempotency_key', 'not like', 'rollout-%');
+            })
+            ->orderBy('id', 'asc')
+            ->limit(max(1, min(50, $limit)))
+            ->get();
+
+        $out = [];
+        foreach ($rows as $row) {
+            $out[] = $this->hydrateRow($row);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Oldest-first bounded batch of non-dry-run, non-rollout runs waiting for post-run
+     * LibreNMS fresh-poll validation.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function findPendingValidations(int $limit = 20): array
+    {
+        if (! $this->ensureTable()) {
+            return [];
+        }
+
+        $rows = DB::table(self::TABLE)
+            ->where('validation_state', DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING)
+            ->where('dry_run', false)
+            ->whereNotIn('status', self::PROTECTED_STATUSES)
+            ->whereNull('rollout_id')
+            ->where(static function ($q): void {
+                $q->whereNull('idempotency_key')
+                    ->orWhere('idempotency_key', 'not like', 'rollout-%');
+            })
+            ->orderBy('id', 'asc')
+            ->limit(max(1, min(50, $limit)))
+            ->get();
+
+        $out = [];
+        foreach ($rows as $row) {
+            $out[] = $this->hydrateRow($row);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Attach compact validation_state metadata from a batched findManyByTasks() map
+     * onto a list of normalized Semaphore task rows (zero extra queries).
+     *
+     * @param list<array<string,mixed>> $tasks
+     * @param array<int,array<string,mixed>> $runMap
+     * @return list<array<string,mixed>>
+     */
+    public static function attachValidationMeta(array $tasks, array $runMap): array
+    {
+        foreach ($tasks as $idx => $task) {
+            $tid = (int) ($task['id'] ?? 0);
+            $run = ($tid > 0 && isset($runMap[$tid])) ? $runMap[$tid] : null;
+            $valState = $run !== null ? (string) ($run['validation_state'] ?? 'not_run') : 'not_run';
+            $tasks[$idx]['validation_state'] = $valState;
+            $badge = DeviceStateSnapshotService::validationBadge($valState);
+            $tasks[$idx]['validation_badge'] = $badge;
+        }
+
+        return $tasks;
     }
 
     /** @param array<int,array<string,mixed>> $beforeSnapshot */
@@ -193,7 +330,7 @@ class RunRecordStore
         }
         try {
             $valState = is_string($validationResult['outcome'] ?? null) && $validationResult['outcome'] !== ''
-                ? substr($validationResult['outcome'], 0, 32)
+                ? substr($validationResult['outcome'], 0, 24)
                 : (! empty($validationResult['passed']) ? 'validation_successful' : 'validation_failed');
             DB::table(self::TABLE)->where('id', $recordId)->update([
                 'after_snapshot' => json_encode($afterSnapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
@@ -362,12 +499,15 @@ class RunRecordStore
             'user_id' => (int) ($row->user_id ?? 0),
             'username' => (string) ($row->username ?? ''),
             'device_ids' => $deviceIds,
+            'dry_run' => property_exists($row, 'dry_run') && $row->dry_run !== null ? (bool) $row->dry_run : null,
             'git_ref' => isset($row->git_ref) ? (string) $row->git_ref : null,
             'maintenance_schedule_id' => isset($row->maintenance_schedule_id) ? (int) $row->maintenance_schedule_id : null,
             'change_ticket' => isset($row->change_ticket) ? (string) $row->change_ticket : null,
             'approval_id' => isset($row->approval_id) ? (int) $row->approval_id : null,
+            'rollout_id' => isset($row->rollout_id) ? (int) $row->rollout_id : null,
             'approval_state' => (string) ($row->approval_state ?? 'not_required'),
             'status' => (string) ($row->status ?? ''),
+            'finished_at' => isset($row->finished_at) && trim((string) $row->finished_at) !== '' ? (string) $row->finished_at : null,
             'validation_state' => (string) ($row->validation_state ?? 'not_run'),
             'idempotency_key' => isset($row->idempotency_key) ? (string) $row->idempotency_key : null,
             'params_hash' => isset($row->params_hash) ? (string) $row->params_hash : null,
@@ -378,6 +518,7 @@ class RunRecordStore
             'device_results' => is_array($devResults) ? $devResults : null,
             'oxidized_revisions' => is_array($oxRevs) ? $oxRevs : null,
             'created_at' => (string) ($row->created_at ?? ''),
+            'updated_at' => (string) ($row->updated_at ?? ''),
         ];
     }
 }
