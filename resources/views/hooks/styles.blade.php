@@ -105,10 +105,14 @@
 .sem-table tbody tr:last-child td { border-bottom:0; }
 .sem-table tbody tr:hover td { background:var(--sem-hover); }
 .sem-table tbody tr td:first-child { box-shadow:inset 3px 0 0 transparent; }
-.sem-table tbody tr:has(.sem-badge-ok) td:first-child { box-shadow:inset 3px 0 0 var(--sem-ok); }
-.sem-table tbody tr:has(.sem-badge-err) td:first-child { box-shadow:inset 3px 0 0 var(--sem-err); }
-.sem-table tbody tr:has(.sem-badge-run) td:first-child { box-shadow:inset 3px 0 0 var(--sem-info); }
-.sem-table tbody tr:has(.sem-badge-warn) td:first-child { box-shadow:inset 3px 0 0 var(--sem-warn); }
+.sem-table tbody tr:not([data-sem-job-row]):has(.sem-badge-ok) td:first-child,
+.sem-table tbody tr[data-sem-job-row]:has(td[data-sem-status-cell] .sem-badge-ok) td:first-child { box-shadow:inset 3px 0 0 var(--sem-ok); }
+.sem-table tbody tr:not([data-sem-job-row]):has(.sem-badge-err) td:first-child,
+.sem-table tbody tr[data-sem-job-row]:has(td[data-sem-status-cell] .sem-badge-err) td:first-child { box-shadow:inset 3px 0 0 var(--sem-err); }
+.sem-table tbody tr:not([data-sem-job-row]):has(.sem-badge-run) td:first-child,
+.sem-table tbody tr[data-sem-job-row]:has(td[data-sem-status-cell] .sem-badge-run) td:first-child { box-shadow:inset 3px 0 0 var(--sem-info); }
+.sem-table tbody tr:not([data-sem-job-row]):has(.sem-badge-warn) td:first-child,
+.sem-table tbody tr[data-sem-job-row]:has(td[data-sem-status-cell] .sem-badge-warn) td:first-child { box-shadow:inset 3px 0 0 var(--sem-warn); }
 .sem-table tbody tr td:last-child, .sem-table thead th:last-child { text-align:right; white-space:nowrap; }
 .sem-table td code { border-color:transparent; }
 
@@ -205,6 +209,7 @@ body.sem-log-fullscreen-open { overflow:hidden; }
 .sem-impact-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
 .sem-impact-title-wrap { display:inline-flex; align-items:baseline; flex-wrap:wrap; gap:2px; font-size:13px; color:var(--sem-ink); }
 .sem-impact-note { margin-top:6px; font-size:12px; color:var(--sem-muted); line-height:1.45; }
+.sem-impact-note.is-err { color:var(--sem-err); font-weight:600; }
 .sem-impact-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:10px; margin-top:10px; }
 .sem-impact-card { border:1px solid var(--sem-border); border-left:4px solid var(--sem-idle); border-radius:var(--sem-radius-sm); background:var(--sem-card); padding:10px 12px; color:var(--sem-ink); }
 .sem-impact-card.is-ok { border-left-color:var(--sem-ok); }

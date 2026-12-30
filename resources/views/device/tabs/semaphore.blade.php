@@ -495,7 +495,7 @@
                                                 @if(!empty($task['dry_run']))<span class="sem-badge sem-badge-warn" style="margin-left:4px">dry-run</span>@endif
                                                 @if(!empty($task['diff']))<span class="sem-badge sem-badge-muted" style="margin-left:4px">diff</span>@endif
                                             </td>
-                                            <td><span class="sem-badge {{ $statusBadge($st) }}">{{ $st }}</span></td>
+                                            <td data-sem-status-cell><span class="sem-badge {{ $statusBadge($st) }}">{{ $st }}</span></td>
                                             <td>
                                                 @if($valBadge !== null)
                                                     <span class="sem-badge {{ $valBadge['badgeClass'] }}" data-sem-impact-badge="{{ $valBadge['key'] }}">{{ $valBadge['label'] }}</span>

@@ -1046,6 +1046,7 @@
             }
 
             const tdSt = document.createElement('td');
+            tdSt.setAttribute('data-sem-status-cell', '');
             const bSt = document.createElement('span');
             bSt.className = statusClass(st);
             bSt.textContent = st;

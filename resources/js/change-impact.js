@@ -262,6 +262,11 @@
             }
             note.textContent = reason;
             box.appendChild(note);
+        } else if (verdict.key === 'failed' && validation && validation.failureReason) {
+            const note = doc.createElement('div');
+            note.className = 'sem-impact-note is-err';
+            note.textContent = String(validation.failureReason);
+            box.appendChild(note);
         } else if (verdict.key === 'pending') {
             const note = doc.createElement('div');
             note.className = 'sem-impact-note';
