@@ -99,7 +99,7 @@ Template **policies** (risk level, supported OS/models, maximum parallel hosts, 
 | Setting | Default | UI | Description |
 |---|---|:-:|---|
 | `SEMAPHORE_AUTO_VALIDATION` | `true` | | Automatically capture an after-state LibreNMS snapshot and compute the Change impact summary for every completed non-dry-run job via the LibreNMS scheduler (`semaphore:rollout-tick`). |
-| `SEMAPHORE_VALIDATION_TIMEOUT_MINUTES` | `30` | | Minutes to wait after a job finishes for every target device to get a fresh LibreNMS poll (`last_polled > finished_at`) before marking validation inconclusive (5–180). |
+| `SEMAPHORE_VALIDATION_TIMEOUT_MINUTES` | `30` | | Minutes to wait after a job finishes for every device to be polled again by LibreNMS (5–180). When time runs out, devices that are still down are marked **failed** (*unreachable after change*); devices that are up but not polled yet are marked **inconclusive**. |
 
 ## Approvals and change tickets
 
@@ -184,6 +184,8 @@ Shows per-switch report and log files in the console. This needs a separate read
 | `SEMAPHORE_REPORTS_TIMEOUT_SECONDS` | `10` | | Timeout (2–30). |
 | `SEMAPHORE_REPORTS_MAX_BYTES` | `5242880` | | Largest file the plugin will fetch (64 KiB – 25 MiB). |
 
+The service must serve files named per device hostname, in one folder: `<host>.txt` (summary report), `<host>_upgrade_progress.log`, `<host>_aos6_upgrade_progress.log`, `<host>_aos6_transcript.log`, and `.pre_<host>.json` or `.pre_aos6_<host>.json` (pre-change baseline). Only these names are fetched; report text is redacted before display.
+
 ### Alert templates
 
 To link LibreNMS alert notifications to the device's Automation tab, add this to an alert template:
@@ -204,9 +206,3 @@ To link LibreNMS alert notifications to the device's Automation tab, add this to
 | `standard_production` | Pre-flight enforced, maintenance required, Oxidized backups, background rollouts. |
 | `critical_infrastructure` | As standard, plus SSH pre-flight, RBAC, ServiceNow tickets, no team task control. |
 | `ot_production` | As critical, plus skip devices in maintenance, 30-minute auto-maintenance, stricter freshness limits, max 25 hosts per group run. |
-
-## Not currently used
-
-| Setting | Default | Note |
-|---|---|---|
-| `SEMAPHORE_EXPERIMENTAL_MODULES` | `false` | Defined in `config/semaphore.php`, but nothing reads it yet. Changing it has no effect. |

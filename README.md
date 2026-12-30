@@ -1,16 +1,63 @@
 # LibreNMS Semaphore
 
-Run Ansible playbooks on your network devices from inside LibreNMS.
+[![Tests](https://github.com/paulierco/librenms-semaphore/actions/workflows/tests.yml/badge.svg)](https://github.com/paulierco/librenms-semaphore/actions/workflows/tests.yml)
+[![Latest release](https://img.shields.io/github/v/release/paulierco/librenms-semaphore)](https://github.com/paulierco/librenms-semaphore/releases)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-This plugin connects LibreNMS to [Semaphore UI](https://semaphoreui.com), a web front end for Ansible. Engineers pick a device (or a group of devices) in LibreNMS, choose a Semaphore template such as "Backup config" or "Firmware upgrade", and watch the job run live. LibreNMS permissions decide who can run what, on which devices.
+**Run Ansible playbooks on your network devices from inside LibreNMS, and see what changed afterwards.**
 
-> **Status:** built for and used by a small internal network team. Read the [security model](docs/security-model.md) before pointing it at production equipment.
+This plugin connects [LibreNMS](https://www.librenms.org) to [Semaphore UI](https://semaphoreui.com), a web front end for Ansible. Engineers open a device (or a device group) in LibreNMS, pick a template like *Backup config* or *Firmware upgrade*, and watch it run live. Your existing LibreNMS permissions decide who can run what, on which devices. When the job finishes, the plugin compares the device's state before and after the change, using the monitoring data LibreNMS already collects.
+
+![The Automation tab on a LibreNMS device page](docs/images/device-tab.png)
+
+---
+
+## Why
+
+- **Automation where your devices already are.** No second inventory to keep in sync and no separate tool to log in to. The device page in LibreNMS becomes the place to act on the device.
+- **LibreNMS permissions, not a parallel user system.** If a user can edit a device in LibreNMS, they can run automation on it; if not, they can't.
+- **Know whether the change worked.** After every real run, a *Change impact* card shows firmware before → after, ports that went down, new alerts, lost LLDP neighbours, LACP and PSU changes, and the config diff from Oxidized.
+- **Guard rails for real networks.** Typed confirmation, maintenance windows, device locks, pre-flight checks and optional change approvals.
+
+> Developed and used in production by a network operations team, mainly with Alcatel-Lucent OmniSwitch (AOS6/AOS7). It works with any device Ansible can manage. Read the [security model](docs/security-model.md) before pointing it at production equipment.
+
+## Screenshots
+
+**Change impact after a run**, next to the live console:
+
+![Change impact card and live console](docs/images/change-impact.png)
+
+**Group runner**: run a template on a LibreNMS Device Group, or on a canary first:
+
+![Group runner](docs/images/group-runner.png)
+
+Dark mode follows the LibreNMS theme ([screenshot](docs/images/dark-mode.png)).
+
+## How it works
+
+```mermaid
+flowchart LR
+    U[Engineer] -->|Device page / group runner| L[LibreNMS + this plugin]
+    L -->|Checks LibreNMS permissions,<br/>locks, maintenance, approvals| L
+    L -->|Starts template with --limit| S[Semaphore UI]
+    S -->|ansible-playbook| D[(Network devices)]
+    S -->|Live log| L
+    L -.->|Optional: dynamic inventory| S
+    D -->|SNMP polling| L
+    L -->|Before/after snapshot<br/>= Change impact| U
+```
+
+1. The plugin checks permissions and safety rules, takes a snapshot of each device's state from LibreNMS, and starts the Semaphore template, limited to the selected devices.
+2. Semaphore runs Ansible; the plugin streams the output into the LibreNMS page.
+3. When the job ends and LibreNMS has polled the devices again, the plugin compares the new state with the snapshot and shows the result.
+
+Nothing is installed on your network devices, and Semaphore stays the place where playbooks, inventories and credentials live.
 
 ---
 
 ## Contents
 
-1. [What you get](#what-you-get)
+1. [Features](#features)
 2. [Requirements](#requirements)
 3. [Installation](#installation)
 4. [Preparing Semaphore templates](#preparing-semaphore-templates)
@@ -19,19 +66,18 @@ This plugin connects LibreNMS to [Semaphore UI](https://semaphoreui.com), a web 
 7. [Safety features](#safety-features)
 8. [Optional integrations](#optional-integrations)
 9. [Troubleshooting](#troubleshooting)
-10. [Development](#development)
+10. [Contributing](#contributing)
 
 Full settings reference: **[docs/configuration.md](docs/configuration.md)**
 
----
+## Features
 
-## What you get
-
-- **An Automation tab on every device.** See the templates that fit that device, run one, and follow the output live.
-- **A group runner.** Run a template across a LibreNMS Device Group or a hand-picked list of switches.
-- **A live console** with colours, search, a `PLAY RECAP` summary, full-screen view, copy/download and stop.
-- **Job history** per device and per project, with re-run (same parameters) and log viewing.
-- **Guard rails:** typed confirmation for risky templates, LibreNMS maintenance windows, device locks, pre-flight checks, optional change approvals.
+- **Automation tab on every device.** The templates that fit that device, run with one click, live output.
+- **Group runner.** Run a template across a LibreNMS Device Group (all members, a selection, or a single canary first) or a filtered list of devices.
+- **Live console.** Colours, search, `PLAY RECAP` summary, full screen, copy/download, stop.
+- **Change impact.** Automatic before/after comparison from LibreNMS data after every real run, with an Impact badge in job history.
+- **Job history** per device and per project, with re-run using the same parameters.
+- **Guard rails:** typed confirmation, maintenance windows, device locks, pre-flight checks, optional change approvals and change tickets.
 - **Settings in the LibreNMS UI.** No `.env` editing needed; the API token is stored encrypted.
 - **Optional extras:** rolling deployments in waves, firmware compliance, Semaphore project management, a dynamic Ansible inventory fed from LibreNMS, and Oxidized / ServiceNow / Nautobot integration.
 
@@ -80,6 +126,7 @@ Run these as the `librenms` user (not root) from `/opt/librenms`:
 ```sh
 composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
 ./lnms plugin:add community/librenms-semaphore 1.2.0
+php artisan migrate --force
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear
@@ -101,9 +148,19 @@ Click **Test connection & list projects** to check it, then save.
 
 Prefer `.env`? The same three values work there (`SEMAPHORE_URL`, `SEMAPHORE_TOKEN`, `SEMAPHORE_PROJECT_ID`). Values saved in the UI take priority over `.env`, and **Reset to .env defaults** clears them.
 
-### 4. Optional: background rollouts
+### 4. Background tasks
 
-Rolling deployments advance in the background through the LibreNMS scheduler (`semaphore:rollout-tick`). The standard LibreNMS cron already runs the scheduler; nothing extra is needed unless you've disabled it.
+Rolling deployments and the automatic Change impact check run in the background through the LibreNMS scheduler (`semaphore:rollout-tick`, every minute). The standard LibreNMS cron already runs the scheduler, so nothing extra is needed unless you've disabled it.
+
+### Upgrading
+
+```sh
+./lnms plugin:add community/librenms-semaphore <new-version>
+php artisan migrate --force
+php artisan view:clear && php artisan config:clear && php artisan route:clear
+```
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 ## Preparing Semaphore templates
 
@@ -131,13 +188,26 @@ Devices are matched to your Ansible inventory by **hostname** (or by **IP** if y
 Open **Overview → Plugins → Semaphore Automation**, then choose either:
 
 - **LibreNMS Device Group**, optionally ticking only some members or a single canary, or
-- **Ad-hoc switches**, filtered by OS, location or name.
+- **Ad-hoc devices**, filtered by OS, location or name.
 
 The same page holds recent jobs, schedules, activity, rolling deployments, firmware compliance and approvals.
 
 ### The console
 
 Colour output, search, auto-scroll, font size, resizable or full-screen view, copy and download the log, stop the task, and a `PLAY RECAP` table where clicking a host filters its output. After a successful run you can trigger a LibreNMS rediscovery of the device. If the plugin created a maintenance window, you can end it from here.
+
+### Change impact
+
+After every real (non-dry-run) job, the plugin waits until LibreNMS has polled the devices again, then compares their state with a snapshot taken just before the job:
+
+| Check | Example |
+|---|---|
+| Firmware | `8.10.94.R04 → 8.10.107.R01` |
+| Ports up, with the names of ports that went down | `46 → 45`, *Ports down after change: 1/1/31* |
+| Critical alerts, LLDP neighbours, LACP members, PSUs, stack members | new alerts, lost neighbours, members down |
+| Config (with Oxidized) | *Config changed: 6 lines — view diff* |
+
+The result shows as a card in the console and as an **Impact** badge (passed, warnings, failed, pending, inconclusive) in job history. A device that is still unreachable when the wait time runs out (default 30 minutes) is marked **failed**. It also works if nobody keeps the page open. Dry runs are never checked. **Re-validate now** runs the comparison again on demand. Settings: `SEMAPHORE_AUTO_VALIDATION` and `SEMAPHORE_VALIDATION_TIMEOUT_MINUTES`.
 
 ## Who can do what
 
@@ -184,7 +254,7 @@ All of these are optional unless noted. See [configuration](docs/configuration.m
 | Integration | What it adds | Where to read more |
 |---|---|---|
 | Dynamic inventory | A JSON inventory endpoint fed from LibreNMS, plus [`scripts/librenms_inventory.py`](scripts/librenms_inventory.py) for Semaphore | [configuration → inventory](docs/configuration.md#dynamic-inventory) |
-| Oxidized | Config backups before/after changes; backup-age pre-flight check | [configuration → integrations](docs/configuration.md#integrations) |
+| Oxidized | Config backups before/after changes, config diff in Change impact, backup-age pre-flight check | [configuration → integrations](docs/configuration.md#integrations) |
 | ServiceNow | Change-ticket checks and work notes | [configuration → integrations](docs/configuration.md#integrations) |
 | Nautobot | Role, site and intended-config details | [configuration → integrations](docs/configuration.md#integrations) |
 | Runner reports | Per-switch report files in the console (needs a separate reports service on the Semaphore runner, not included here) | [configuration → integrations](docs/configuration.md#integrations) |
@@ -200,8 +270,11 @@ All of these are optional unless noted. See [configuration](docs/configuration.m
 | Connection test fails | URL and token; HTTPS vs **Allow plain HTTP**; internal CA → set **Internal CA certificate bundle**. |
 | Settings changes don't apply | You edited `.env` while UI settings are saved (the UI wins), or config is cached: run `php artisan config:clear`. |
 | Job runs on the wrong hosts or none | Inventory host names must match the LibreNMS hostname (or IP, if that's your target field). |
+| Change impact stays "pending" | LibreNMS hasn't polled the device since the job ended, or the scheduler isn't running (check the LibreNMS cron). |
 
-## Development
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 ```sh
 composer install --no-interaction --prefer-dist
@@ -211,8 +284,8 @@ vendor/bin/phpstan analyse --configuration=phpstan.neon.dist
 node tests/js-modules.js && node tests/task-script.js
 ```
 
-CI runs the same checks. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+CI runs the same checks on PHP 8.2, 8.3 and 8.4. Security issues: please report them privately as described in [SECURITY.md](SECURITY.md), not as public issues.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GPL-3.0-or-later, the same license as LibreNMS. See [LICENSE](LICENSE).

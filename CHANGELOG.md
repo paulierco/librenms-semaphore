@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Public release preparation
+- **README:** rewritten for a public audience, with screenshots (device tab, Change impact, group runner, dark mode), a "how it works" diagram, upgrade steps and a Change impact section.
+- **License:** `LICENSE` now contains the full GPL-3.0 text, so GitHub and Packagist detect it correctly.
+- **GitHub templates:** bug report and feature request forms, plus a pull request checklist.
+- **Removed dead code:** the unused `public/js/semaphore-core.js`, `src/DTO/ExecutionResult.php` and the `SEMAPHORE_EXPERIMENTAL_MODULES` setting (it was never read), with the test that only covered them.
+- **Docs:** the validation timeout description now matches the behaviour (unreachable devices fail, stale ones are inconclusive), and the runner reports file names are documented.
+
 ## v1.2.0
 
 ### Automatic Change Impact Summary (PR #39)
