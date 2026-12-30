@@ -156,6 +156,9 @@ final class SemaphoreGlobalController
                 $activeProjectId,
                 $service->recentTasks($templates, 40, $activeProjectId)
             );
+            $recentTaskIds = array_values(array_filter(array_map(static fn (array $t): int => (int) ($t['id'] ?? 0), $recentTasks)));
+            $recentRunMap = app(RunRecordStore::class)->findManyByTasks($activeProjectId, $recentTaskIds);
+            $recentTasks = RunRecordStore::attachValidationMeta($recentTasks, $recentRunMap);
             $schedules = $service->schedules($templates, $activeProjectId);
             $views = $service->views($activeProjectId);
             $events = $service->events(40, $activeProjectId);

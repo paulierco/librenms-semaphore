@@ -111,8 +111,13 @@ assertArch($locks->acquire([10], 'run-conflict', 60)['acquired'] === false,
 assertArch(str_contains($orchSrc, '$keepLock = true') && str_contains($orchSrc, 'if (! $keepLock)'),
     '2.2 ExecutionOrchestrator keeps device lock held after submission and on ambiguous timeout');
 $ctrlSrc = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreTaskController.php');
-assertArch(str_contains($ctrlSrc, '$lockService->renew(') && str_contains($ctrlSrc, '$lockService->release('),
-    '2.2 SemaphoreTaskController renews lease while running and releases lock on terminal state');
+$postValSrc = (string) file_get_contents(__DIR__.'/../src/Services/PostRunValidationService.php');
+assertArch(
+    str_contains($ctrlSrc, '$lockService->renew(')
+    && str_contains($ctrlSrc, 'finalizeTerminalRun(')
+    && str_contains($postValSrc, '$this->locks->release('),
+    '2.2 SemaphoreTaskController renews lease while running and releases lock via shared PostRunValidationService::finalizeTerminalRun()'
+);
 
 // 2.3 Critical: Pre-flight enforcement fails closed (HTTP 503) when an exception occurs
 assertArch(str_contains($orchSrc, 'if ($enforcePreflight)') && str_contains($orchSrc, 'Pre-flight enforcement is enabled, but pre-flight evaluation failed'),

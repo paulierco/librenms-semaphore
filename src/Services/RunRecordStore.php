@@ -418,7 +418,7 @@ class RunRecordStore
         return $latest;
     }
 
-    /** @return ?array{id:int,project_id:int,task_id:?int,template_id:int,user_id:int,username:string,device_ids:list<int>,maintenance_schedule_id:?int,status:string} */
+    /** @return ?array<string,mixed> */
     public function findByTask(int $projectId, int $taskId): ?array
     {
         if ($projectId <= 0 || $taskId <= 0 || ! $this->ensureTable()) {
@@ -437,7 +437,7 @@ class RunRecordStore
      * Batch-load run records for a set of task IDs in a project (avoids N+1 queries in history).
      *
      * @param list<int> $taskIds
-     * @return array<int,array{id:int,project_id:int,task_id:?int,template_id:int,user_id:int,username:string,device_ids:list<int>,maintenance_schedule_id:?int,status:string}>
+     * @return array<int,array<string,mixed>>
      */
     public function findManyByTasks(int $projectId, array $taskIds): array
     {
@@ -462,7 +462,7 @@ class RunRecordStore
         return $map;
     }
 
-    /** @return ?array{id:int,project_id:int,task_id:?int,template_id:int,user_id:int,username:string,device_ids:list<int>,maintenance_schedule_id:?int,status:string} */
+    /** @return ?array<string,mixed> */
     public function findByMaintenanceSchedule(int $scheduleId): ?array
     {
         if ($scheduleId <= 0 || ! $this->ensureTable()) {

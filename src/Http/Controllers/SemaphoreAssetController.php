@@ -18,6 +18,7 @@ final class SemaphoreAssetController
         'console-highlight.js',
         'adhoc-table.js',
         'report-viewer.js',
+        'change-impact.js',
     ];
 
     public function script(string $file): Response
