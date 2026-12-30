@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/paulierco/librenms-semaphore/blob/main/SECURITY.md
+    about: Please report security issues privately, not as a public issue.
+  - name: LibreNMS community forum
+    url: https://community.librenms.org/
+    about: General LibreNMS questions and discussion.
