@@ -18,8 +18,16 @@ class DeviceStateSnapshotService
     public const OUTCOME_EXECUTION_SUCCESSFUL = 'execution_successful';
     public const OUTCOME_VALIDATION_PENDING = 'validation_pending';
     public const OUTCOME_VALIDATION_SUCCESSFUL = 'validation_successful';
+    public const OUTCOME_VALIDATION_WARNINGS = 'validation_warnings';
     public const OUTCOME_VALIDATION_FAILED = 'validation_failed';
+    public const OUTCOME_VALIDATION_INCONCLUSIVE = 'validation_inconclusive';
     public const OUTCOME_MANUAL_INVESTIGATION = 'manual_investigation_required';
+
+    /** Maximum up-interface names recorded per device in a snapshot. */
+    public const MAX_UP_INTERFACES_SNAPSHOT = 500;
+
+    /** Maximum port names listed in a before/after ports_down or ports_up diff. */
+    public const MAX_PORT_DIFF_LIST = 50;
     /**
      * Capture health snapshots for a list of LibreNMS Device models (or objects).
      * Uses batched aggregate queries (zero N+1 queries) and degrades gracefully
@@ -41,6 +49,9 @@ class DeviceStateSnapshotService
             $lastPolled = isset($dev->last_polled) && trim((string) $dev->last_polled) !== ''
                 ? trim((string) $dev->last_polled)
                 : null;
+            $lastPing = isset($dev->last_ping) && trim((string) $dev->last_ping) !== ''
+                ? trim((string) $dev->last_ping)
+                : null;
             $pollAgeMins = null;
             if ($lastPolled !== null && ($ts = strtotime($lastPolled)) !== false) {
                 $pollAgeMins = round(max(0.0, (time() - $ts) / 60.0), 1);
@@ -51,9 +62,11 @@ class DeviceStateSnapshotService
                 'os' => trim((string) ($dev->os ?? '')),
                 'snmp_reachable' => ((int) ($dev->status ?? 0) === 1) && empty($dev->disabled),
                 'last_polled' => $lastPolled,
+                'last_ping' => $lastPing,
                 'poll_age_minutes' => $pollAgeMins,
                 'firmware' => trim((string) ($dev->version ?? '')),
                 'active_interfaces' => 0,
+                'up_interfaces' => [],
                 'lldp_neighbors' => 0,
                 'lacp_members' => 0,
                 'lacp_down' => 0,
@@ -101,6 +114,33 @@ class DeviceStateSnapshotService
                         }
                     }
                 }
+
+                // Batched list of up interface names per device (zero N+1 queries)
+                $nameCol = Schema::hasColumn('ports', 'ifName')
+                    ? 'ifName'
+                    : (Schema::hasColumn('ports', 'ifDescr') ? 'ifDescr' : null);
+                if ($nameCol !== null) {
+                    $portRows = DB::table('ports')
+                        ->select(['device_id', DB::raw("{$nameCol} AS if_name")])
+                        ->whereIn('device_id', $ids)
+                        ->where('ifOperStatus', 'up')
+                        ->where('deleted', 0)
+                        ->where('disabled', 0)
+                        ->get();
+                    $grouped = [];
+                    foreach ($portRows as $pr) {
+                        $did = (int) ($pr->device_id ?? 0);
+                        $name = trim((string) ($pr->if_name ?? ''));
+                        if ($did > 0 && $name !== '' && isset($byId[$did])) {
+                            $grouped[$did][$name] = true;
+                        }
+                    }
+                    foreach ($grouped as $did => $nameSet) {
+                        $names = array_keys($nameSet);
+                        usort($names, 'strnatcasecmp');
+                        $byId[$did]['up_interfaces'] = array_slice($names, 0, self::MAX_UP_INTERFACES_SNAPSHOT);
+                    }
+                }
             }
         } catch (\Throwable) {
             // Keep default 0 if query fails.
@@ -125,24 +165,32 @@ class DeviceStateSnapshotService
         } catch (\Throwable) {
         }
 
-        // Active LACP / LAG member ports per device
+        // Active & down LACP / LAG member ports per device (single batched query)
         try {
             if (Schema::hasTable('ports_stack') && Schema::hasTable('ports')) {
+                $hasAdminCol = Schema::hasColumn('ports', 'ifAdminStatus');
+                $downCond = $hasAdminCol
+                    ? "lp.ifOperStatus <> 'up' AND lp.disabled = 0 AND (lp.ifAdminStatus IS NULL OR lp.ifAdminStatus = 'up')"
+                    : "lp.ifOperStatus <> 'up' AND lp.disabled = 0";
                 $rows = DB::table('ports_stack AS ps')
                     ->join('ports AS hp', 'hp.port_id', '=', 'ps.high_port_id')
                     ->join('ports AS lp', 'lp.port_id', '=', 'ps.low_port_id')
-                    ->selectRaw('ps.device_id, COUNT(DISTINCT ps.low_port_id) AS cnt')
+                    ->selectRaw(
+                        "ps.device_id,
+                         COUNT(DISTINCT CASE WHEN lp.ifOperStatus = 'up' THEN ps.low_port_id END) AS up_cnt,
+                         COUNT(DISTINCT CASE WHEN {$downCond} THEN ps.low_port_id END) AS down_cnt"
+                    )
                     ->whereIn('ps.device_id', $ids)
                     ->where('ps.ifStackStatus', 'active')
                     ->where('hp.ifType', 'ieee8023adLag')
-                    ->where('lp.ifOperStatus', 'up')
                     ->where('lp.deleted', 0)
                     ->groupBy('ps.device_id')
                     ->get();
                 foreach ($rows as $r) {
                     $did = (int) $r->device_id;
                     if (isset($byId[$did])) {
-                        $byId[$did]['lacp_members'] = (int) $r->cnt;
+                        $byId[$did]['lacp_members'] = (int) ($r->up_cnt ?? 0);
+                        $byId[$did]['lacp_down'] = (int) ($r->down_cnt ?? 0);
                     }
                 }
             }
@@ -272,25 +320,139 @@ class DeviceStateSnapshotService
     }
 
     /**
+     * Evaluate LibreNMS reachability and poll freshness across all expected target devices
+     * relative to `$finishedAtTs`:
+     *   - A device with `status = 0` (or `disabled = 1` or missing) is classified as
+     *     `unreachableHostnames` (and `downConfirmedHostnames` when `last_ping > finishedAtTs`).
+     *     It is never considered freshly polled; while waiting it stays pending (may be
+     *     rebooting), and at timeout it fails validation as unreachable after change.
+     *   - A device that is up (`status = 1 && !disabled`) whose `last_polled` is missing
+     *     or `<= finishedAtTs` is classified as `staleHostnames` (pending while waiting,
+     *     inconclusive at timeout).
+     *   - `allFresh` is true only when every target device is up AND freshly polled.
+     *
+     * @param list<int> $expectedDeviceIds
+     * @param iterable<object> $devices
+     * @return array{
+     *   allFresh:bool,
+     *   staleHostnames:list<string>,
+     *   unreachableHostnames:list<string>,
+     *   downConfirmedHostnames:list<string>
+     * }
+     */
+    public static function checkDevicesFreshlyPolled(array $expectedDeviceIds, iterable $devices, int $finishedAtTs): array
+    {
+        $byId = [];
+        foreach ($devices as $dev) {
+            $id = (int) ($dev->device_id ?? 0);
+            if ($id > 0) {
+                $byId[$id] = $dev;
+            }
+        }
+
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $expectedDeviceIds), static fn (int $id): bool => $id > 0)));
+        if ($cleanIds === []) {
+            return [
+                'allFresh' => false,
+                'staleHostnames' => [],
+                'unreachableHostnames' => [],
+                'downConfirmedHostnames' => [],
+            ];
+        }
+
+        $stale = [];
+        $unreachable = [];
+        $downConfirmed = [];
+
+        foreach ($cleanIds as $id) {
+            if (! isset($byId[$id])) {
+                $unreachable[] = "device-{$id}";
+                continue;
+            }
+            $dev = $byId[$id];
+            $hostname = trim((string) ($dev->hostname ?? '')) ?: "device-{$id}";
+            $isUp = ((int) ($dev->status ?? 0) === 1) && empty($dev->disabled);
+
+            if (! $isUp) {
+                $unreachable[] = $hostname;
+                $rawPing = isset($dev->last_ping) ? trim((string) $dev->last_ping) : '';
+                $pingTs = $rawPing !== '' ? strtotime($rawPing) : false;
+                if ($pingTs !== false && $pingTs > $finishedAtTs) {
+                    $downConfirmed[] = $hostname;
+                }
+                continue;
+            }
+
+            $rawPoll = isset($dev->last_polled) ? trim((string) $dev->last_polled) : '';
+            $pollTs = $rawPoll !== '' ? strtotime($rawPoll) : false;
+            if ($pollTs === false || $pollTs <= $finishedAtTs) {
+                $stale[] = $hostname;
+            }
+        }
+
+        return [
+            'allFresh' => $unreachable === [] && $stale === [],
+            'staleHostnames' => $stale,
+            'unreachableHostnames' => $unreachable,
+            'downConfirmedHostnames' => $downConfirmed,
+        ];
+    }
+
+    /**
+     * Map a persisted `validation_state` string to a compact UI badge descriptor,
+     * or null when no validation has been scheduled/run.
+     *
+     * @return ?array{key:string,label:string,badgeClass:string}
+     */
+    public static function validationBadge(?string $validationState): ?array
+    {
+        $st = strtolower(trim((string) $validationState));
+
+        return match ($st) {
+            self::OUTCOME_VALIDATION_SUCCESSFUL, 'passed' => [
+                'key' => 'passed',
+                'label' => 'passed',
+                'badgeClass' => 'sem-badge-ok',
+            ],
+            self::OUTCOME_VALIDATION_WARNINGS, 'warnings' => [
+                'key' => 'warnings',
+                'label' => 'warnings',
+                'badgeClass' => 'sem-badge-warn',
+            ],
+            self::OUTCOME_VALIDATION_FAILED, 'failed', self::OUTCOME_MANUAL_INVESTIGATION => [
+                'key' => 'failed',
+                'label' => 'failed',
+                'badgeClass' => 'sem-badge-err',
+            ],
+            self::OUTCOME_VALIDATION_PENDING, 'pending' => [
+                'key' => 'pending',
+                'label' => 'pending',
+                'badgeClass' => 'sem-badge-run',
+            ],
+            self::OUTCOME_VALIDATION_INCONCLUSIVE, 'inconclusive' => [
+                'key' => 'inconclusive',
+                'label' => 'inconclusive',
+                'badgeClass' => 'sem-badge-muted',
+            ],
+            default => null,
+        };
+    }
+
+    /**
      * Compare before and after snapshots across one or more devices and produce
-     * per-metric Pass / Fail / Info verdicts for post-flight validation (3.4).
+     * per-metric Pass / Warn / Fail / Info verdicts and compact Change impact summaries.
      *
      * @param array<int|string,array<string,mixed>> $beforeByDevice
      * @param array<int|string,array<string,mixed>> $afterByDevice
-     * @param array{maxCpuPercent?:float,maxCpuDelta?:float} $thresholds
-     * @return array{
-     *   passed:bool,
-     *   failedChecks:int,
-     *   totalChecks:int,
-     *   validatedAt:string,
-     *   devices:list<array{
-     *     device_id:int,
-     *     hostname:string,
-     *     passed:bool,
-     *     failedChecks:int,
-     *     metrics:list<array{key:string,label:string,before:string,after:string,status:string}>
-     *   }>
-     * }
+     * @param array{
+     *   maxCpuPercent?:float,
+     *   maxCpuDelta?:float,
+     *   maxMemoryPercent?:float,
+     *   maxPortErrorDelta?:int,
+     *   expectedFirmware?:string,
+     *   finishedAt?:int|string|null
+     * } $thresholds
+     * @return array<string,mixed>
      */
     public static function compareSnapshots(array $beforeByDevice, array $afterByDevice, array $thresholds = []): array
     {
@@ -299,10 +461,20 @@ class DeviceStateSnapshotService
         $maxMem = (float) ($thresholds['maxMemoryPercent'] ?? 90.0);
         $maxErrorDelta = (int) ($thresholds['maxPortErrorDelta'] ?? 50);
         $expectedFirmware = trim((string) ($thresholds['expectedFirmware'] ?? ''));
+        $finishedTs = null;
+        if (isset($thresholds['finishedAt']) && $thresholds['finishedAt'] !== '') {
+            if (is_int($thresholds['finishedAt'])) {
+                $finishedTs = $thresholds['finishedAt'] > 0 ? $thresholds['finishedAt'] : null;
+            } elseif (is_string($thresholds['finishedAt'])) {
+                $parsedEnd = strtotime(trim($thresholds['finishedAt']));
+                $finishedTs = ($parsedEnd !== false && $parsedEnd > 0) ? $parsedEnd : null;
+            }
+        }
 
         $deviceResults = [];
         $totalChecks = 0;
         $totalFailed = 0;
+        $totalWarnings = 0;
         $hasStalePoll = false;
         $hasNonStaleFailure = false;
 
@@ -326,7 +498,40 @@ class DeviceStateSnapshotService
                     'device_id' => $id,
                     'hostname' => (string) ($before['hostname'] ?? "device-{$id}"),
                     'passed' => false,
+                    'verdict' => 'failed',
                     'failedChecks' => 1,
+                    'warningChecks' => 0,
+                    'ports_down' => [],
+                    'ports_down_total' => 0,
+                    'ports_up' => [],
+                    'ports_up_total' => 0,
+                    'summary' => [
+                        'snmp_reachable' => false,
+                        'firmware_before' => trim((string) ($before['firmware'] ?? '')) ?: '—',
+                        'firmware_after' => '—',
+                        'firmware_changed' => false,
+                        'ports_up_before' => (int) ($before['active_interfaces'] ?? 0),
+                        'ports_up_after' => 0,
+                        'ports_down' => [],
+                        'ports_down_total' => 0,
+                        'critical_alerts_before' => (int) ($before['critical_alerts'] ?? 0),
+                        'critical_alerts_after' => 0,
+                        'critical_alerts_new' => 0,
+                        'lldp_before' => (int) ($before['lldp_neighbors'] ?? 0),
+                        'lldp_after' => 0,
+                        'lldp_lost' => (int) ($before['lldp_neighbors'] ?? 0),
+                        'lacp_before' => (int) ($before['lacp_members'] ?? 0),
+                        'lacp_after' => 0,
+                        'lacp_down_before' => (int) ($before['lacp_down'] ?? 0),
+                        'lacp_down_after' => 0,
+                        'psu_total_before' => (int) ($before['psu_total'] ?? 0),
+                        'psu_total_after' => 0,
+                        'psu_failed_before' => (int) ($before['psu_failed'] ?? 0),
+                        'psu_failed_after' => 0,
+                        'stack_before' => (int) ($before['stack_members'] ?? 0),
+                        'stack_after' => 0,
+                        'last_polled' => null,
+                    ],
                     'metrics' => [[
                         'key' => 'after_snapshot',
                         'label' => 'Post-flight snapshot',
@@ -351,10 +556,20 @@ class DeviceStateSnapshotService
                 'status' => $aSnmp ? 'pass' : 'fail',
             ];
 
-            // 1b. Fresh LibreNMS poll guard (4.5): detect stale pre-reboot data
+            // 1b. Fresh LibreNMS poll guard (4.5): prefer comparison against task finishedAt when available
             $bPoll = trim((string) ($before['last_polled'] ?? ''));
             $aPoll = trim((string) ($after['last_polled'] ?? ''));
-            if ($bPoll !== '' && $aPoll !== '') {
+            if ($finishedTs !== null) {
+                $aTs = $aPoll !== '' ? strtotime($aPoll) : false;
+                $isFresh = ($aTs !== false && $aTs > $finishedTs);
+                $metrics[] = [
+                    'key' => 'fresh_poll',
+                    'label' => 'Fresh LibreNMS poll',
+                    'before' => $bPoll !== '' ? $bPoll : '—',
+                    'after' => $aPoll !== '' ? $aPoll : 'Not polled',
+                    'status' => $isFresh ? 'pass' : 'fail',
+                ];
+            } elseif ($bPoll !== '' && $aPoll !== '') {
                 $bTs = strtotime($bPoll);
                 $aTs = strtotime($aPoll);
                 $isFresh = ($bTs !== false && $aTs !== false) ? ($aTs > $bTs) : ($aPoll !== $bPoll);
@@ -382,16 +597,42 @@ class DeviceStateSnapshotService
                 'status' => $fwStatus,
             ];
 
-            // 3. Active interfaces
+            // 3. Active interfaces + port-level diff (which up ports went down)
             $bIf = (int) ($before['active_interfaces'] ?? 0);
             $aIf = (int) ($after['active_interfaces'] ?? 0);
-            $metrics[] = [
+            $portsDownAll = [];
+            $portsUpAll = [];
+            if (is_array($before['up_interfaces'] ?? null) && is_array($after['up_interfaces'] ?? null)) {
+                $bUp = array_values(array_unique(array_filter(array_map(
+                    static fn (mixed $p): string => trim((string) $p),
+                    $before['up_interfaces']
+                ), static fn (string $p): bool => $p !== '')));
+                $aUp = array_values(array_unique(array_filter(array_map(
+                    static fn (mixed $p): string => trim((string) $p),
+                    $after['up_interfaces']
+                ), static fn (string $p): bool => $p !== '')));
+                $portsDownAll = array_values(array_diff($bUp, $aUp));
+                $portsUpAll = array_values(array_diff($aUp, $bUp));
+                usort($portsDownAll, 'strnatcasecmp');
+                usort($portsUpAll, 'strnatcasecmp');
+            }
+            $portsDown = array_slice($portsDownAll, 0, self::MAX_PORT_DIFF_LIST);
+            $portsUp = array_slice($portsUpAll, 0, self::MAX_PORT_DIFF_LIST);
+
+            $ifStatus = $aIf < $bIf ? 'fail' : ($portsDownAll !== [] ? 'warn' : 'pass');
+            $ifMetric = [
                 'key' => 'active_interfaces',
                 'label' => 'Active interfaces',
                 'before' => (string) $bIf,
                 'after' => (string) $aIf,
-                'status' => $aIf >= $bIf ? 'pass' : 'fail',
+                'status' => $ifStatus,
             ];
+            if ($portsDown !== []) {
+                $extraCount = count($portsDownAll) - count($portsDown);
+                $ifMetric['detail'] = 'Ports down after change: '.implode(', ', $portsDown)
+                    .($extraCount > 0 ? " (+{$extraCount} more)" : '');
+            }
+            $metrics[] = $ifMetric;
 
             // 4. LLDP neighbors
             $bLldp = (int) ($before['lldp_neighbors'] ?? 0);
@@ -404,7 +645,7 @@ class DeviceStateSnapshotService
                 'status' => $aLldp >= $bLldp ? 'pass' : 'fail',
             ];
 
-            // 5. LACP members (only mark fail if LAG members decreased)
+            // 5. LACP members (up & down)
             $bLacp = (int) ($before['lacp_members'] ?? 0);
             $aLacp = (int) ($after['lacp_members'] ?? 0);
             if ($bLacp > 0 || $aLacp > 0) {
@@ -417,17 +658,60 @@ class DeviceStateSnapshotService
                 ];
             }
 
+            $bLacpDown = (int) ($before['lacp_down'] ?? 0);
+            $aLacpDown = (int) ($after['lacp_down'] ?? 0);
+            if ($bLacpDown > 0 || $aLacpDown > 0) {
+                $lacpDownStatus = $aLacpDown > $bLacpDown
+                    ? 'fail'
+                    : ($aLacpDown > 0 ? 'warn' : 'pass');
+                $metrics[] = [
+                    'key' => 'lacp_down',
+                    'label' => 'LACP members down',
+                    'before' => (string) $bLacpDown,
+                    'after' => (string) $aLacpDown,
+                    'status' => $lacpDownStatus,
+                ];
+            }
+
+            // 5b. Power supplies (PSU failed / total)
+            $bPsuTotal = (int) ($before['psu_total'] ?? 0);
+            $aPsuTotal = (int) ($after['psu_total'] ?? 0);
+            $bPsuFailed = (int) ($before['psu_failed'] ?? 0);
+            $aPsuFailed = (int) ($after['psu_failed'] ?? 0);
+            if ($bPsuTotal > 0 || $aPsuTotal > 0 || $bPsuFailed > 0 || $aPsuFailed > 0) {
+                $psuStatus = ($aPsuFailed > $bPsuFailed || ($bPsuTotal > 0 && $aPsuTotal < $bPsuTotal))
+                    ? 'fail'
+                    : ($aPsuFailed > 0 ? 'warn' : 'pass');
+                $bPsuText = $bPsuFailed > 0
+                    ? "{$bPsuFailed} failed / {$bPsuTotal}"
+                    : "{$bPsuTotal} OK";
+                $aPsuText = $aPsuFailed > 0
+                    ? "{$aPsuFailed} failed / {$aPsuTotal}"
+                    : "{$aPsuTotal} OK";
+                $metrics[] = [
+                    'key' => 'psu_failed',
+                    'label' => 'Power supplies',
+                    'before' => $bPsuText,
+                    'after' => $aPsuText,
+                    'status' => $psuStatus,
+                ];
+            }
+
             // 6. CPU utilization
             $bCpu = isset($before['cpu_percent']) && is_numeric($before['cpu_percent']) ? (float) $before['cpu_percent'] : null;
             $aCpu = isset($after['cpu_percent']) && is_numeric($after['cpu_percent']) ? (float) $after['cpu_percent'] : null;
             if ($bCpu !== null || $aCpu !== null) {
                 $cpuOk = $aCpu === null || ($aCpu <= $maxCpu && ($bCpu === null || ($aCpu - $bCpu) <= $maxCpuDelta));
+                $cpuWarnThreshold = max(0.0, $maxCpu - 15.0);
+                $cpuStatus = ! $cpuOk
+                    ? 'fail'
+                    : (($aCpu !== null && $aCpu >= $cpuWarnThreshold) ? 'warn' : 'pass');
                 $metrics[] = [
                     'key' => 'cpu_percent',
                     'label' => 'CPU utilization',
                     'before' => $bCpu !== null ? round($bCpu, 1).'%' : '—',
                     'after' => $aCpu !== null ? round($aCpu, 1).'%' : '—',
-                    'status' => $cpuOk ? 'pass' : 'fail',
+                    'status' => $cpuStatus,
                 ];
             }
 
@@ -435,12 +719,16 @@ class DeviceStateSnapshotService
             $bMem = isset($before['memory_percent']) && is_numeric($before['memory_percent']) ? (float) $before['memory_percent'] : null;
             $aMem = isset($after['memory_percent']) && is_numeric($after['memory_percent']) ? (float) $after['memory_percent'] : null;
             if ($bMem !== null || $aMem !== null) {
+                $memWarnThreshold = max(0.0, $maxMem - 10.0);
+                $memStatus = ($aMem !== null && $aMem > $maxMem)
+                    ? 'fail'
+                    : (($aMem !== null && $aMem >= $memWarnThreshold) ? 'warn' : 'pass');
                 $metrics[] = [
                     'key' => 'memory_percent',
                     'label' => 'Memory utilization',
                     'before' => $bMem !== null ? round($bMem, 1).'%' : '—',
                     'after' => $aMem !== null ? round($aMem, 1).'%' : '—',
-                    'status' => ($aMem === null || $aMem <= $maxMem) ? 'pass' : 'fail',
+                    'status' => $memStatus,
                 ];
             }
 
@@ -462,12 +750,16 @@ class DeviceStateSnapshotService
             $aErr = isset($after['port_errors']) && is_numeric($after['port_errors']) ? (int) $after['port_errors'] : null;
             if ($bErr !== null && $aErr !== null) {
                 $errDelta = max(0, $aErr - $bErr);
+                $errWarnThreshold = max(10, (int) floor($maxErrorDelta / 2));
+                $errStatus = $errDelta > $maxErrorDelta
+                    ? 'fail'
+                    : ($errDelta >= $errWarnThreshold ? 'warn' : 'pass');
                 $metrics[] = [
                     'key' => 'port_errors',
                     'label' => 'Interface errors delta',
                     'before' => (string) $bErr,
                     'after' => (string) $aErr.' (+'.$errDelta.')',
-                    'status' => $errDelta <= $maxErrorDelta ? 'pass' : 'fail',
+                    'status' => $errStatus,
                 ];
             }
 
@@ -486,15 +778,21 @@ class DeviceStateSnapshotService
             // 7. Active critical alerts
             $bAlerts = (int) ($before['critical_alerts'] ?? 0);
             $aAlerts = (int) ($after['critical_alerts'] ?? 0);
+            $alertStatus = $aAlerts > $bAlerts
+                ? 'fail'
+                : ($aAlerts > 0 ? 'warn' : 'pass');
             $metrics[] = [
                 'key' => 'critical_alerts',
                 'label' => 'Critical alerts',
                 'before' => (string) $bAlerts,
                 'after' => (string) $aAlerts,
-                'status' => $aAlerts <= $bAlerts ? 'pass' : 'fail',
+                'status' => $alertStatus,
             ];
 
             $devFailed = 0;
+            $devWarnings = 0;
+            $devStaleOnly = false;
+            $devNonStaleFail = false;
             foreach ($metrics as $m) {
                 $totalChecks++;
                 if ($m['status'] === 'fail') {
@@ -502,35 +800,92 @@ class DeviceStateSnapshotService
                     $totalFailed++;
                     if ($m['key'] === 'fresh_poll') {
                         $hasStalePoll = true;
+                        $devStaleOnly = true;
                     } else {
                         $hasNonStaleFailure = true;
+                        $devNonStaleFail = true;
                     }
+                } elseif ($m['status'] === 'warn') {
+                    $devWarnings++;
+                    $totalWarnings++;
                 }
+            }
+
+            if ($devNonStaleFail) {
+                $devVerdict = 'failed';
+            } elseif ($devStaleOnly) {
+                $devVerdict = 'pending';
+            } elseif ($devWarnings > 0) {
+                $devVerdict = 'warnings';
+            } else {
+                $devVerdict = 'passed';
             }
 
             $deviceResults[] = [
                 'device_id' => $id,
                 'hostname' => (string) ($after['hostname'] ?? $before['hostname'] ?? "device-{$id}"),
                 'passed' => $devFailed === 0,
+                'verdict' => $devVerdict,
                 'failedChecks' => $devFailed,
+                'warningChecks' => $devWarnings,
+                'ports_down' => $portsDown,
+                'ports_down_total' => count($portsDownAll),
+                'ports_up' => $portsUp,
+                'ports_up_total' => count($portsUpAll),
+                'summary' => [
+                    'snmp_reachable' => $aSnmp,
+                    'firmware_before' => $bFw,
+                    'firmware_after' => $aFw,
+                    'firmware_changed' => $bFw !== $aFw && $bFw !== '—' && $aFw !== '—',
+                    'ports_up_before' => $bIf,
+                    'ports_up_after' => $aIf,
+                    'ports_down' => $portsDown,
+                    'ports_down_total' => count($portsDownAll),
+                    'critical_alerts_before' => $bAlerts,
+                    'critical_alerts_after' => $aAlerts,
+                    'critical_alerts_new' => max(0, $aAlerts - $bAlerts),
+                    'lldp_before' => $bLldp,
+                    'lldp_after' => $aLldp,
+                    'lldp_lost' => max(0, $bLldp - $aLldp),
+                    'lacp_before' => $bLacp,
+                    'lacp_after' => $aLacp,
+                    'lacp_down_before' => $bLacpDown,
+                    'lacp_down_after' => $aLacpDown,
+                    'psu_total_before' => $bPsuTotal,
+                    'psu_total_after' => $aPsuTotal,
+                    'psu_failed_before' => $bPsuFailed,
+                    'psu_failed_after' => $aPsuFailed,
+                    'stack_before' => $bStack,
+                    'stack_after' => $aStack,
+                    'last_polled' => $aPoll !== '' ? $aPoll : null,
+                ],
                 'metrics' => $metrics,
             ];
         }
 
         if ($deviceResults === []) {
             $outcome = self::OUTCOME_MANUAL_INVESTIGATION;
-        } elseif ($totalFailed === 0) {
-            $outcome = self::OUTCOME_VALIDATION_SUCCESSFUL;
-        } elseif ($hasStalePoll && ! $hasNonStaleFailure) {
-            $outcome = self::OUTCOME_VALIDATION_PENDING;
-        } else {
+            $verdict = 'failed';
+        } elseif ($hasNonStaleFailure) {
             $outcome = self::OUTCOME_VALIDATION_FAILED;
+            $verdict = 'failed';
+        } elseif ($hasStalePoll) {
+            $outcome = self::OUTCOME_VALIDATION_PENDING;
+            $verdict = 'pending';
+        } elseif ($totalWarnings > 0) {
+            $outcome = self::OUTCOME_VALIDATION_WARNINGS;
+            $verdict = 'warnings';
+        } else {
+            $outcome = self::OUTCOME_VALIDATION_SUCCESSFUL;
+            $verdict = 'passed';
         }
 
         return [
             'passed' => $totalFailed === 0 && $deviceResults !== [],
             'outcome' => $outcome,
+            'verdict' => $verdict,
             'failedChecks' => $totalFailed,
+            'warningChecks' => $totalWarnings,
             'totalChecks' => $totalChecks,
             'validatedAt' => gmdate('c'),
             'devices' => $deviceResults,

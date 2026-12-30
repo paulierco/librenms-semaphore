@@ -452,6 +452,8 @@ final class ExecutionOrchestrator
                 [
                     'run_uuid' => $runUuid,
                     'instance_id' => $req->instanceId,
+                    'dry_run' => $req->dryRun,
+                    'rollout_id' => $req->rolloutId,
                     'git_ref' => $req->gitBranch,
                     'change_ticket' => $req->changeTicket,
                     'approval_id' => $verifiedApprovalId,

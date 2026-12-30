@@ -10,6 +10,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Schema;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
+use LibreNMS\Plugins\Semaphore\Services\PostRunValidationService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\TemplatePolicyStore;
@@ -77,8 +78,14 @@ final class SqliteTestHarness
             }
         });
         $container->instance('log', new class {
+            /** @var list<array{message:string,context:array<string,mixed>}> */
+            public array $warnings = [];
+
             /** @param array<string,mixed> $ctx */
-            public function warning(string $msg, array $ctx = []): void {}
+            public function warning(string $msg, array $ctx = []): void
+            {
+                $this->warnings[] = ['message' => $msg, 'context' => $ctx];
+            }
 
             /** @param array<string,mixed> $ctx */
             public function info(string $msg, array $ctx = []): void {}
@@ -130,11 +137,13 @@ final class SqliteTestHarness
                 $table->string('os', 64)->default('aos8');
                 $table->string('version', 64)->default('8.10.1');
                 $table->string('last_polled', 32)->nullable();
+                $table->string('last_ping', 32)->nullable();
                 $table->string('last_discovered', 32)->nullable();
             });
         }
 
         ChangeApprovalService::resetTableCheckCache();
+        PostRunValidationService::resetSchemaCache();
         RolloutStore::resetTableCheckCache();
         RunRecordStore::resetTableCheckCache();
         TemplatePolicyStore::resetTableCheckCache();

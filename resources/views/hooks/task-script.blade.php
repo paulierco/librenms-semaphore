@@ -2,6 +2,7 @@
 <script src="{{ route('semaphore.asset', ['file' => 'console-highlight.js']) }}"></script>
 <script src="{{ route('semaphore.asset', ['file' => 'adhoc-table.js']) }}"></script>
 <script src="{{ route('semaphore.asset', ['file' => 'report-viewer.js']) }}"></script>
+<script src="{{ route('semaphore.asset', ['file' => 'change-impact.js']) }}"></script>
 <script>
 (function () {
     'use strict';
@@ -26,6 +27,7 @@
     const endMaintUrlTpl = root.dataset.semEndMaintUrlTemplate || '';
     const preflightUrl = root.dataset.semPreflightUrl || '';
     const validateUrlTpl = root.dataset.semValidateUrlTemplate || '';
+    const oxidizedDiffUrlTpl = root.dataset.semOxidizedDiffUrlTemplate || '';
     const canRun = root.dataset.semCanRun === '1';
 
     const form = root.querySelector('[data-sem-run-form]');
@@ -1044,10 +1046,30 @@
             }
 
             const tdSt = document.createElement('td');
+            tdSt.setAttribute('data-sem-status-cell', '');
             const bSt = document.createElement('span');
             bSt.className = statusClass(st);
             bSt.textContent = st;
             tdSt.appendChild(bSt);
+
+            const tdImp = document.createElement('td');
+            const valMeta = (mods.changeImpact && typeof mods.changeImpact.validationBadgeMeta === 'function')
+                ? mods.changeImpact.validationBadgeMeta(task.validation_state)
+                : (task.validation_badge || null);
+            if (valMeta) {
+                const bImp = document.createElement('span');
+                bImp.className = 'sem-badge ' + valMeta.badgeClass;
+                bImp.setAttribute('data-sem-impact-badge', valMeta.key);
+                if (valMeta.title) bImp.title = valMeta.title;
+                bImp.textContent = valMeta.label;
+                tdImp.appendChild(bImp);
+                tr.dataset.semJobText += ' ' + valMeta.label;
+            } else {
+                const dash = document.createElement('span');
+                dash.className = 'text-muted';
+                dash.textContent = '—';
+                tdImp.appendChild(dash);
+            }
 
             const tdLim = document.createElement('td');
             const cLim = document.createElement('code');
@@ -1096,7 +1118,7 @@
                 ext.textContent = 'Semaphore';
                 tdAct.appendChild(ext);
             }
-            tr.appendChild(tdId); tr.appendChild(tdTpl); tr.appendChild(tdSt); tr.appendChild(tdLim); tr.appendChild(tdMsg); tr.appendChild(tdCr); tr.appendChild(tdAct);
+            tr.appendChild(tdId); tr.appendChild(tdTpl); tr.appendChild(tdSt); tr.appendChild(tdImp); tr.appendChild(tdLim); tr.appendChild(tdMsg); tr.appendChild(tdCr); tr.appendChild(tdAct);
             tbody.appendChild(tr);
         });
         filterJobRows();
@@ -1412,11 +1434,14 @@
                 endMaintBtn.hidden = !(canRun && endMaintUrlTpl && activeMaintScheduleId > 0 && lastTerminal);
             }
             if (validateBtn) {
-                validateBtn.hidden = !(validateUrlTpl && lastTerminal && data.hasBeforeSnapshot);
+                validateBtn.hidden = !(validateUrlTpl && lastTerminal && data.hasBeforeSnapshot && !task.dry_run);
             }
-            if (data.validation && typeof data.validation === 'object') {
-                renderValidationReport(data.validation);
-            }
+            renderValidationReport(
+                data.validation && typeof data.validation === 'object' ? data.validation : null,
+                data.validationState || 'not_run',
+                data.oxidizedChanges && typeof data.oxidizedChanges === 'object' ? data.oxidizedChanges : {},
+                data.validationFinishedAt || null
+            );
             renderRecap(lastLines);
             const q = logSearch ? logSearch.value.trim() : '';
             if (isIncremental && hadLinesBefore && q === '' && !logTruncated && consoleEl) {
@@ -1473,7 +1498,7 @@
         if (reportsBtn) reportsBtn.hidden = !(taskReportsUrlTpl && taskReportFileUrlTpl);
         if (recapPanel) { recapPanel.hidden = true; recapPanel.textContent = ''; }
         if (validationPanel) { validationPanel.hidden = true; validationPanel.textContent = ''; }
-        if (validateBtn) { validateBtn.hidden = true; validateBtn.disabled = false; validateBtn.textContent = 'Validate after-state'; }
+        if (validateBtn) { validateBtn.hidden = true; validateBtn.disabled = false; validateBtn.textContent = 'Re-validate now'; }
         if (rediscoverBtn) { rediscoverBtn.hidden = true; rediscoverBtn.disabled = false; rediscoverBtn.textContent = 'Force LibreNMS discovery'; }
         if (endMaintBtn) { endMaintBtn.hidden = true; endMaintBtn.disabled = false; endMaintBtn.textContent = 'End maintenance now'; }
         if (logTitle) logTitle.textContent = label || ('Task #' + activeTaskId);
@@ -1758,63 +1783,32 @@
         });
     }
 
-    // 3.4 Post-flight before/after validation renderer
-    function renderValidationReport(validation) {
-        if (!validationPanel || !validation || !Array.isArray(validation.devices)) return;
+    // 3.4 Post-flight Change impact renderer (delegated to modular change-impact.js)
+    function renderValidationReport(validation, validationState, oxidizedChanges, finishedAt) {
+        if (!validationPanel) return;
+        if (mods.changeImpact && typeof mods.changeImpact.renderImpactPanel === 'function') {
+            mods.changeImpact.renderImpactPanel(validationPanel, {
+                taskId: activeTaskId,
+                validation: validation || null,
+                validationState: validationState || (validation && validation.outcome) || 'not_run',
+                validationFinishedAt: finishedAt || null,
+                oxidizedChanges: oxidizedChanges || {},
+                oxidizedDiffUrlTpl: oxidizedDiffUrlTpl,
+                projectId: projectId,
+                fetchFn: fetch
+            }, document);
+            return;
+        }
+        if (!validation || !Array.isArray(validation.devices)) {
+            validationPanel.hidden = true;
+            validationPanel.textContent = '';
+            return;
+        }
         validationPanel.textContent = '';
         validationPanel.hidden = false;
-
-        const head = document.createElement('div');
-        head.style.display = 'flex';
-        head.style.justifyContent = 'space-between';
-        head.style.alignItems = 'center';
-        head.style.marginBottom = '6px';
-        const title = document.createElement('strong');
-        title.textContent = 'Post-flight LibreNMS validation (Before vs After)';
-        const badge = document.createElement('span');
-        badge.className = 'sem-badge ' + (validation.passed ? 'sem-badge-ok' : 'sem-badge-err');
-        badge.textContent = validation.passed ? 'All checks passed' : ((validation.failedChecks || 0) + ' failed');
-        head.appendChild(title);
-        head.appendChild(badge);
+        const head = document.createElement('strong');
+        head.textContent = 'Change impact: ' + (validation.passed ? 'All checks passed' : ((validation.failedChecks || 0) + ' failed'));
         validationPanel.appendChild(head);
-
-        validation.devices.forEach(dev => {
-            const devTitle = document.createElement('div');
-            devTitle.className = 'sem-sub';
-            devTitle.style.marginTop = '6px';
-            devTitle.textContent = dev.hostname + (dev.passed ? ' — Pass' : ' — ' + dev.failedChecks + ' failed');
-            validationPanel.appendChild(devTitle);
-
-            const tbl = document.createElement('table');
-            tbl.className = 'sem-table';
-            tbl.style.marginTop = '2px';
-            const thead = document.createElement('thead');
-            const htr = document.createElement('tr');
-            ['Validation', 'Before', 'After', 'Result'].forEach(h => {
-                const th = document.createElement('th');
-                th.textContent = h;
-                htr.appendChild(th);
-            });
-            thead.appendChild(htr);
-            tbl.appendChild(thead);
-
-            const tbody = document.createElement('tbody');
-            (Array.isArray(dev.metrics) ? dev.metrics : []).forEach(m => {
-                const tr = document.createElement('tr');
-                const tdL = document.createElement('td'); tdL.textContent = m.label || m.key;
-                const tdB = document.createElement('td'); tdB.textContent = m.before || '—';
-                const tdA = document.createElement('td'); tdA.textContent = m.after || '—';
-                const tdR = document.createElement('td');
-                const b = document.createElement('span');
-                b.className = 'sem-badge ' + (m.status === 'pass' ? 'sem-badge-ok' : (m.status === 'fail' ? 'sem-badge-err' : 'sem-badge-muted'));
-                b.textContent = m.status === 'pass' ? 'Pass' : (m.status === 'fail' ? 'Fail' : 'Info');
-                tdR.appendChild(b);
-                tr.appendChild(tdL); tr.appendChild(tdB); tr.appendChild(tdA); tr.appendChild(tdR);
-                tbody.appendChild(tr);
-            });
-            tbl.appendChild(tbody);
-            validationPanel.appendChild(tbl);
-        });
     }
 
     if (validateBtn && validateUrlTpl) {
@@ -1830,15 +1824,19 @@
                 });
                 const data = await res.json();
                 if (res.ok && data.ok && data.validation) {
-                    renderValidationReport(data.validation);
-                    validateBtn.textContent = 'Re-validate after-state';
+                    renderValidationReport(
+                        data.validation,
+                        data.validationState || data.validation.outcome || 'not_run',
+                        data.oxidizedChanges || {}
+                    );
+                    refreshHistory();
                 } else {
-                    validateBtn.textContent = 'Validate after-state';
                     if (formError) { formError.textContent = data.error || 'Post-flight validation failed.'; formError.hidden = false; }
                 }
             } catch (err) {
-                validateBtn.textContent = 'Validate after-state';
+                if (formError) { formError.textContent = 'Post-flight validation error: ' + String(err); formError.hidden = false; }
             } finally {
+                validateBtn.textContent = 'Re-validate now';
                 validateBtn.disabled = false;
             }
         });

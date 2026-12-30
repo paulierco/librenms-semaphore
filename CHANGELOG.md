@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Automatic Post-Run Change Impact Validation
+- **Scheduled Automatic Validation (`PostRunValidationService`):** Real (non-dry-run, non-rollout) jobs now automatically transition to `validation_pending` on completion and finish once every target device is up with a fresh LibreNMS poll (`last_polled > finished_at`). Devices down (`status = 0`, e.g. rebooting with `last_ping > finished_at`) stay pending until they recover or time out (`SEMAPHORE_VALIDATION_TIMEOUT_MINUTES`, default `30` minutes, configurable `5–180`; toggleable via `SEMAPHORE_AUTO_VALIDATION`); at timeout, still-down devices fail as `validation_failed` (*Unreachable after change*) while up-but-stale devices are marked `validation_inconclusive`.
+- **Closed-Browser Reconciliation, Round-Robin & Shared Lock Release:** Bounded scheduler tick (`semaphore:rollout-tick`, capped at 20 runs and 10 Semaphore API calls per minute) round-robins open runs via `last_checked_at` (NULL first, then least-recently checked, stopping and logging once after 24h), sets `finished_at` from Semaphore's task `end` timestamp, and releases device locks via the shared `finalizeTerminalRun()` path while preserving protected statuses (`limit_violation`, `ambiguous_timeout`, `failed_trigger`).
+- **Database Migrations (`2026_12_30_000019`, `2026_12_30_000020`):** Adds nullable `dry_run` (no default; legacy `NULL` rows and dry runs are skipped), `finished_at`, `last_checked_at`, `rollout_id`, and composite validation/status indexes to `semaphore_runs`.
+- **Port-Level Detail, LACP Down, PSU & Warning Tier:** `DeviceStateSnapshotService` now captures batched up-port `ifName` lists (reporting `ports_down` capped at 50 per device with total count), measures `lacp_down`, checks `psu_failed` / `psu_total`, and adds an amber `warn` / `validation_warnings` verdict tier.
+- **Change Impact Console Card & Job History Badges:** Added modular `resources/js/change-impact.js` (strict `textContent` rendering, dark-mode tokens in `styles.blade.php`), per-device Change impact cards in the console, small `Impact` badges (`passed`, `warnings`, `failed`, `pending`, `inconclusive`) in device and global job history tables, renamed manual button to **Re-validate now**, and optional inline expandable Oxidized config diff when Oxidized is configured.
+- **Tests:** Added SQLite PHPUnit E2E suite (`tests/Unit/PostRunValidationFlowTest.php`) and Node frontend tests covering `resources/js/change-impact.js`.
+
 ## v1.1.1
 
 ### UI Refresh & Shared Stylesheet Consolidation (PR #37)

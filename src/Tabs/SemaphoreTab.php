@@ -75,6 +75,7 @@ final class SemaphoreTab implements DeviceTab
             );
             $taskIds = array_values(array_filter(array_map(static fn (array $t): int => (int) ($t['id'] ?? 0), $allTasks)));
             $runMap = app(RunRecordStore::class)->findManyByTasks($activeProjectId, $taskIds);
+            $allTasks = RunRecordStore::attachValidationMeta($allTasks, $runMap);
             $deviceTasks = TaskService::tasksForDevice($device, $allTasks, $runMap);
             $schedules = $service->schedules($templates, $activeProjectId);
             $views = $service->views($activeProjectId);

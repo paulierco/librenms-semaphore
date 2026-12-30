@@ -93,6 +93,10 @@ return [
     'oxidized_max_age_hours' => (int) env('SEMAPHORE_OXIDIZED_MAX_AGE_HOURS', 24),
     // Maximum allowed LibreNMS SNMP poll age in minutes for Pre-flight SNMP freshness check.
     'preflight_max_poll_age_minutes' => (int) env('SEMAPHORE_PREFLIGHT_MAX_POLL_AGE_MINUTES', 15),
+    // Automatically schedule post-run LibreNMS before/after validation for completed non-dry-run jobs.
+    'auto_validation' => (bool) env('SEMAPHORE_AUTO_VALIDATION', true),
+    // Minutes to wait after a real job finishes for every target device to get a fresh LibreNMS poll before marking validation inconclusive (clamped 5-180, default 30).
+    'validation_timeout_minutes' => (int) env('SEMAPHORE_VALIDATION_TIMEOUT_MINUTES', 30),
     // Enable persistent background rolling deployment progression via Laravel scheduler (`semaphore:rollout-tick`).
     'background_rollouts' => (bool) env('SEMAPHORE_BACKGROUND_ROLLOUTS', true),
     // Optional Nautobot REST API URL & token for intended configuration & device role enrichment (Section 5).

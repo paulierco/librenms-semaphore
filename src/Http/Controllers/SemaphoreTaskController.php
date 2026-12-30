@@ -24,6 +24,7 @@ use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\ExecutionOrchestrator;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\OxidizedService;
+use LibreNMS\Plugins\Semaphore\Services\PostRunValidationService;
 use LibreNMS\Plugins\Semaphore\Services\PreflightService;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
@@ -556,6 +557,7 @@ final class SemaphoreTaskController
             $allTasks = $taskAuth->filterVisibleTasks($user, $projectId, $rawAll);
             $taskIds = array_values(array_filter(array_map(static fn (array $t): int => (int) ($t['id'] ?? 0), $allTasks)));
             $runMap = $runs->findManyByTasks($projectId, $taskIds);
+            $allTasks = RunRecordStore::attachValidationMeta($allTasks, $runMap);
             $deviceTasks = $device !== null ? TaskService::tasksForDevice($device, $allTasks, $runMap) : $allTasks;
             $runningCount = 0;
             foreach ($deviceTasks as $t) {
@@ -591,20 +593,40 @@ final class SemaphoreTaskController
                 return response()->json(['ok' => false, 'error' => 'You are not authorized to view logs for this task.'], 403);
             }
             $runRec = $runs->findByTask($proj, $task);
+            $validationState = $runRec !== null ? (string) ($runRec['validation_state'] ?? 'not_run') : 'not_run';
+            $finishedAt = $runRec !== null && is_string($runRec['finished_at'] ?? null) ? $runRec['finished_at'] : null;
             if ($runRec !== null && ! empty($runRec['run_uuid'])) {
                 $lockService = app(DeviceLockService::class);
                 $lockTtl = max(60, min(7200, (int) config('semaphore.lock_ttl_seconds', 1800)));
                 if (! empty($data['terminal'])) {
-                    $runs->markTerminalStatus((int) $runRec['id'], (string) ($data['task']['status'] ?? 'finished'));
-                    $lockService->release($runRec['device_ids'], (string) $runRec['run_uuid']);
+                    $taskEnd = is_string($data['task']['end'] ?? null) ? $data['task']['end'] : null;
+                    $final = app(PostRunValidationService::class)->finalizeTerminalRun(
+                        $runRec,
+                        (string) ($data['task']['status'] ?? 'finished'),
+                        $taskEnd
+                    );
+                    if ($final['validationQueued']) {
+                        $validationState = DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING;
+                    }
+                    if ($final['finishedAt'] !== null) {
+                        $finishedAt = $final['finishedAt'];
+                    }
                 } else {
                     $lockService->renew($runRec['device_ids'], (string) $runRec['run_uuid'], $lockTtl);
                 }
             }
 
+            $oxidizedChanges = [];
+            if ($runRec !== null && ! empty($runRec['oxidized_revisions']) && (new OxidizedService())->isEnabled()) {
+                $oxidizedChanges = OxidizedService::extractChangedSummary($runRec['oxidized_revisions']);
+            }
+
             return response()->json(['ok' => true] + $data + [
                 'hasBeforeSnapshot' => $runRec !== null && is_array($runRec['before_snapshot'] ?? null) && $runRec['before_snapshot'] !== [],
+                'validationState' => $validationState,
+                'validationFinishedAt' => $finishedAt,
                 'validation' => $runRec['validation_result'] ?? null,
+                'oxidizedChanges' => $oxidizedChanges,
             ]);
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
@@ -744,6 +766,12 @@ final class SemaphoreTaskController
             }
 
             $runRec = $runs->findByTask($proj, $task);
+            if (! empty($meta['dry_run']) || ($runRec !== null && ($runRec['dry_run'] ?? null) === true)) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'Dry-run tasks are not validated.',
+                ], 422);
+            }
             if ($runRec === null || empty($runRec['before_snapshot']) || ! is_array($runRec['before_snapshot'])) {
                 return response()->json([
                     'ok' => false,
@@ -751,45 +779,25 @@ final class SemaphoreTaskController
                 ], 422);
             }
 
-            $deviceIds = $runRec['device_ids'];
-            $devices = Device::query()
-                ->whereIn('device_id', $deviceIds)
-                ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']);
-
-            $after = $snapshots->captureForDevices($devices);
-            $thresholds = [];
             $expFw = is_string($request->input('expected_firmware')) ? trim($request->input('expected_firmware')) : '';
-            if ($expFw !== '') {
-                $thresholds['expectedFirmware'] = $expFw;
-            }
-            $diff = DeviceStateSnapshotService::compareSnapshots($runRec['before_snapshot'], $after, $thresholds);
-            $runs->saveValidation((int) $runRec['id'], $after, $diff);
+            $actor = (string) ($request->user()?->username ?: 'user');
+            $res = app(PostRunValidationService::class)->validateRunNow(
+                $runRec,
+                $expFw !== '' ? $expFw : null,
+                $actor,
+                true
+            );
+            $diff = $res['validation'];
+            $oxidizedChanges = (new OxidizedService())->isEnabled()
+                ? OxidizedService::extractChangedSummary($res['oxidizedRevisions'])
+                : [];
 
-            // 4.6 Post-change Oxidized backup & revision recording when enabled
-            $oxidized = new OxidizedService();
-            if ($oxidized->isEnabled() && count($devices) <= 25) {
-                $revs = is_array($runRec['oxidized_revisions'] ?? null) ? $runRec['oxidized_revisions'] : [];
-                $autoBak = (bool) config('semaphore.oxidized_auto_backup', false);
-                $actor = (string) ($request->user()?->username ?: 'user');
-                foreach ($devices as $dm) {
-                    $hn = (string) $dm->hostname;
-                    if ($autoBak) {
-                        $oxidized->triggerBackup($hn, "Post-change backup after Semaphore task #{$task}", $actor);
-                    }
-                    $latest = $oxidized->latestRevision($hn);
-                    if ($latest !== null) {
-                        $revs[$hn] = [
-                            'before' => $revs[$hn]['before'] ?? null,
-                            'after' => $latest['oid'],
-                        ];
-                    }
-                }
-                if ($revs !== []) {
-                    $runs->saveOxidizedRevisions((int) $runRec['id'], $revs);
-                }
-            }
-
-            return response()->json(['ok' => true, 'validation' => $diff]);
+            return response()->json([
+                'ok' => true,
+                'validation' => $diff,
+                'validationState' => (string) ($diff['outcome'] ?? DeviceStateSnapshotService::OUTCOME_VALIDATION_FAILED),
+                'oxidizedChanges' => $oxidizedChanges,
+            ]);
         } catch (InvalidArgumentException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
@@ -1073,8 +1081,7 @@ final class SemaphoreTaskController
             $service->stopTask($task, $proj);
             $runRec = app(RunRecordStore::class)->findByTask($proj, $task);
             if ($runRec !== null && ! empty($runRec['run_uuid'])) {
-                app(RunRecordStore::class)->markTerminalStatus((int) $runRec['id'], 'stopped');
-                app(DeviceLockService::class)->release($runRec['device_ids'], (string) $runRec['run_uuid']);
+                app(PostRunValidationService::class)->finalizeTerminalRun($runRec, 'stopped');
             }
             $username = (string) ($request->user()?->username ?: 'user');
             AuditLogger::recordStop($username, $task);
