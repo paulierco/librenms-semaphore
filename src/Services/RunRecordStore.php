@@ -217,14 +217,57 @@ class RunRecordStore
     }
 
     /**
-     * Oldest-first bounded batch of open (submitted/running) non-dry-run, non-rollout runs
-     * that may have reached a terminal state while no browser was open.
+     * Round-robin bounded batch of open (submitted/running) non-dry-run, non-rollout runs
+     * created within the last 24h that may have reached a terminal state while no browser
+     * was open. Orders unchecked (`last_checked_at IS NULL`) first, then least-recently
+     * checked, then oldest `id` so long-running jobs or 404 tasks never starve newer runs.
      *
      * @return list<array<string,mixed>>
      */
-    public function findOpenNonRolloutRuns(int $limit = 10): array
+    public function findOpenNonRolloutRuns(int $limit = 10, ?string $minCreatedAt = null): array
     {
         if (! $this->ensureTable()) {
+            return [];
+        }
+
+        $query = DB::table(self::TABLE)
+            ->whereIn('status', ['submitted', 'running'])
+            ->whereNotNull('task_id')
+            ->where('dry_run', false)
+            ->whereNull('rollout_id')
+            ->where(static function ($q): void {
+                $q->whereNull('idempotency_key')
+                    ->orWhere('idempotency_key', 'not like', 'rollout-%');
+            });
+
+        if ($minCreatedAt !== null && trim($minCreatedAt) !== '') {
+            $query->where('created_at', '>=', trim($minCreatedAt));
+        }
+
+        $rows = $query
+            ->orderByRaw('CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END ASC')
+            ->orderBy('last_checked_at', 'asc')
+            ->orderBy('id', 'asc')
+            ->limit(max(1, min(50, $limit)))
+            ->get();
+
+        $out = [];
+        foreach ($rows as $row) {
+            $out[] = $this->hydrateRow($row);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Bounded list of open (submitted/running) non-dry-run, non-rollout runs older than the
+     * 24h polling cutoff so the scheduler can log abandonment once and stop polling them.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function findExpiredOpenNonRolloutRuns(string $cutoffCreatedAt, int $limit = 20): array
+    {
+        if (! $this->ensureTable() || trim($cutoffCreatedAt) === '') {
             return [];
         }
 
@@ -237,6 +280,9 @@ class RunRecordStore
                 $q->whereNull('idempotency_key')
                     ->orWhere('idempotency_key', 'not like', 'rollout-%');
             })
+            ->where('created_at', '<', trim($cutoffCreatedAt))
+            ->orderByRaw('CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END ASC')
+            ->orderBy('created_at', 'desc')
             ->orderBy('id', 'asc')
             ->limit(max(1, min(50, $limit)))
             ->get();
@@ -247,6 +293,23 @@ class RunRecordStore
         }
 
         return $out;
+    }
+
+    /** Record the timestamp of the last Phase 1 scheduler check on a run. */
+    public function touchLastCheckedAt(int $recordId, ?string $checkedAt = null): void
+    {
+        if ($recordId <= 0 || ! $this->ensureTable()) {
+            return;
+        }
+        $ts = ($checkedAt !== null && trim($checkedAt) !== '')
+            ? trim($checkedAt)
+            : date('Y-m-d H:i:s');
+        try {
+            DB::table(self::TABLE)->where('id', $recordId)->update([
+                'last_checked_at' => $ts,
+            ]);
+        } catch (\Throwable) {
+        }
     }
 
     /**
@@ -508,6 +571,7 @@ class RunRecordStore
             'approval_state' => (string) ($row->approval_state ?? 'not_required'),
             'status' => (string) ($row->status ?? ''),
             'finished_at' => isset($row->finished_at) && trim((string) $row->finished_at) !== '' ? (string) $row->finished_at : null,
+            'last_checked_at' => isset($row->last_checked_at) && trim((string) $row->last_checked_at) !== '' ? (string) $row->last_checked_at : null,
             'validation_state' => (string) ($row->validation_state ?? 'not_run'),
             'idempotency_key' => isset($row->idempotency_key) ? (string) $row->idempotency_key : null,
             'params_hash' => isset($row->params_hash) ? (string) $row->params_hash : null,

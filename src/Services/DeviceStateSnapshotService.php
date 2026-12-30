@@ -49,6 +49,9 @@ class DeviceStateSnapshotService
             $lastPolled = isset($dev->last_polled) && trim((string) $dev->last_polled) !== ''
                 ? trim((string) $dev->last_polled)
                 : null;
+            $lastPing = isset($dev->last_ping) && trim((string) $dev->last_ping) !== ''
+                ? trim((string) $dev->last_ping)
+                : null;
             $pollAgeMins = null;
             if ($lastPolled !== null && ($ts = strtotime($lastPolled)) !== false) {
                 $pollAgeMins = round(max(0.0, (time() - $ts) / 60.0), 1);
@@ -59,6 +62,7 @@ class DeviceStateSnapshotService
                 'os' => trim((string) ($dev->os ?? '')),
                 'snmp_reachable' => ((int) ($dev->status ?? 0) === 1) && empty($dev->disabled),
                 'last_polled' => $lastPolled,
+                'last_ping' => $lastPing,
                 'poll_age_minutes' => $pollAgeMins,
                 'firmware' => trim((string) ($dev->version ?? '')),
                 'active_interfaces' => 0,
@@ -316,12 +320,25 @@ class DeviceStateSnapshotService
     }
 
     /**
-     * Check whether every expected target device has a LibreNMS `last_polled` timestamp
-     * strictly later than `$finishedAtTs`.
+     * Evaluate LibreNMS reachability and poll freshness across all expected target devices
+     * relative to `$finishedAtTs`:
+     *   - A device with `status = 0` (or `disabled = 1` or missing) is classified as
+     *     `unreachableHostnames` (and `downConfirmedHostnames` when `last_ping > finishedAtTs`).
+     *     It is never considered freshly polled; while waiting it stays pending (may be
+     *     rebooting), and at timeout it fails validation as unreachable after change.
+     *   - A device that is up (`status = 1 && !disabled`) whose `last_polled` is missing
+     *     or `<= finishedAtTs` is classified as `staleHostnames` (pending while waiting,
+     *     inconclusive at timeout).
+     *   - `allFresh` is true only when every target device is up AND freshly polled.
      *
      * @param list<int> $expectedDeviceIds
      * @param iterable<object> $devices
-     * @return array{allFresh:bool,staleHostnames:list<string>}
+     * @return array{
+     *   allFresh:bool,
+     *   staleHostnames:list<string>,
+     *   unreachableHostnames:list<string>,
+     *   downConfirmedHostnames:list<string>
+     * }
      */
     public static function checkDevicesFreshlyPolled(array $expectedDeviceIds, iterable $devices, int $finishedAtTs): array
     {
@@ -335,17 +352,37 @@ class DeviceStateSnapshotService
 
         $cleanIds = array_values(array_unique(array_filter(array_map('intval', $expectedDeviceIds), static fn (int $id): bool => $id > 0)));
         if ($cleanIds === []) {
-            return ['allFresh' => false, 'staleHostnames' => []];
+            return [
+                'allFresh' => false,
+                'staleHostnames' => [],
+                'unreachableHostnames' => [],
+                'downConfirmedHostnames' => [],
+            ];
         }
 
         $stale = [];
+        $unreachable = [];
+        $downConfirmed = [];
+
         foreach ($cleanIds as $id) {
             if (! isset($byId[$id])) {
-                $stale[] = "device-{$id}";
+                $unreachable[] = "device-{$id}";
                 continue;
             }
             $dev = $byId[$id];
             $hostname = trim((string) ($dev->hostname ?? '')) ?: "device-{$id}";
+            $isUp = ((int) ($dev->status ?? 0) === 1) && empty($dev->disabled);
+
+            if (! $isUp) {
+                $unreachable[] = $hostname;
+                $rawPing = isset($dev->last_ping) ? trim((string) $dev->last_ping) : '';
+                $pingTs = $rawPing !== '' ? strtotime($rawPing) : false;
+                if ($pingTs !== false && $pingTs > $finishedAtTs) {
+                    $downConfirmed[] = $hostname;
+                }
+                continue;
+            }
+
             $rawPoll = isset($dev->last_polled) ? trim((string) $dev->last_polled) : '';
             $pollTs = $rawPoll !== '' ? strtotime($rawPoll) : false;
             if ($pollTs === false || $pollTs <= $finishedAtTs) {
@@ -354,8 +391,10 @@ class DeviceStateSnapshotService
         }
 
         return [
-            'allFresh' => $stale === [],
+            'allFresh' => $unreachable === [] && $stale === [],
             'staleHostnames' => $stale,
+            'unreachableHostnames' => $unreachable,
+            'downConfirmedHostnames' => $downConfirmed,
         ];
     }
 

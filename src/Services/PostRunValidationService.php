@@ -6,6 +6,7 @@ namespace LibreNMS\Plugins\Semaphore\Services;
 
 use App\Models\Device;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Orchestrates automatic post-run LibreNMS "Change impact" validation for normal
@@ -30,8 +31,16 @@ final class PostRunValidationService
 {
     public const MAX_RUNS_PER_TICK = 20;
     public const MAX_SEMAPHORE_API_CALLS_PER_TICK = 10;
+    public const MAX_OPEN_RUN_AGE_SECONDS = 86400;
+
+    private static ?bool $hasLastPingColumn = null;
 
     private readonly OxidizedService $oxidized;
+
+    public static function resetSchemaCache(): void
+    {
+        self::$hasLastPingColumn = null;
+    }
 
     public function __construct(
         private readonly RunRecordStore $runs,
@@ -131,10 +140,28 @@ final class PostRunValidationService
         bool $allowOxidizedTrigger = true,
     ): array {
         $recordId = (int) ($runRec['id'] ?? 0);
-        if ($recordId <= 0 || self::isProtectedStatus($runRec)) {
+        if ($recordId <= 0) {
             return [
                 'transitioned' => false,
                 'lockReleased' => false,
+                'validationQueued' => false,
+                'finishedAt' => null,
+            ];
+        }
+
+        // Protected statuses (`limit_violation`, `ambiguous_timeout`, `failed_trigger`) keep
+        // their status and validation_state untouched, but still release device locks once
+        // the task reaches a terminal state or is stopped via show()/stop().
+        if (self::isProtectedStatus($runRec)) {
+            $lockReleased = false;
+            if (! empty($runRec['run_uuid']) && ! empty($runRec['device_ids']) && is_array($runRec['device_ids'])) {
+                $this->locks->release($runRec['device_ids'], (string) $runRec['run_uuid']);
+                $lockReleased = true;
+            }
+
+            return [
+                'transitioned' => false,
+                'lockReleased' => $lockReleased,
                 'validationQueued' => false,
                 'finishedAt' => null,
             ];
@@ -249,12 +276,31 @@ final class PostRunValidationService
         }
 
         $now = $nowTs ?? time();
+        $nowStr = date('Y-m-d H:i:s', $now);
+        $openCutoff = date('Y-m-d H:i:s', $now - self::MAX_OPEN_RUN_AGE_SECONDS);
         $readOnly = function_exists('config') && (bool) config('semaphore.read_only_mode', false);
         $processed = 0;
 
         // Phase 1: Detect closed-browser non-dry-run runs that finished in Semaphore
         if ($this->tasks !== null) {
-            $openRuns = $this->runs->findOpenNonRolloutRuns(self::MAX_SEMAPHORE_API_CALLS_PER_TICK);
+            // Stop polling open runs older than 24h and log abandonment once per run.
+            foreach ($this->runs->findExpiredOpenNonRolloutRuns($openCutoff, self::MAX_RUNS_PER_TICK) as $exp) {
+                $expId = (int) ($exp['id'] ?? 0);
+                $createdTs = ! empty($exp['created_at']) ? strtotime((string) $exp['created_at']) : false;
+                $lastCheckedTs = ! empty($exp['last_checked_at']) ? strtotime((string) $exp['last_checked_at']) : false;
+                $alreadyLogged = ($createdTs !== false && $lastCheckedTs !== false && ($lastCheckedTs - $createdTs) >= self::MAX_OPEN_RUN_AGE_SECONDS);
+                if (! $alreadyLogged) {
+                    Log::warning('Semaphore post-run tick: stopped polling open run older than 24h', [
+                        'run_id' => $expId,
+                        'task_id' => $exp['task_id'] ?? null,
+                        'project_id' => $exp['project_id'] ?? null,
+                        'created_at' => $exp['created_at'] ?? null,
+                    ]);
+                    $this->runs->touchLastCheckedAt($expId, $nowStr);
+                }
+            }
+
+            $openRuns = $this->runs->findOpenNonRolloutRuns(self::MAX_SEMAPHORE_API_CALLS_PER_TICK, $openCutoff);
             foreach ($openRuns as $run) {
                 if ($processed >= self::MAX_RUNS_PER_TICK || $summary['apiCalls'] >= self::MAX_SEMAPHORE_API_CALLS_PER_TICK) {
                     break;
@@ -268,6 +314,7 @@ final class PostRunValidationService
                     continue;
                 }
                 $summary['apiCalls']++;
+                $this->runs->touchLastCheckedAt((int) $run['id'], $nowStr);
                 try {
                     $meta = $this->tasks->taskMetadata($taskId, $projectId);
                     $status = strtolower(trim((string) ($meta['status'] ?? 'running')));
@@ -362,6 +409,24 @@ final class PostRunValidationService
         if (($nowTs - $finishedTs) >= $timeoutSeconds) {
             $after = $this->snapshots->captureForDevices($devices);
             $diff = DeviceStateSnapshotService::compareSnapshots($before, $after, ['finishedAt' => $finishedTs]);
+
+            if ($freshCheck['unreachableHostnames'] !== []) {
+                // One or more devices are still down (status=0 / missing) after timeout -> FAILED (unreachable after change)
+                $diff['outcome'] = DeviceStateSnapshotService::OUTCOME_VALIDATION_FAILED;
+                $diff['verdict'] = 'failed';
+                $diff['passed'] = false;
+                $diff['failureReason'] = 'Unreachable after change: '.implode(', ', $freshCheck['unreachableHostnames']);
+                $diff['unreachableDevices'] = $freshCheck['unreachableHostnames'];
+                if ($freshCheck['staleHostnames'] !== []) {
+                    $diff['staleDevices'] = $freshCheck['staleHostnames'];
+                }
+                $this->runs->saveValidation($recordId, $after, $diff);
+                $this->syncOxidizedPostChange($run, $devices, 'scheduler', false);
+
+                return 'validated';
+            }
+
+            // All non-fresh devices are up (status=1) but have not been freshly polled -> inconclusive
             $diff['outcome'] = DeviceStateSnapshotService::OUTCOME_VALIDATION_INCONCLUSIVE;
             $diff['verdict'] = 'inconclusive';
             $diff['passed'] = false;
@@ -377,7 +442,7 @@ final class PostRunValidationService
     }
 
     /**
-     * Load LibreNMS Device models in one batched query (zero N+1).
+     * Load LibreNMS Device models in one batched query (zero N+1), guarding optional `last_ping`.
      *
      * @param list<int> $deviceIds
      * @return iterable<object>
@@ -388,9 +453,22 @@ final class PostRunValidationService
             return [];
         }
 
+        if (self::$hasLastPingColumn === null) {
+            try {
+                self::$hasLastPingColumn = class_exists(Schema::class) && Schema::hasColumn('devices', 'last_ping');
+            } catch (\Throwable) {
+                self::$hasLastPingColumn = false;
+            }
+        }
+
+        $cols = ['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled'];
+        if (self::$hasLastPingColumn) {
+            $cols[] = 'last_ping';
+        }
+
         return Device::query()
             ->whereIn('device_id', $deviceIds)
-            ->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']);
+            ->get($cols);
     }
 
     /**
