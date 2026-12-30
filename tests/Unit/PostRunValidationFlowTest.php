@@ -6,7 +6,9 @@ namespace LibreNMS\Plugins\Semaphore\Tests;
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Schema;
+use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
 use LibreNMS\Plugins\Semaphore\Services\DeviceLockService;
 use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
 use LibreNMS\Plugins\Semaphore\Services\OxidizedService;
@@ -40,6 +42,7 @@ final class PostRunValidationFlowTest extends TestCase
     {
         self::assertTrue(Schema::hasColumn('semaphore_runs', 'dry_run'));
         self::assertTrue(Schema::hasColumn('semaphore_runs', 'finished_at'));
+        self::assertTrue(Schema::hasColumn('semaphore_runs', 'last_checked_at'));
         self::assertTrue(Schema::hasColumn('semaphore_runs', 'rollout_id'));
 
         // Inserting a legacy-style row without specifying dry_run MUST store NULL (no default).
@@ -60,6 +63,7 @@ final class PostRunValidationFlowTest extends TestCase
         self::assertNotNull($row);
         self::assertNull($row->dry_run);
         self::assertNull($row->finished_at);
+        self::assertNull($row->last_checked_at);
         self::assertNull($row->rollout_id);
     }
 
@@ -167,6 +171,7 @@ final class PostRunValidationFlowTest extends TestCase
             'os' => 'aos6',
             'version' => '6.7.2',
             'last_polled' => $stalePoll,
+            'last_ping' => date('Y-m-d H:i:s', $finishedTs + 300), // Up and pingable, just no fresh SNMP poll
         ]);
 
         $snapshots = new DeviceStateSnapshotService();
@@ -199,6 +204,123 @@ final class PostRunValidationFlowTest extends TestCase
         self::assertFalse($final['validation_result']['passed']);
         self::assertStringContainsString('Inconclusive', (string) $final['validation_result']['inconclusiveReason']);
         self::assertSame(['sw-slow-reboot'], $final['validation_result']['staleDevices']);
+    }
+
+    public function testRebootingSwitchStaysPendingWhileDownThenValidatesOnceBackUpAndPolled(): void
+    {
+        $finishedTs = strtotime('2026-12-30 12:00:00');
+        $beforePoll = date('Y-m-d H:i:s', $finishedTs - 120);
+
+        DB::table('devices')->insert([
+            'device_id' => 12,
+            'hostname' => 'sw-reboot-ok',
+            'ip' => inet_pton('10.1.0.12'),
+            'status' => 1,
+            'disabled' => 0,
+            'os' => 'aos7',
+            'version' => '8.10.93',
+            'last_polled' => $beforePoll,
+            'last_ping' => $beforePoll,
+        ]);
+
+        $snapshots = new DeviceStateSnapshotService();
+        $before = $snapshots->captureForDevices(\App\Models\Device::query()->whereIn('device_id', [12])->get());
+        $runs = new RunRecordStore();
+        $recordId = $runs->createPending(3, 7, 5, 'alice', [12], null, ['dry_run' => false]);
+        $runs->saveBeforeSnapshot($recordId, $before);
+        $runs->markSubmitted($recordId, 712);
+        $runs->markTerminalStatus($recordId, 'success', date('Y-m-d H:i:s', $finishedTs));
+        $runs->markValidationPending($recordId);
+
+        $lockMap = [];
+        $locks = new DeviceLockService($this->makeMemoryLockBackend($lockMap), $this->makeMemoryUnlockBackend($lockMap));
+        $svc = new PostRunValidationService($runs, $locks, $snapshots, null);
+
+        // Switch is rebooting: status=0 with last_ping > finished_at, last_polled still stale -> MUST stay pending
+        DB::table('devices')->where('device_id', 12)->update([
+            'status' => 0,
+            'last_ping' => date('Y-m-d H:i:s', $finishedTs + 180),
+        ]);
+
+        $duringReboot = $svc->tick($finishedTs + 300);
+        self::assertSame(1, $duringReboot['stillPending']);
+        self::assertSame(0, $duringReboot['validated']);
+        self::assertSame(0, $duringReboot['inconclusive']);
+        self::assertSame(DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING, $runs->findByTask(3, 712)['validation_state']);
+
+        // Switch comes back up after reboot and LibreNMS completes a fresh poll with upgraded firmware
+        DB::table('devices')->where('device_id', 12)->update([
+            'status' => 1,
+            'version' => '8.10.95',
+            'last_ping' => date('Y-m-d H:i:s', $finishedTs + 540),
+            'last_polled' => date('Y-m-d H:i:s', $finishedTs + 600),
+        ]);
+
+        $afterRecovery = $svc->tick($finishedTs + 660);
+        self::assertSame(1, $afterRecovery['validated']);
+        self::assertSame(0, $afterRecovery['stillPending']);
+
+        $final = $runs->findByTask(3, 712);
+        self::assertSame(DeviceStateSnapshotService::OUTCOME_VALIDATION_SUCCESSFUL, $final['validation_state']);
+        self::assertSame('passed', $final['validation_result']['verdict']);
+        self::assertTrue($final['validation_result']['passed']);
+        self::assertSame('8.10.95', $final['validation_result']['devices'][0]['summary']['firmware_after']);
+    }
+
+    public function testSwitchStillDownAtTimeoutFailsAsUnreachableInsteadOfInconclusive(): void
+    {
+        $GLOBALS['__semaphore_test_config']['semaphore.validation_timeout_minutes'] = 30;
+        $finishedTs = strtotime('2026-12-30 12:00:00');
+        $beforePoll = date('Y-m-d H:i:s', $finishedTs - 120);
+
+        DB::table('devices')->insert([
+            'device_id' => 13,
+            'hostname' => 'sw-bricked-01',
+            'ip' => inet_pton('10.1.0.13'),
+            'status' => 1,
+            'disabled' => 0,
+            'os' => 'aos7',
+            'version' => '8.10.93',
+            'last_polled' => $beforePoll,
+            'last_ping' => $beforePoll,
+        ]);
+
+        $snapshots = new DeviceStateSnapshotService();
+        $before = $snapshots->captureForDevices(\App\Models\Device::query()->whereIn('device_id', [13])->get());
+        $runs = new RunRecordStore();
+        $recordId = $runs->createPending(3, 7, 5, 'alice', [13], null, ['dry_run' => false]);
+        $runs->saveBeforeSnapshot($recordId, $before);
+        $runs->markSubmitted($recordId, 713);
+        $runs->markTerminalStatus($recordId, 'success', date('Y-m-d H:i:s', $finishedTs));
+        $runs->markValidationPending($recordId);
+
+        $lockMap = [];
+        $locks = new DeviceLockService($this->makeMemoryLockBackend($lockMap), $this->makeMemoryUnlockBackend($lockMap));
+        $svc = new PostRunValidationService($runs, $locks, $snapshots, null);
+
+        // Device goes down after the change and never comes back up (status=0, last_ping > finished_at, last_polled never updates)
+        DB::table('devices')->where('device_id', 13)->update([
+            'status' => 0,
+            'last_ping' => date('Y-m-d H:i:s', $finishedTs + 600),
+        ]);
+
+        // Before timeout: stays pending (could still be rebooting)
+        $beforeTimeout = $svc->tick($finishedTs + (25 * 60));
+        self::assertSame(1, $beforeTimeout['stillPending']);
+        self::assertSame(DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING, $runs->findByTask(3, 713)['validation_state']);
+
+        // At timeout: MUST be FAILED ("Unreachable after change"), NOT inconclusive
+        $atTimeout = $svc->tick($finishedTs + (30 * 60));
+        self::assertSame(1, $atTimeout['validated']);
+        self::assertSame(0, $atTimeout['inconclusive']);
+        self::assertSame(0, $atTimeout['stillPending']);
+
+        $final = $runs->findByTask(3, 713);
+        self::assertSame(DeviceStateSnapshotService::OUTCOME_VALIDATION_FAILED, $final['validation_state']);
+        self::assertSame('failed', $final['validation_result']['verdict']);
+        self::assertFalse($final['validation_result']['passed']);
+        self::assertStringContainsString('Unreachable after change', (string) $final['validation_result']['failureReason']);
+        self::assertSame(['sw-bricked-01'], $final['validation_result']['unreachableDevices']);
     }
 
     public function testDryRunsNullDryRunRolloutsAndProtectedStatusesAreSkippedAndUntouched(): void
@@ -287,21 +409,165 @@ final class PostRunValidationFlowTest extends TestCase
         self::assertSame('not_run', $runs->findByTask(3, 803)['validation_state']);
         self::assertSame('not_run', $runs->findByTask(3, 804)['validation_state']);
 
-        // Direct finalizeTerminalRun and markTerminalStatus on protected statuses MUST leave status, validation_state, and locks untouched
+        // Protected statuses: during tick(), they are skipped completely so status & locks remain untouched
+        self::assertSame('limit_violation', $runs->findByTask(3, 805)['status']);
+        self::assertSame('not_run', $runs->findByTask(3, 805)['validation_state']);
+        self::assertSame($limitUuid, $lockMap[20] ?? null, 'tick() must leave active limit_violation device lock held');
+
+        // When show()/stop() calls finalizeTerminalRun() on a protected status, status and validation_state
+        // MUST stay untouched, while the device lock IS released (no lock leak until TTL).
         $limitRec = $runs->findByTask(3, 805);
-        $finLimit = $svc->finalizeTerminalRun($limitRec, 'success', null, $now);
+        $finLimit = $svc->finalizeTerminalRun($limitRec, 'stopped', null, $now);
         self::assertFalse($finLimit['transitioned']);
-        self::assertFalse($finLimit['lockReleased']);
+        self::assertTrue($finLimit['lockReleased']);
         self::assertFalse($finLimit['validationQueued']);
         self::assertFalse($runs->markTerminalStatus((int) $limitRec['id'], 'success'));
         self::assertSame('limit_violation', $runs->findByTask(3, 805)['status']);
         self::assertSame('not_run', $runs->findByTask(3, 805)['validation_state']);
-        self::assertSame($limitUuid, $lockMap[20] ?? null, 'limit_violation device lock must stay held');
+        self::assertArrayNotHasKey(20, $lockMap, 'finalizeTerminalRun() must release device lock on terminal/stopped protected run');
+
+        // Verify ambiguous_timeout also keeps status untouched while releasing its device lock on finalizeTerminalRun()
+        $ambigRec = $runs->findByTask(3, 806);
+        $locks->acquire([20], (string) $ambigRec['run_uuid'], 1800);
+        $finAmbig = $svc->finalizeTerminalRun($ambigRec, 'success', null, $now);
+        self::assertFalse($finAmbig['transitioned']);
+        self::assertTrue($finAmbig['lockReleased']);
+        self::assertFalse($finAmbig['validationQueued']);
+        self::assertSame('ambiguous_timeout', DB::table(RunRecordStore::TABLE)->where('id', $ambigId)->value('status'));
+        self::assertArrayNotHasKey(20, $lockMap);
 
         self::assertFalse($runs->markTerminalStatus($ambigId, 'success'));
         self::assertSame('ambiguous_timeout', DB::table(RunRecordStore::TABLE)->where('id', $ambigId)->value('status'));
         self::assertFalse($runs->markTerminalStatus($failTrigId, 'success'));
         self::assertSame('failed_trigger', DB::table(RunRecordStore::TABLE)->where('id', $failTrigId)->value('status'));
+    }
+
+    public function testTickRoundRobinsOpenRunsWithoutStarvationAndStopsAfter24HoursLoggingOnce(): void
+    {
+        $now = strtotime('2026-12-30 15:00:00');
+        DB::table('devices')->insert([
+            'device_id' => 45,
+            'hostname' => 'sw-rr-01',
+            'ip' => inet_pton('10.1.0.45'),
+            'status' => 1,
+            'disabled' => 0,
+            'os' => 'aos7',
+            'version' => '8.10.95',
+            'last_polled' => date('Y-m-d H:i:s', $now - 300),
+            'last_ping' => date('Y-m-d H:i:s', $now - 300),
+        ]);
+
+        $snapshots = new DeviceStateSnapshotService();
+        $before = $snapshots->captureForDevices(\App\Models\Device::query()->whereIn('device_id', [45])->get());
+        $runs = new RunRecordStore();
+        $lockMap = [];
+        $locks = new DeviceLockService($this->makeMemoryLockBackend($lockMap), $this->makeMemoryUnlockBackend($lockMap));
+
+        // Seed 2 expired runs older than 24h (one never checked, one checked at 23h)
+        $exp1 = $runs->createPending(3, 7, 5, 'alice', [45], null, ['dry_run' => false]);
+        $runs->saveBeforeSnapshot($exp1, $before);
+        $runs->markSubmitted($exp1, 1001);
+        DB::table(RunRecordStore::TABLE)->where('id', $exp1)->update([
+            'created_at' => date('Y-m-d H:i:s', $now - (25 * 3600)),
+            'last_checked_at' => null,
+        ]);
+
+        $exp2 = $runs->createPending(3, 7, 5, 'alice', [45], null, ['dry_run' => false]);
+        $runs->saveBeforeSnapshot($exp2, $before);
+        $runs->markSubmitted($exp2, 1002);
+        DB::table(RunRecordStore::TABLE)->where('id', $exp2)->update([
+            'created_at' => date('Y-m-d H:i:s', $now - (25 * 3600)),
+            'last_checked_at' => date('Y-m-d H:i:s', $now - (2 * 3600)),
+        ]);
+
+        // Seed 12 recent open runs: 1..9 still running, 10 returns 404 (deleted task), 11..12 already succeeded
+        $taskMap = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $tid = 1100 + $i;
+            $rid = $runs->createPending(3, 7, 5, 'alice', [45], null, ['dry_run' => false]);
+            $runs->saveBeforeSnapshot($rid, $before);
+            $runs->markSubmitted($rid, $tid);
+            DB::table(RunRecordStore::TABLE)->where('id', $rid)->update([
+                'created_at' => date('Y-m-d H:i:s', $now - 600),
+            ]);
+            if ($i <= 9) {
+                $taskMap[$tid] = ['id' => $tid, 'project_id' => 3, 'status' => 'running'];
+            } elseif ($i === 10) {
+                $taskMap[$tid] = ['__throw_404' => true];
+            } else {
+                $taskMap[$tid] = ['id' => $tid, 'project_id' => 3, 'status' => 'success', 'end' => gmdate('Y-m-d\TH:i:s\Z', $now - 30)];
+            }
+        }
+
+        $queriedIds = [];
+        $fakeClient = new class($taskMap, $queriedIds) extends SemaphoreClient {
+            /** @var array<int,array<string,mixed>> */
+            private array $taskMap;
+            /** @var list<int> */
+            private array $queriedIds;
+
+            /**
+             * @param array<int,array<string,mixed>> $taskMap
+             * @param list<int> $queriedIds
+             */
+            public function __construct(array $taskMap, array &$queriedIds)
+            {
+                $this->taskMap = $taskMap;
+                $this->queriedIds = &$queriedIds;
+            }
+
+            public function get(string $path): array
+            {
+                if (preg_match('#^project/\d+/tasks/(\d+)$#', $path, $m)) {
+                    $tid = (int) $m[1];
+                    $this->queriedIds[] = $tid;
+                    $entry = $this->taskMap[$tid] ?? ['id' => $tid, 'project_id' => 3, 'status' => 'running'];
+                    if (! empty($entry['__throw_404'])) {
+                        throw new SemaphoreHttpException(404, 'Task not found');
+                    }
+
+                    return $entry;
+                }
+
+                return [];
+            }
+        };
+
+        $svc = new PostRunValidationService($runs, $locks, $snapshots, new TaskService($fakeClient));
+        $logger = Facade::getFacadeApplication()->make('log');
+
+        // Tick 1: checks runs 1101..1110 (NULL last_checked_at, oldest first), stamps last_checked_at even on 404 (1110),
+        // never polls expired 1001/1002, and logs 24h abandonment once for each expired run.
+        $t1 = $svc->tick($now);
+        self::assertSame(10, $t1['apiCalls']);
+        self::assertSame(0, $t1['reconciled']);
+        self::assertNotContains(1001, $queriedIds);
+        self::assertNotContains(1002, $queriedIds);
+        self::assertNotNull($runs->findByTask(3, 1110)['last_checked_at'], '404 task must still update last_checked_at so it moves to the back');
+
+        $expiredWarningsAfterT1 = array_values(array_filter(
+            $logger->warnings,
+            static fn (array $w): bool => str_contains($w['message'], 'older than 24h')
+        ));
+        self::assertCount(2, $expiredWarningsAfterT1);
+
+        // Tick 2 (1 minute later): unchecked runs 1111 & 1112 MUST be picked first (no starvation behind 1101..1110),
+        // reconciled to terminal + validation_pending, and expired runs 1001/1002 MUST NOT log again.
+        $t2 = $svc->tick($now + 60);
+        self::assertSame(10, $t2['apiCalls']);
+        self::assertSame(2, $t2['reconciled']);
+        self::assertSame('success', $runs->findByTask(3, 1111)['status']);
+        self::assertSame(DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING, $runs->findByTask(3, 1111)['validation_state']);
+        self::assertSame('success', $runs->findByTask(3, 1112)['status']);
+        self::assertSame(DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING, $runs->findByTask(3, 1112)['validation_state']);
+        self::assertNotContains(1001, $queriedIds);
+        self::assertNotContains(1002, $queriedIds);
+
+        $expiredWarningsAfterT2 = array_values(array_filter(
+            $logger->warnings,
+            static fn (array $w): bool => str_contains($w['message'], 'older than 24h')
+        ));
+        self::assertCount(2, $expiredWarningsAfterT2, 'Expired >24h open runs must be logged once only');
     }
 
     public function testPortDownDetectionLacpDownPsuFailedAndWarnTierAgainstSqliteTelemetry(): void

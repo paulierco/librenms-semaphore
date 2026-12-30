@@ -402,5 +402,21 @@ assert.equal(
     assert.match(incPanel.textContent, /Inconclusive – no fresh poll/);
     assert.match(incPanel.textContent, /sw-slow-1/);
 
+    // Failed unreachable-at-timeout state renders failureReason banner via textContent
+    const failReasonPanel = makeNode('DIV');
+    changeImpact.renderImpactPanel(failReasonPanel, {
+        taskId: 91,
+        validationState: 'validation_failed',
+        validation: {
+            passed: false,
+            outcome: 'validation_failed',
+            verdict: 'failed',
+            failedChecks: 1,
+            failureReason: 'Unreachable after change: sw-bricked-01',
+            devices: [],
+        },
+    }, doc);
+    assert.match(failReasonPanel.textContent, /Unreachable after change: sw-bricked-01/);
+
     console.log('PASS all 5 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact)');
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -20,6 +20,7 @@ if (! class_exists(Device::class)) {
      * @property string $os
      * @property string $version
      * @property string|null $last_polled
+     * @property string|null $last_ping
      * @property string|null $last_discovered
      */
     class Device extends Model
