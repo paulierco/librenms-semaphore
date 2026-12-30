@@ -55,6 +55,7 @@
      data-sem-run-url="{{ route('semaphore.device.run', ['device' => $device->device_id]) }}"
      data-sem-preflight-url="{{ route('semaphore.preflight') }}"
      data-sem-validate-url-template="{{ route('semaphore.tasks.validate', ['task' => 999999]) }}"
+     data-sem-oxidized-diff-url-template="{{ route('semaphore.tasks.oxidized_diff', ['task' => 999999]) }}"
      data-sem-rediscover-url="{{ route('semaphore.device.rediscover', ['device' => $device->device_id]) }}"
      data-sem-end-maint-url-template="{{ route('semaphore.maintenance.end', ['schedule' => 999999]) }}"
      data-sem-history-url="{{ route('semaphore.history', ['device' => $device->device_id]) }}"
@@ -398,7 +399,7 @@
                         <button type="button" class="btn btn-success btn-xs" data-sem-rediscover hidden title="Schedule LibreNMS discovery now to refresh OS/firmware details"><i class="fa fa-refresh"></i> Force LibreNMS discovery</button>
                         <button type="button" class="btn btn-danger btn-xs" data-sem-stop hidden><i class="fa fa-stop"></i> Stop task</button>
                     @endif
-                    <button type="button" class="btn btn-info btn-xs" data-sem-validate-btn hidden title="Compare before/after LibreNMS device health snapshot"><i class="fa fa-check-circle"></i> Validate after-state</button>
+                    <button type="button" class="btn btn-info btn-xs" data-sem-validate-btn hidden title="Compare before/after LibreNMS device health snapshot"><i class="fa fa-check-circle"></i> Re-validate now</button>
                     <button type="button" class="btn btn-default btn-xs" data-sem-console-fullscreen title="Toggle full-screen console" aria-pressed="false"><i class="fa fa-expand"></i> Full screen</button>
                     <button type="button" class="btn btn-default btn-xs" data-sem-copy-log>Copy log</button>
                     <a href="#" class="btn btn-default btn-xs" data-sem-download-log hidden><i class="fa fa-download"></i> Download .log</a>
@@ -471,6 +472,7 @@
                                         <th>Task</th>
                                         <th>Template</th>
                                         <th>Status</th>
+                                        <th>Impact</th>
                                         <th>Limit</th>
                                         <th>Message</th>
                                         <th>Created</th>
@@ -482,10 +484,11 @@
                                         @php
                                             $st = (string) $task['status'];
                                             $stBucket = in_array($st, ['running', 'waiting'], true) ? 'running' : ($st === 'success' ? 'success' : (in_array($st, ['error', 'failed', 'stopped'], true) ? 'failed' : 'other'));
+                                            $valBadge = is_array($task['validation_badge'] ?? null) ? $task['validation_badge'] : null;
                                         @endphp
                                         <tr data-sem-job-row
                                             data-sem-job-status="{{ $stBucket }}"
-                                            data-sem-job-text="{{ strtolower('#'.$task['id'].' '.$task['template_name'].' '.$task['limit'].' '.$task['message']) }}">
+                                            data-sem-job-text="{{ strtolower('#'.$task['id'].' '.$task['template_name'].' '.$task['limit'].' '.$task['message'].' '.($valBadge['label'] ?? '')) }}">
                                             <td><code>#{{ $task['id'] }}</code></td>
                                             <td>
                                                 <strong>{{ $task['template_name'] }}</strong>
@@ -493,6 +496,13 @@
                                                 @if(!empty($task['diff']))<span class="sem-badge sem-badge-muted" style="margin-left:4px">diff</span>@endif
                                             </td>
                                             <td><span class="sem-badge {{ $statusBadge($st) }}">{{ $st }}</span></td>
+                                            <td>
+                                                @if($valBadge !== null)
+                                                    <span class="sem-badge {{ $valBadge['badgeClass'] }}" data-sem-impact-badge="{{ $valBadge['key'] }}">{{ $valBadge['label'] }}</span>
+                                                @else
+                                                    <span class="text-muted">—</span>
+                                                @endif
+                                            </td>
                                             <td><code>{{ $task['limit'] !== '' ? $task['limit'] : 'all' }}</code></td>
                                             <td>{{ $task['message'] !== '' ? $task['message'] : '—' }}</td>
                                             <td class="text-nowrap">{{ $task['created'] !== '' ? str_replace(['T', 'Z'], [' ', ' UTC'], substr($task['created'], 0, 19)) : '—' }}</td>

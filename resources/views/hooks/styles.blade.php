@@ -200,6 +200,37 @@ body.sem-log-fullscreen-open { overflow:hidden; }
 .sem-device-table { width:100%; font-size:12px; border-collapse:collapse; margin:0; }
 .sem-device-table-wrap { margin-top:6px; max-height:340px; overflow:auto; border:1px solid var(--sem-border); border-radius:7px; background:var(--sem-card); }
 .sem-member-chip { display:inline-block; margin:3px 4px 3px 0; padding:2px 8px; border-radius:12px; background:var(--sem-chip-bg); color:var(--sem-chip-ink); font-size:11px; text-decoration:none!important; }
+/* Change impact summary cards (light & dark mode via shared tokens) */
+.sem-impact-box { border:1px solid var(--sem-border); border-radius:var(--sem-radius-sm); background:var(--sem-stripe); padding:10px 12px; }
+.sem-impact-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+.sem-impact-title-wrap { display:inline-flex; align-items:baseline; flex-wrap:wrap; gap:2px; font-size:13px; color:var(--sem-ink); }
+.sem-impact-note { margin-top:6px; font-size:12px; color:var(--sem-muted); line-height:1.45; }
+.sem-impact-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:10px; margin-top:10px; }
+.sem-impact-card { border:1px solid var(--sem-border); border-left:4px solid var(--sem-idle); border-radius:var(--sem-radius-sm); background:var(--sem-card); padding:10px 12px; color:var(--sem-ink); }
+.sem-impact-card.is-ok { border-left-color:var(--sem-ok); }
+.sem-impact-card.is-warn { border-left-color:var(--sem-warn); }
+.sem-impact-card.is-err { border-left-color:var(--sem-err); }
+.sem-impact-card.is-pending { border-left-color:var(--sem-info); }
+.sem-impact-card-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; }
+.sem-impact-host { font-size:13px; font-weight:650; word-break:break-word; }
+.sem-impact-facts { display:grid; grid-template-columns:auto 1fr; gap:3px 10px; margin:0; font-size:12px; line-height:1.45; }
+.sem-impact-facts dt { margin:0; color:var(--sem-muted); font-weight:600; white-space:nowrap; }
+.sem-impact-facts dd { margin:0; color:var(--sem-ink); font-variant-numeric:tabular-nums; word-break:break-word; }
+.sem-impact-val.is-ok { color:var(--sem-ok); font-weight:600; }
+.sem-impact-val.is-warn { color:var(--sem-warn); font-weight:600; }
+.sem-impact-val.is-err { color:var(--sem-err); font-weight:650; }
+.sem-impact-ports-down { margin-top:7px; padding:5px 8px; border-radius:4px; font-size:11.5px; font-weight:600; line-height:1.4; word-break:break-word; }
+.sem-impact-ports-down.is-err { background:rgba(201,48,44,.09); color:var(--sem-err); border:1px solid rgba(201,48,44,.22); }
+.sem-impact-ports-down.is-warn { background:rgba(194,122,18,.10); color:var(--sem-warn); border:1px solid rgba(194,122,18,.24); }
+.dark .sem-impact-ports-down.is-err { background:#452325; color:#f98e8b; border-color:rgba(240,124,120,.30); }
+.dark .sem-impact-ports-down.is-warn { background:#42341e; color:#f6c478; border-color:rgba(240,179,90,.30); }
+.sem-impact-oxidized { margin-top:7px; padding-top:6px; border-top:1px solid var(--sem-rule); font-size:12px; color:var(--sem-muted); display:flex; align-items:center; flex-wrap:wrap; gap:2px; }
+.sem-impact-diff-toggle { padding:0 2px; font-size:12px; font-weight:600; color:var(--sem-accent); }
+.sem-impact-diff { margin:6px 0 0; padding:8px 10px; border:1px solid var(--sem-border); border-radius:4px; background:var(--sem-code-bg); color:var(--sem-code-ink); font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace; font-size:11px; line-height:1.45; max-height:240px; overflow:auto; white-space:pre; }
+.sem-impact-details { margin-top:7px; padding-top:6px; border-top:1px solid var(--sem-rule); }
+.sem-impact-details > summary { cursor:pointer; font-size:11.5px; font-weight:600; color:var(--sem-muted); user-select:none; }
+.sem-impact-details[open] > summary { color:var(--sem-ink); margin-bottom:4px; }
+.sem-impact-table { margin-top:4px; font-size:11.5px; }
 /* Settings page */
 .sem-settings-wrap { --sem-border:#e5eaf2; --sem-card:#fff; --sem-muted:#68758a; --sem-ink:#1f2d42; --sem-stripe:#f6f8fb; color:var(--sem-ink); }
 .dark .sem-settings-wrap { --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#9aa3ad; --sem-ink:#d6d9dd; --sem-stripe:#353a41; }
