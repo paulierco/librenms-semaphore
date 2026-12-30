@@ -21,6 +21,7 @@ Back to the [README](../README.md).
 - [Safety](#safety)
 - [Maintenance windows](#maintenance-windows)
 - [Pre-flight checks](#pre-flight-checks)
+- [Post-run validation](#post-run-validation)
 - [Approvals and change tickets](#approvals-and-change-tickets)
 - [Rolling deployments](#rolling-deployments)
 - [Ansible targeting and dynamic inventory](#dynamic-inventory)
@@ -92,6 +93,13 @@ Template **policies** (risk level, supported OS/models, maximum parallel hosts, 
 | `SEMAPHORE_PREFLIGHT_RULES` | *(empty = smart defaults)* | ✓ | Checks per template, e.g. `2:snmp,ssh,storage,alerts,maintenance,jobs; 5:snmp,jobs`. |
 | `SEMAPHORE_PREFLIGHT_MAX_POLL_AGE_MINUTES` | `15` | | The SNMP check fails if LibreNMS last polled the device longer ago than this. |
 | `SEMAPHORE_OXIDIZED_MAX_AGE_HOURS` | `24` | | The backup check fails if the last Oxidized backup is older than this. |
+
+## Post-run validation
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_AUTO_VALIDATION` | `true` | | Automatically capture an after-state LibreNMS snapshot and compute the Change impact summary for every completed non-dry-run job via the LibreNMS scheduler (`semaphore:rollout-tick`). |
+| `SEMAPHORE_VALIDATION_TIMEOUT_MINUTES` | `30` | | Minutes to wait after a job finishes for every target device to get a fresh LibreNMS poll (`last_polled > finished_at`) before marking validation inconclusive (5–180). |
 
 ## Approvals and change tickets
 
