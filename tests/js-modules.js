@@ -7,6 +7,7 @@ const consoleControls = require(path.join(__dirname, '..', 'resources', 'js', 'c
 const consoleHighlight = require(path.join(__dirname, '..', 'resources', 'js', 'console-highlight.js'));
 const adhocTable = require(path.join(__dirname, '..', 'resources', 'js', 'adhoc-table.js'));
 const reportViewer = require(path.join(__dirname, '..', 'resources', 'js', 'report-viewer.js'));
+const changeImpact = require(path.join(__dirname, '..', 'resources', 'js', 'change-impact.js'));
 
 function makeNode(tag, text = '') {
     const classes = new Set();
@@ -200,4 +201,206 @@ assert.equal(panel.hidden, false);
 assert.match(panel.textContent, /Task #42 reports \(1\)/);
 assert.match(panel.textContent, /sw1\.txt/);
 
-console.log('PASS all 4 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer)');
+// 5. change-impact.js tests
+assert.equal(changeImpact.validationBadgeMeta('validation_successful').label, 'passed');
+assert.equal(changeImpact.validationBadgeMeta('validation_warnings').badgeClass, 'sem-badge-warn');
+assert.equal(changeImpact.validationBadgeMeta('validation_failed').badgeClass, 'sem-badge-err');
+assert.equal(changeImpact.validationBadgeMeta('validation_pending').badgeClass, 'sem-badge-run');
+assert.equal(changeImpact.validationBadgeMeta('validation_inconclusive').badgeClass, 'sem-badge-muted');
+assert.equal(changeImpact.validationBadgeMeta('not_run'), null);
+
+assert.equal(
+    changeImpact.formatPortsDown(['1/1/12', '1/1/31'], 2),
+    'Ports down after change: 1/1/12, 1/1/31'
+);
+assert.equal(
+    changeImpact.formatPortsDown(['1/1/12', '1/1/31'], 5),
+    'Ports down after change: 1/1/12, 1/1/31 (+3 more)'
+);
+
+(async () => {
+    const impactPanel = makeNode('DIV');
+
+    // Pending state renders pulsing live dot and waiting text
+    changeImpact.renderImpactPanel(impactPanel, {
+        taskId: 88,
+        validation: null,
+        validationState: 'validation_pending',
+    }, doc);
+    assert.equal(impactPanel.hidden, false);
+    assert.match(impactPanel.textContent, /Validation pending/);
+    assert.match(impactPanel.textContent, /Waiting for LibreNMS to poll/);
+
+    // Failed state with ports down, untrusted SNMP hostname/port name, and optional Oxidized diff
+    const xssHost = 'sw-01<img src=x onerror=alert(1)>';
+    const xssPort = '1/1/12<script>bad()</script>';
+    const fetchedUrls = [];
+    changeImpact.renderImpactPanel(impactPanel, {
+        taskId: 88,
+        projectId: 3,
+        validationState: 'validation_failed',
+        oxidizedDiffUrlTpl: '/plugin/semaphore/tasks/999999/oxidized-diff',
+        oxidizedChanges: {
+            [xssHost]: { before: '1111111', after: '2222222', changed_lines: 4 },
+        },
+        fetchFn: async (url) => {
+            fetchedUrls.push(url);
+            return {
+                ok: true,
+                json: async () => ({ ok: true, diff: '-ntp server 10.0.0.1\n+ntp server 10.0.0.2\n' }),
+            };
+        },
+        validation: {
+            passed: false,
+            outcome: 'validation_failed',
+            verdict: 'failed',
+            failedChecks: 2,
+            warningChecks: 0,
+            validatedAt: '2026-12-30T14:05:00Z',
+            devices: [{
+                device_id: 10,
+                hostname: xssHost,
+                passed: false,
+                verdict: 'failed',
+                failedChecks: 2,
+                warningChecks: 0,
+                ports_down: [xssPort, '1/1/31'],
+                ports_down_total: 2,
+                summary: {
+                    snmp_reachable: true,
+                    firmware_before: '8.10.93',
+                    firmware_after: '8.10.95',
+                    firmware_changed: true,
+                    ports_up_before: 48,
+                    ports_up_after: 46,
+                    ports_down: [xssPort, '1/1/31'],
+                    ports_down_total: 2,
+                    critical_alerts_before: 0,
+                    critical_alerts_after: 1,
+                    critical_alerts_new: 1,
+                    lldp_before: 6,
+                    lldp_after: 5,
+                    lldp_lost: 1,
+                    lacp_before: 4,
+                    lacp_after: 3,
+                    lacp_down_before: 0,
+                    lacp_down_after: 1,
+                    psu_total_before: 2,
+                    psu_total_after: 2,
+                    psu_failed_before: 0,
+                    psu_failed_after: 1,
+                    stack_before: 2,
+                    stack_after: 2,
+                },
+                metrics: [
+                    { key: 'active_interfaces', label: 'Active interfaces', before: '48', after: '46', status: 'fail' },
+                ],
+            }],
+        },
+    }, doc);
+
+    assert.equal(impactPanel.hidden, false);
+    assert.match(impactPanel.textContent, /8\.10\.93 → 8\.10\.95/);
+    assert.match(impactPanel.textContent, /Ports down after change: 1\/1\/12<script>bad\(\)<\/script>, 1\/1\/31/);
+    assert.match(impactPanel.textContent, /\+1 new/);
+    assert.match(impactPanel.textContent, /1 lost/);
+    assert.match(impactPanel.textContent, /1 down/);
+    assert.match(impactPanel.textContent, /1 failed \/ 2/);
+    assert.match(impactPanel.textContent, /Config changed: 4 lines/);
+
+    // Verify zero <script> or <img> DOM elements were created (strictly textContent)
+    const walkNodes = (n, out = []) => {
+        out.push(n);
+        (n.children || []).forEach(c => walkNodes(c, out));
+        return out;
+    };
+    const allNodes = walkNodes(impactPanel);
+    assert.equal(allNodes.some(n => n.tagName === 'SCRIPT' || n.tagName === 'IMG'), false);
+
+    // Clicking "view diff" fetches oxidized-diff and renders inline pre via textContent
+    const diffBtn = allNodes.find(n => n.getAttribute && n.getAttribute('data-sem-ox-diff-btn') === xssHost);
+    assert.ok(diffBtn, 'Expected Oxidized view diff toggle button');
+    await diffBtn.handlers.click();
+    assert.equal(fetchedUrls.length, 1);
+    assert.match(fetchedUrls[0], /\/plugin\/semaphore\/tasks\/88\/oxidized-diff\?hostname=/);
+    const diffPre = allNodes.find(n => n.tagName === 'PRE');
+    assert.ok(diffPre);
+    assert.equal(diffPre.hidden, false);
+    assert.match(diffPre.textContent, /\+ntp server 10\.0\.0\.2/);
+    // Clicking again hides the diff
+    await diffBtn.handlers.click();
+    assert.equal(diffPre.hidden, true);
+
+    // When Oxidized is NOT configured (empty oxidizedChanges), no Oxidized row/button is rendered
+    const noOxPanel = makeNode('DIV');
+    changeImpact.renderImpactPanel(noOxPanel, {
+        taskId: 89,
+        validationState: 'validation_warnings',
+        oxidizedChanges: {},
+        validation: {
+            passed: true,
+            outcome: 'validation_warnings',
+            verdict: 'warnings',
+            failedChecks: 0,
+            warningChecks: 1,
+            devices: [{
+                device_id: 10,
+                hostname: 'sw-clean',
+                passed: true,
+                verdict: 'warnings',
+                failedChecks: 0,
+                warningChecks: 1,
+                ports_down: ['1/1/9'],
+                ports_down_total: 1,
+                summary: {
+                    snmp_reachable: true,
+                    firmware_before: '8.10.95',
+                    firmware_after: '8.10.95',
+                    firmware_changed: false,
+                    ports_up_before: 24,
+                    ports_up_after: 24,
+                    ports_down: ['1/1/9'],
+                    ports_down_total: 1,
+                    critical_alerts_before: 0,
+                    critical_alerts_after: 0,
+                    critical_alerts_new: 0,
+                    lldp_before: 4,
+                    lldp_after: 4,
+                    lldp_lost: 0,
+                    lacp_before: 0,
+                    lacp_after: 0,
+                    lacp_down_before: 0,
+                    lacp_down_after: 0,
+                    psu_total_before: 0,
+                    psu_total_after: 0,
+                    psu_failed_before: 0,
+                    psu_failed_after: 0,
+                    stack_before: 0,
+                    stack_after: 0,
+                },
+                metrics: [],
+            }],
+        },
+    }, doc);
+    assert.doesNotMatch(noOxPanel.textContent, /Config changed/);
+    assert.match(noOxPanel.textContent, /1 warning/);
+
+    // Inconclusive state displays reason & stale devices
+    const incPanel = makeNode('DIV');
+    changeImpact.renderImpactPanel(incPanel, {
+        taskId: 90,
+        validationState: 'validation_inconclusive',
+        validation: {
+            passed: false,
+            outcome: 'validation_inconclusive',
+            verdict: 'inconclusive',
+            inconclusiveReason: 'Inconclusive – no fresh poll within 30 min',
+            staleDevices: ['sw-slow-1'],
+            devices: [],
+        },
+    }, doc);
+    assert.match(incPanel.textContent, /Inconclusive – no fresh poll/);
+    assert.match(incPanel.textContent, /sw-slow-1/);
+
+    console.log('PASS all 5 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact)');
+})().catch(err => { console.error(err); process.exitCode = 1; });

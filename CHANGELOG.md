@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Automatic Post-Run Change Impact Validation
+- **Scheduled Automatic Validation (`PostRunValidationService`):** Real (non-dry-run, non-rollout) jobs now automatically transition to `validation_pending` on completion and finish once every target device has a fresh LibreNMS poll (`last_polled > finished_at`), or mark `validation_inconclusive` after `SEMAPHORE_VALIDATION_TIMEOUT_MINUTES` (default `30` minutes, configurable `5–180`; toggleable via `SEMAPHORE_AUTO_VALIDATION`).
+- **Closed-Browser Reconciliation & Shared Lock Release:** Bounded scheduler tick (`semaphore:rollout-tick`, capped at 20 runs and 10 Semaphore API calls per minute, oldest first) detects completed open runs even if the browser closed, sets `finished_at` from Semaphore's task `end` timestamp, releases device locks via the same shared `finalizeTerminalRun()` path as the console endpoint, and never overwrites `limit_violation`, `ambiguous_timeout`, or `failed_trigger`.
+- **Database Migration (`2026_12_30_000019`):** Adds nullable `dry_run` (no default; legacy `NULL` rows and dry runs are skipped), `finished_at`, `rollout_id`, and composite validation/status indexes to `semaphore_runs`.
+- **Port-Level Detail, LACP Down, PSU & Warning Tier:** `DeviceStateSnapshotService` now captures batched up-port `ifName` lists (reporting `ports_down` capped at 50 per device with total count), measures `lacp_down`, checks `psu_failed` / `psu_total`, and adds an amber `warn` / `validation_warnings` verdict tier.
+- **Change Impact Console Card & Job History Badges:** Added modular `resources/js/change-impact.js` (strict `textContent` rendering, dark-mode tokens in `styles.blade.php`), per-device Change impact cards in the console, small `Impact` badges (`passed`, `warnings`, `failed`, `pending`, `inconclusive`) in device and global job history tables, renamed manual button to **Re-validate now**, and optional inline expandable Oxidized config diff when Oxidized is configured.
+- **Tests:** Added SQLite PHPUnit E2E suite (`tests/Unit/PostRunValidationFlowTest.php`) and Node frontend tests covering `resources/js/change-impact.js`.
+
 ## v1.1.1
 
 ### UI Refresh & Shared Stylesheet Consolidation (PR #37)

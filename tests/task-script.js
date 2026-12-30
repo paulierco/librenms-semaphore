@@ -11,7 +11,7 @@ const endIdx = rawBlade.indexOf('</script>', startIdx + 8);
 assert.ok(startIdx !== -1 && endIdx !== -1, 'Could not locate inline <script> block in task-script.blade.php');
 const script = rawBlade.slice(startIdx + 8, endIdx);
 
-const moduleScripts = ['console-controls.js', 'console-highlight.js', 'adhoc-table.js', 'report-viewer.js']
+const moduleScripts = ['console-controls.js', 'console-highlight.js', 'adhoc-table.js', 'report-viewer.js', 'change-impact.js']
     .map(f => fs.readFileSync(path.join(__dirname, '..', 'resources', 'js', f), 'utf8'));
 
 function makeEl(extra = {}) {
@@ -118,6 +118,8 @@ async function main() {
     const logMatches = makeEl();
     const autoScrollBox = makeEl({ checked: true });
     const recapPanel = makeEl({ hidden: true });
+    const validationPanel = makeEl({ hidden: true });
+    const validateBtn = makeEl({ hidden: true, textContent: 'Re-validate now' });
     const rediscoverBtn = makeEl({ hidden: true });
     const formNotice = makeEl({ hidden: true });
     const stopBtn = makeEl({ hidden: true });
@@ -206,6 +208,8 @@ async function main() {
         '[data-sem-log-matches]': logMatches,
         '[data-sem-autoscroll]': autoScrollBox,
         '[data-sem-recap-panel]': recapPanel,
+        '[data-sem-validation-panel]': validationPanel,
+        '[data-sem-validate-btn]': validateBtn,
         '[data-sem-rediscover]': rediscoverBtn,
         '[data-sem-stop]': stopBtn,
         '[data-sem-download-log]': downloadLink,
@@ -219,6 +223,8 @@ async function main() {
             semMode: 'device',
             semProjectId: '3',
             semRunUrl: '/plugin/semaphore/device/12/run',
+            semValidateUrlTemplate: '/plugin/semaphore/tasks/999999/validate',
+            semOxidizedDiffUrlTemplate: '/plugin/semaphore/tasks/999999/oxidized-diff',
             semRediscoverUrl: '/plugin/semaphore/device/12/rediscover',
             semTaskUrlTemplate: '/plugin/semaphore/tasks/999999',
             semDownloadUrlTemplate: '/plugin/semaphore/tasks/999999/download',
@@ -264,6 +270,10 @@ async function main() {
             json: async () => ({
                 ok: true,
                 terminal: true,
+                hasBeforeSnapshot: true,
+                validationState: 'validation_pending',
+                validation: null,
+                oxidizedChanges: {},
                 task: { id: 77, status: 'success', limit: 'sw1.lan', dry_run: false, diff: true, durationSeconds: 12, url: 'https://sem.test/t/77' },
                 lines: [
                     { raw: '\x1B[32mok: [sw1.lan]\x1B[0m', output: 'ok: [sw1.lan]' },
@@ -352,6 +362,9 @@ async function main() {
     assert.match(consoleEl.children[0].children[0].className, /sem-ansi-green/);
     assert.match(downloadLink.href, /\/tasks\/77\/download\?project=3/);
     assert.equal(recapPanel.hidden, false);
+    assert.equal(validationPanel.hidden, false);
+    assert.equal(validateBtn.hidden, false);
+    assert.equal(validateBtn.textContent, 'Re-validate now');
     assert.equal(rediscoverBtn.hidden, false);
     assert.equal(scheduledPolls, 1); // one final-drain re-fetch is scheduled after terminal status
     assert.match(doc.title, /^✓ #77 success — LibreNMS Automation$/);
