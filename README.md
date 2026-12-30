@@ -79,7 +79,7 @@ Run these as the `librenms` user (not root) from `/opt/librenms`:
 
 ```sh
 composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 1.1.1
+./lnms plugin:add community/librenms-semaphore 1.2.0
 php artisan view:clear
 php artisan config:clear
 php artisan route:clear

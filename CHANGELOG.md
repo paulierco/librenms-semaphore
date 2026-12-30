@@ -1,14 +1,23 @@
 # Changelog
 
-## Unreleased
+## v1.2.0
 
-### Automatic Post-Run Change Impact Validation
-- **Scheduled Automatic Validation (`PostRunValidationService`):** Real (non-dry-run, non-rollout) jobs now automatically transition to `validation_pending` on completion and finish once every target device is up with a fresh LibreNMS poll (`last_polled > finished_at`). Devices down (`status = 0`, e.g. rebooting with `last_ping > finished_at`) stay pending until they recover or time out (`SEMAPHORE_VALIDATION_TIMEOUT_MINUTES`, default `30` minutes, configurable `5–180`; toggleable via `SEMAPHORE_AUTO_VALIDATION`); at timeout, still-down devices fail as `validation_failed` (*Unreachable after change*) while up-but-stale devices are marked `validation_inconclusive`.
-- **Closed-Browser Reconciliation, Round-Robin & Shared Lock Release:** Bounded scheduler tick (`semaphore:rollout-tick`, capped at 20 runs and 10 Semaphore API calls per minute) round-robins open runs via `last_checked_at` (NULL first, then least-recently checked, stopping and logging once after 24h), sets `finished_at` from Semaphore's task `end` timestamp, and releases device locks via the shared `finalizeTerminalRun()` path while preserving protected statuses (`limit_violation`, `ambiguous_timeout`, `failed_trigger`).
-- **Database Migrations (`2026_12_30_000019`, `2026_12_30_000020`):** Adds nullable `dry_run` (no default; legacy `NULL` rows and dry runs are skipped), `finished_at`, `last_checked_at`, `rollout_id`, and composite validation/status indexes to `semaphore_runs`.
-- **Port-Level Detail, LACP Down, PSU & Warning Tier:** `DeviceStateSnapshotService` now captures batched up-port `ifName` lists (reporting `ports_down` capped at 50 per device with total count), measures `lacp_down`, checks `psu_failed` / `psu_total`, and adds an amber `warn` / `validation_warnings` verdict tier.
-- **Change Impact Console Card & Job History Badges:** Added modular `resources/js/change-impact.js` (strict `textContent` rendering, dark-mode tokens in `styles.blade.php`), per-device Change impact cards in the console, small `Impact` badges (`passed`, `warnings`, `failed`, `pending`, `inconclusive`) in device and global job history tables, renamed manual button to **Re-validate now**, and optional inline expandable Oxidized config diff when Oxidized is configured.
-- **Tests:** Added SQLite PHPUnit E2E suite (`tests/Unit/PostRunValidationFlowTest.php`) and Node frontend tests covering `resources/js/change-impact.js`.
+### Automatic Change Impact Summary (PR #39)
+
+Every real (non-dry-run) single-device, group, or ad-hoc job now automatically compares each switch's LibreNMS health before and after the run and displays a **Change impact** card in the console and a small **Impact** badge (`passed`, `warnings`, `failed`, `pending`, or `inconclusive`) in job history.
+
+**What you will see:**
+- After a real job finishes, the run starts as `pending` while LibreNMS completes a fresh poll after the task's end time, even if you close the browser mid-run (checked every minute by the LibreNMS scheduler). Dry runs are never validated.
+- Each switch gets a compact card showing firmware before → after, ports up before → after with exact names of any ports that went down (e.g. `Ports down after change: 1/1/12, 1/1/31`), new critical alerts, lost LLDP neighbours, LACP members up/down, PSU/stack changes, and (when Oxidized auto-backup is configured) an expandable inline config diff.
+- Switches that are rebooting (`status = 0`) stay `pending` until they recover and poll; if a switch is still unreachable when the timeout expires (default 30 min), validation marks it **failed** (*Unreachable after change*). Switches that stay up without a fresh poll are marked **inconclusive**. You can always click **Re-validate now** in the console to run an immediate check.
+- **Disabling / tuning:** Set `SEMAPHORE_AUTO_VALIDATION=false` in `/opt/librenms/.env` to turn off automatic background checks without rolling back, or adjust `SEMAPHORE_VALIDATION_TIMEOUT_MINUTES` (default `30`, range `5–180`).
+- **Upgrade note:** Includes two new database migrations (`2026_12_30_000019`, `2026_12_30_000020`); run `php artisan migrate --force` when upgrading.
+
+**Technical details:**
+- Added `PostRunValidationService` with a shared `finalizeTerminalRun()` path reused by `SemaphoreTaskController` (`show` / `stop`) and `semaphore:rollout-tick` (bounded to 20 runs and 10 Semaphore API calls per tick, round-robined via `last_checked_at`, stopping and logging once after 24h, never overwriting `limit_violation`, `ambiguous_timeout`, or `failed_trigger` while still releasing their locks on terminal/stop).
+- Extended `DeviceStateSnapshotService` with batched up-port `ifName` lists (`ports_down` capped at 50 per device with total count), real `lacp_down` measurement, `psu_failed`/`psu_total` checks, `devices.status`/`last_ping` reachability checks, and an amber `warn` / `validation_warnings` tier.
+- Added modular `resources/js/change-impact.js` (strict `textContent` rendering, dark-mode tokens in `resources/views/hooks/styles.blade.php`), scoped job-history row stripes to the Status cell, and added `tests/Unit/PostRunValidationFlowTest.php` plus Node tests in `tests/js-modules.js` and `tests/task-script.js`.
+- Refreshed README and moved the full settings reference to `docs/configuration.md` (PR #38).
 
 ## v1.1.1
 
