@@ -206,6 +206,62 @@ class OxidizedService
     }
 
     /**
+     * Count added/removed content lines in a unified diff (excluding `+++` / `---` headers).
+     */
+    public static function countChangedDiffLines(?string $diff): int
+    {
+        if ($diff === null || trim($diff) === '') {
+            return 0;
+        }
+        $count = 0;
+        foreach (preg_split('/\r\n|\r|\n/', $diff) ?: [] as $line) {
+            if ($line === '' || str_starts_with($line, '+++') || str_starts_with($line, '---')) {
+                continue;
+            }
+            if ($line[0] === '+' || $line[0] === '-') {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * Build a UI-safe per-hostname map of Oxidized before/after config changes
+     * only when both revisions exist and differ.
+     *
+     * @param ?array<string,mixed> $revisions
+     * @return array<string,array{before:string,after:string,changed_lines:int}>
+     */
+    public static function extractChangedSummary(?array $revisions): array
+    {
+        if (! is_array($revisions) || $revisions === []) {
+            return [];
+        }
+        $out = [];
+        foreach ($revisions as $host => $entry) {
+            if (! is_string($host) || trim($host) === '' || ! is_array($entry)) {
+                continue;
+            }
+            $before = trim((string) ($entry['before'] ?? ''));
+            $after = trim((string) ($entry['after'] ?? ''));
+            if ($before === '' || $after === '' || $before === $after) {
+                continue;
+            }
+            $lines = isset($entry['changed_lines']) && is_numeric($entry['changed_lines'])
+                ? max(0, (int) $entry['changed_lines'])
+                : 0;
+            $out[$host] = [
+                'before' => $before,
+                'after' => $after,
+                'changed_lines' => $lines,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
      * @param array<string,mixed> $payload
      * @return array{status:int,body:string}
      */
