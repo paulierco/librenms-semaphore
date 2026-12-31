@@ -7,6 +7,8 @@
 - **License:** `LICENSE` now contains the full GPL-3.0 text, so GitHub and Packagist detect it correctly.
 - **GitHub templates:** bug report and feature request forms, plus a pull request checklist.
 - **Removed dead code:** the unused `public/js/semaphore-core.js`, `src/DTO/ExecutionResult.php` and the `SEMAPHORE_EXPERIMENTAL_MODULES` setting (it was never read), with the test that only covered them.
+- **Install docs fixed after a clean install test** (LibreNMS 26.12.0, PHP 8.5, Semaphore v2.20.26): the Docker example uses `sqlite` (current Semaphore rejects `bolt`) and a pinned image, notes the container's UID 1001 for host folders, explains self-signed certificates, uses LibreNMS's `./scripts/composer_wrapper.php` instead of a global Composer, and adds a troubleshooting row for the harmless `validate.php` "extra migrations" warning.
+- **CI:** also runs on PHP 8.5.
 - **Docs:** the validation timeout description now matches the behaviour (unreachable devices fail, stale ones are inconclusive), and the runner reports file names are documented.
 
 ## v1.2.0

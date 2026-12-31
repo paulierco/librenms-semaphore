@@ -4,7 +4,7 @@ Thank you for contributing!
 
 ## Development Setup
 
-- PHP 8.2, 8.3, or 8.4 (CLI)
+- PHP 8.2, 8.3, 8.4 or 8.5 (CLI)
 - Node.js 22+ (for frontend JS tests)
 - Do **not** commit real customer/site names, internal credentials, or secrets.
 

@@ -85,25 +85,25 @@ Full settings reference: **[docs/configuration.md](docs/configuration.md)**
 
 | Component | Version |
 |---|---|
-| LibreNMS | 26.x |
-| PHP | 8.2 or newer |
+| LibreNMS | 26.x (tested on 26.12.0) |
+| PHP | 8.2 or newer (tested up to 8.5) |
 | Semaphore UI | A running instance with an API token |
 
 ## Installation
 
 ### 1. Semaphore UI
 
-Skip this if you already have Semaphore. For a quick lab setup with Docker Compose:
+Skip this if you already have Semaphore. For a quick lab setup with Docker Compose (tested with Semaphore v2.20):
 
 ```yaml
 services:
   semaphore:
-    image: semaphoreui/semaphore:latest   # pin a version for production
+    image: semaphoreui/semaphore:v2.20.26   # pin the version you test with
     restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
-      SEMAPHORE_DB_DIALECT: bolt
+      SEMAPHORE_DB_DIALECT: sqlite
       SEMAPHORE_ADMIN: admin
       SEMAPHORE_ADMIN_NAME: Admin
       SEMAPHORE_ADMIN_EMAIL: admin@example.local
@@ -115,16 +115,16 @@ volumes:
   semaphore_data:
 ```
 
-Start it with `docker compose up -d`. Then, in Semaphore, create a project and your templates, and create an API token under **User profile → API tokens**.
+Start it with `docker compose up -d`. If you use a host folder instead of a named volume, give it to the container's user first: `chown -R 1001:0 <folder>`. Then, in Semaphore, create a project and your templates, and create an API token under **User profile → API tokens**.
 
-This example serves plain HTTP. The plugin requires HTTPS unless you enable **Allow plain HTTP**, so either put Semaphore behind a TLS reverse proxy or enable that setting for a lab.
+This example serves plain HTTP. The plugin requires HTTPS unless you enable **Allow plain HTTP**, so either put Semaphore behind a TLS reverse proxy (e.g. Nginx) or enable that setting for a lab. With a **self-signed or internal-CA certificate**, set **Internal CA certificate bundle** in the plugin settings to the certificate file (e.g. `/etc/ssl/semaphore/semaphore.crt`); its SANs must include the host name or IP you put in the base URL.
 
 ### 2. The plugin
 
 Run these as the `librenms` user (not root) from `/opt/librenms`:
 
 ```sh
-composer config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
+./scripts/composer_wrapper.php config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
 ./lnms plugin:add community/librenms-semaphore 1.2.0
 php artisan migrate --force
 php artisan view:clear
@@ -270,6 +270,7 @@ All of these are optional unless noted. See [configuration](docs/configuration.m
 | Connection test fails | URL and token; HTTPS vs **Allow plain HTTP**; internal CA → set **Internal CA certificate bundle**. |
 | Settings changes don't apply | You edited `.env` while UI settings are saved (the UI wins), or config is cached: run `php artisan config:clear`. |
 | Job runs on the wrong hosts or none | Inventory host names must match the LibreNMS hostname (or IP, if that's your target field). |
+| `validate.php` warns about "extra migrations" | Expected: these are the plugin's own database tables (`2026_12_*` migrations). Safe to ignore. |
 | Change impact stays "pending" | LibreNMS hasn't polled the device since the job ended, or the scheduler isn't running (check the LibreNMS cron). |
 
 ## Contributing
@@ -284,7 +285,7 @@ vendor/bin/phpstan analyse --configuration=phpstan.neon.dist
 node tests/js-modules.js && node tests/task-script.js
 ```
 
-CI runs the same checks on PHP 8.2, 8.3 and 8.4. Security issues: please report them privately as described in [SECURITY.md](SECURITY.md), not as public issues.
+CI runs the same checks on PHP 8.2, 8.3, 8.4 and 8.5. Security issues: please report them privately as described in [SECURITY.md](SECURITY.md), not as public issues.
 
 ## License
 
