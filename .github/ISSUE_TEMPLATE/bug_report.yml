@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in the plugin doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **don't post security issues here** — see [SECURITY.md](../blob/main/SECURITY.md).
+        Remove hostnames, IPs, tokens and passwords from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a device → Automation tab
+        2. Select template "…" and click Run
+        3. …
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      placeholder: "1.2.0"
+    validations:
+      required: true
+  - type: input
+    id: librenms-version
+    attributes:
+      label: LibreNMS version
+      description: Output of `./validate.php` header or Settings → About
+      placeholder: "26.1.0"
+    validations:
+      required: true
+  - type: input
+    id: semaphore-version
+    attributes:
+      label: Semaphore UI version
+      placeholder: "2.x"
+  - type: input
+    id: php-version
+    attributes:
+      label: PHP version
+      placeholder: "8.3"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: From `storage/logs/laravel.log` and the browser console, if any.
+      render: text
