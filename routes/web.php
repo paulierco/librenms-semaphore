@@ -14,6 +14,7 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreGlobalController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePlanController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePlaybookController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePolicyController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreRolloutController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreReportController;
@@ -245,6 +246,17 @@ Route::middleware(['web', 'auth', EnsureNotReadOnly::class])->group(function ():
     Route::get('/plugin/semaphore/templates/{template}/tasks', [SemaphoreTaskController::class, 'templateTasks'])
         ->whereNumber('template')
         ->name('semaphore.templates.tasks');
+
+    // Template Detail Page (C4) & Read-Only Playbook Viewer (B1)
+    Route::get('/plugin/semaphore/templates/{template}', [SemaphorePlaybookController::class, 'show'])
+        ->whereNumber('template')
+        ->name('semaphore.templates.show');
+    Route::get('/plugin/semaphore/templates/{template}/playbook/tree', [SemaphorePlaybookController::class, 'tree'])
+        ->whereNumber('template')
+        ->name('semaphore.templates.playbook.tree');
+    Route::get('/plugin/semaphore/templates/{template}/playbook/file', [SemaphorePlaybookController::class, 'file'])
+        ->whereNumber('template')
+        ->name('semaphore.templates.playbook.file');
 
     Route::get('/plugin/semaphore/backup', [SemaphoreTaskController::class, 'projectBackup'])
         ->name('semaphore.backup');

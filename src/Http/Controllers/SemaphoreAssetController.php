@@ -24,6 +24,7 @@ final class SemaphoreAssetController
         'approvals.js',
         'ui-a11y.js',
         'settings-nav.js',
+        'yaml-highlight.js',
     ];
 
     public function script(string $file): Response
