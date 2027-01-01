@@ -2,11 +2,11 @@
 
 ## Unreleased
 
-### Full Read-Only Mode Coverage (Finding A4)
-- Added `EnsureNotReadOnly` middleware on the authenticated route group in `routes/web.php` so every state-changing route (POST/PUT/PATCH/DELETE) is blocked with HTTP `423` during emergency read-only mode — including `storeSchedule`, `toggleSchedule`, `rediscover`, policies, calendars, firmware, plans, and approving change requests.
-- Explicit allow-list keeps emergency stops (`tasks.stop`, `templates.stop_all`, `rollouts.pause`, `rollouts.abort`), rejecting pending approvals (`approvals.reject`), disabling read-only (`settings.update`), and read-only POST previews/checks (`settings.test`, `preflight`, `rollouts.preview`, `servicenow.verify`).
-- Added optional `SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES` setting (default `false`) to pause active Semaphore schedules when read-only is enabled in the UI and restore them when disabled.
-- Added `tests/Unit/ReadOnlyCoverageTest.php` walking `routes/web.php` and verifying middleware enforcement and schedule pause/restore behaviour.
+### Resilient Live Console Polling (Finding A3)
+- Extracted console polling into `resources/js/task-poller.js` (served via `semaphore.asset`) with Node unit tests.
+- Added generation/`activeTaskId` guards after every `await` so stale responses from a previously opened task cannot overwrite the active console.
+- Transient network/5xx errors keep existing console text, show a compact inline retry banner with a **Retry now** button, and retry with exponential backoff (`2 s`, `4 s`, `8 s`, `16 s`, capped at `30 s` + jitter; reset on success).
+- Session expiry (`401`/`419`, redirect, or non-JSON/HTML response) stops polling and displays a clear reload notice.
 
 ### Public release preparation
 - **README:** rewritten for a public audience, with screenshots (device tab, Change impact, group runner, dark mode), a "how it works" diagram, upgrade steps and a Change impact section.

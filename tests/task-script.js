@@ -11,7 +11,7 @@ const endIdx = rawBlade.indexOf('</script>', startIdx + 8);
 assert.ok(startIdx !== -1 && endIdx !== -1, 'Could not locate inline <script> block in task-script.blade.php');
 const script = rawBlade.slice(startIdx + 8, endIdx);
 
-const moduleScripts = ['console-controls.js', 'console-highlight.js', 'adhoc-table.js', 'report-viewer.js', 'change-impact.js']
+const moduleScripts = ['console-controls.js', 'console-highlight.js', 'adhoc-table.js', 'report-viewer.js', 'change-impact.js', 'task-poller.js']
     .map(f => fs.readFileSync(path.join(__dirname, '..', 'resources', 'js', f), 'utf8'));
 
 function makeEl(extra = {}) {

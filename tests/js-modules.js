@@ -8,6 +8,7 @@ const consoleHighlight = require(path.join(__dirname, '..', 'resources', 'js', '
 const adhocTable = require(path.join(__dirname, '..', 'resources', 'js', 'adhoc-table.js'));
 const reportViewer = require(path.join(__dirname, '..', 'resources', 'js', 'report-viewer.js'));
 const changeImpact = require(path.join(__dirname, '..', 'resources', 'js', 'change-impact.js'));
+const taskPoller = require(path.join(__dirname, '..', 'resources', 'js', 'task-poller.js'));
 
 function makeNode(tag, text = '') {
     const classes = new Set();
@@ -418,5 +419,99 @@ assert.equal(
     }, doc);
     assert.match(failReasonPanel.textContent, /Unreachable after change: sw-bricked-01/);
 
-    console.log('PASS all 5 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact)');
+    // 6. task-poller.js tests (race guard, transient backoff, session expiry, backoff reset)
+    assert.equal(taskPoller.computeBackoffDelay(0, () => 0), 2000);
+    assert.equal(taskPoller.computeBackoffDelay(1, () => 0), 4000);
+    assert.equal(taskPoller.computeBackoffDelay(2, () => 0), 8000);
+    assert.equal(taskPoller.computeBackoffDelay(3, () => 0), 16000);
+    assert.equal(taskPoller.computeBackoffDelay(4, () => 0), 30000);
+    assert.equal(taskPoller.computeBackoffDelay(9, () => 0), 30000);
+
+    // 6a. Stale response ignored when user switches tasks mid-flight
+    let resolveFirst;
+    const receivedData = [];
+    const racePoller = taskPoller.createPoller({
+        fetchFn: (url) => {
+            if (url.includes('/101')) {
+                return new Promise((res) => { resolveFirst = res; });
+            }
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                headers: { get: () => 'application/json' },
+                json: async () => ({ ok: true, terminal: true, task: { id: 102, status: 'success' } }),
+            });
+        },
+        setTimeoutFn: () => 1,
+        clearTimeoutFn: () => {},
+        buildUrl: (id) => '/tasks/' + id,
+        onData: (id, data) => { receivedData.push({ id, status: data.task.status }); return { terminal: data.terminal }; },
+    });
+    const p1 = racePoller.start(101);
+    await racePoller.start(102);
+    resolveFirst({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ ok: true, terminal: false, task: { id: 101, status: 'running' } }),
+    });
+    await p1;
+    assert.deepEqual(receivedData, [{ id: 102, status: 'success' }]);
+
+    // 6b. Transient failure keeps console intact, retries with exponential backoff, and resets on success
+    let failCount = 0;
+    const transientEvents = [];
+    let clearedCount = 0;
+    const scheduledDelays = [];
+    const retryPoller = taskPoller.createPoller({
+        fetchFn: async () => {
+            if (failCount < 2) {
+                failCount++;
+                throw new Error('ECONNRESET');
+            }
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: () => 'application/json' },
+                json: async () => ({ ok: true, terminal: false, task: { id: 200, status: 'running' } }),
+            };
+        },
+        setTimeoutFn: (_fn, ms) => { scheduledDelays.push(ms); return scheduledDelays.length; },
+        clearTimeoutFn: () => {},
+        randomFn: () => 0,
+        buildUrl: (id) => '/tasks/' + id,
+        onData: () => ({ terminal: false }),
+        onTransientError: (_id, info) => transientEvents.push(info.delayMs),
+        onClearBanner: () => { clearedCount++; },
+    });
+    await retryPoller.start(200);
+    assert.equal(retryPoller.getRetryAttempt(), 1);
+    await retryPoller.retryNow();
+    assert.equal(retryPoller.getRetryAttempt(), 2);
+    assert.deepEqual(transientEvents, [2000, 4000]);
+    await retryPoller.retryNow();
+    assert.equal(retryPoller.getRetryAttempt(), 0);
+    assert.equal(clearedCount, 1);
+
+    // 6c. HTML login redirect/response triggers session-expired path and stops polling
+    let expiredCalls = 0;
+    const htmlPoller = taskPoller.createPoller({
+        fetchFn: async () => ({
+            ok: true,
+            status: 200,
+            redirected: false,
+            headers: { get: () => 'text/html; charset=utf-8' },
+            json: async () => { throw new SyntaxError('Unexpected token <'); },
+        }),
+        setTimeoutFn: () => 1,
+        clearTimeoutFn: () => {},
+        buildUrl: (id) => '/tasks/' + id,
+        onData: () => ({ terminal: false }),
+        onSessionExpired: () => { expiredCalls++; },
+    });
+    await htmlPoller.start(300);
+    assert.equal(expiredCalls, 1);
+    assert.equal(htmlPoller.isStopped(), true);
+
+    console.log('PASS all 6 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller)');
 })().catch(err => { console.error(err); process.exitCode = 1; });

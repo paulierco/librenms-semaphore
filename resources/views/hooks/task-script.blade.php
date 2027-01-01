@@ -3,6 +3,7 @@
 <script src="{{ route('semaphore.asset', ['file' => 'adhoc-table.js']) }}"></script>
 <script src="{{ route('semaphore.asset', ['file' => 'report-viewer.js']) }}"></script>
 <script src="{{ route('semaphore.asset', ['file' => 'change-impact.js']) }}"></script>
+<script src="{{ route('semaphore.asset', ['file' => 'task-poller.js']) }}"></script>
 <script>
 (function () {
     'use strict';
@@ -60,6 +61,7 @@
     const recapPanel = root.querySelector('[data-sem-recap-panel]');
     const validationPanel = root.querySelector('[data-sem-validation-panel]');
     const validateBtn = root.querySelector('[data-sem-validate-btn]');
+    const pollBanner = root.querySelector('[data-sem-poll-banner]');
     const basePageTitle = typeof document.title === 'string' ? document.title : '';
     let notifiedTaskId = null;
 
@@ -1331,160 +1333,199 @@
 
     if (logSearch) logSearch.addEventListener('input', renderConsole);
 
+    function clearPollBanner() {
+        if (pollBanner) {
+            pollBanner.hidden = true;
+            pollBanner.textContent = '';
+        }
+    }
+
+    function showPollBanner(text, cls, showRetry) {
+        if (!pollBanner) return;
+        pollBanner.hidden = false;
+        pollBanner.textContent = '';
+        const box = document.createElement('div');
+        box.className = 'sem-banner ' + cls;
+        box.style.marginBottom = '0';
+        const span = document.createElement('span');
+        span.textContent = text;
+        box.appendChild(span);
+        if (showRetry) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-default btn-xs';
+            btn.textContent = 'Retry now';
+            btn.addEventListener('click', () => {
+                if (poller) poller.retryNow();
+            });
+            box.appendChild(btn);
+        }
+        pollBanner.appendChild(box);
+    }
+
+    function applyTaskLogData(taskId, data) {
+        const task = data.task || {};
+        lastTerminal = !!data.terminal;
+        const incoming = Array.isArray(data.lines) ? data.lines : [];
+        const isIncremental = !!data.incremental && logCursor > 0;
+        const hadLinesBefore = lastLines.length > 0;
+        if (data.truncated) logTruncated = true;
+
+        if (isIncremental) {
+            if (incoming.length > 0) {
+                lastLines = lastLines.concat(incoming);
+                if (lastLines.length > MAX_CLIENT_LINES) {
+                    lastLines = lastLines.slice(lastLines.length - MAX_CLIENT_LINES);
+                    logTruncated = true;
+                }
+            }
+        } else {
+            lastLines = incoming.length > MAX_CLIENT_LINES
+                ? incoming.slice(incoming.length - MAX_CLIENT_LINES)
+                : incoming;
+            if (incoming.length > MAX_CLIENT_LINES) logTruncated = true;
+        }
+
+        if (typeof data.nextCursor === 'number' && data.nextCursor >= 0) {
+            logCursor = data.nextCursor;
+        } else {
+            logCursor = lastLines.length;
+        }
+
+        if (logStatus) {
+            logStatus.className = statusClass(task.status);
+            logStatus.textContent = task.status || 'unknown';
+        }
+        if (logMeta) {
+            const bits = [];
+            if (task.limit) bits.push('limit: ' + task.limit);
+            if (task.dry_run) bits.push('dry-run');
+            if (task.diff) bits.push('diff');
+            if (logTruncated) bits.push('showing latest ' + lastLines.length + ' lines');
+            if (task.durationSeconds !== null && task.durationSeconds !== undefined) {
+                bits.push(task.durationSeconds + 's');
+            } else if (!lastTerminal && runStartedAt !== null) {
+                bits.push(Math.max(1, Math.round((Date.now() - runStartedAt) / 1000)) + 's elapsed');
+            }
+            logMeta.textContent = bits.join(' · ');
+        }
+        if (extLink) {
+            if (task.url) { extLink.href = task.url; extLink.hidden = false; }
+            else { extLink.hidden = true; }
+        }
+        if (downloadLink && downloadUrlTpl) {
+            downloadLink.href = withProject(downloadUrlTpl.replace('999999', String(taskId)));
+            downloadLink.hidden = false;
+        }
+        if (stopBtn) {
+            stopBtn.hidden = !(canRun && !lastTerminal);
+        }
+        if (rediscoverBtn) {
+            rediscoverBtn.hidden = !(canRun && rediscoverUrl && lastTerminal && String(task.status || '').toLowerCase() === 'success');
+        }
+        if (endMaintBtn) {
+            endMaintBtn.hidden = !(canRun && endMaintUrlTpl && activeMaintScheduleId > 0 && lastTerminal);
+        }
+        if (validateBtn) {
+            validateBtn.hidden = !(validateUrlTpl && lastTerminal && data.hasBeforeSnapshot && !task.dry_run);
+        }
+        renderValidationReport(
+            data.validation && typeof data.validation === 'object' ? data.validation : null,
+            data.validationState || 'not_run',
+            data.oxidizedChanges && typeof data.oxidizedChanges === 'object' ? data.oxidizedChanges : {},
+            data.validationFinishedAt || null
+        );
+        renderRecap(lastLines);
+        const q = logSearch ? logSearch.value.trim() : '';
+        if (isIncremental && hadLinesBefore && q === '' && !logTruncated && consoleEl) {
+            if (incoming.length > 0) {
+                incoming.forEach(item => {
+                    const plain = String(item.output || '');
+                    const raw = String(item.raw !== undefined ? item.raw : plain);
+                    appendAnsiLine(consoleEl, raw, false);
+                });
+                if (!autoScrollBox || autoScrollBox.checked) {
+                    consoleEl.scrollTop = consoleEl.scrollHeight;
+                }
+            }
+        } else {
+            renderConsole();
+        }
+        updateTabTitle(taskId, task.status || 'unknown', lastTerminal);
+        return { terminal: lastTerminal };
+    }
+
+    const poller = (mods.taskPoller && typeof mods.taskPoller.createPoller === 'function')
+        ? mods.taskPoller.createPoller({
+            fetchFn: fetch,
+            setTimeoutFn: setTimeout,
+            clearTimeoutFn: clearTimeout,
+            activeMs: POLL_ACTIVE_MS,
+            hiddenMs: POLL_HIDDEN_MS,
+            drainMs: 2600,
+            isHiddenFn: () => (typeof document !== 'undefined' && !!document.hidden),
+            buildUrl: (tid) => {
+                let url = withProject(taskUrlTpl.replace('999999', String(tid)));
+                if (logCursor > 0) {
+                    url += (url.indexOf('?') === -1 ? '?after=' : '&after=') + String(logCursor);
+                }
+                return url;
+            },
+            onData: (tid, data) => applyTaskLogData(tid, data),
+            onFinalDone: (tid, data) => {
+                const task = (data && data.task) || {};
+                refreshHistory();
+                maybeNotifyDone(tid, task.status || 'finished', logTitle ? logTitle.textContent : '');
+            },
+            onClearBanner: () => clearPollBanner(),
+            onTransientError: (_tid, info) => {
+                showPollBanner(
+                    (info && info.reason ? info.reason : 'Connection lost') + ', retrying in ' + (info ? info.delaySeconds : 2) + ' s…',
+                    'sem-banner-warn',
+                    true
+                );
+            },
+            onSessionExpired: () => {
+                showPollBanner(
+                    'Your LibreNMS session expired. Reload the page to continue.',
+                    'sem-banner-err',
+                    false
+                );
+            },
+            onFatalError: (tid, msg) => {
+                showPollBanner(msg || ('Failed to load task #' + tid), 'sem-banner-err', false);
+            },
+        })
+        : null;
+
     function stopPolling() {
+        if (poller) {
+            poller.stop();
+        }
         if (pollTimer !== null) {
             clearTimeout(pollTimer);
             pollTimer = null;
         }
     }
 
-    function scheduleNextPoll() {
-        stopPolling();
-        if (activeTaskId === null || lastTerminal) return;
-        const hidden = (typeof document !== 'undefined' && !!document.hidden);
-        const delay = hidden ? POLL_HIDDEN_MS : POLL_ACTIVE_MS;
-        pollTimer = setTimeout(() => {
-            if (activeTaskId !== null && !lastTerminal) {
-                fetchTaskLog(activeTaskId);
-            }
-        }, delay);
-    }
-
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('visibilitychange', () => {
-            if (!document.hidden && activeTaskId !== null && !lastTerminal) {
-                fetchTaskLog(activeTaskId);
+            if (!document.hidden && activeTaskId !== null && !lastTerminal && poller) {
+                poller.pollIfVisible();
             }
         });
     }
 
-    async function fetchTaskLog(taskId) {
-        let url = withProject(taskUrlTpl.replace('999999', String(taskId)));
-        if (logCursor > 0) {
-            url += (url.indexOf('?') === -1 ? '?after=' : '&after=') + String(logCursor);
+    function fetchTaskLog(taskId) {
+        if (poller) {
+            return poller.start(taskId);
         }
-        try {
-            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
-            const data = await res.json();
-            if (!res.ok || !data.ok) {
-                if (consoleEl) consoleEl.textContent = data.error || ('Failed to load task #' + taskId);
-                stopPolling();
-                return;
-            }
-            const task = data.task || {};
-            lastTerminal = !!data.terminal;
-            const incoming = Array.isArray(data.lines) ? data.lines : [];
-            const isIncremental = !!data.incremental && logCursor > 0;
-            const hadLinesBefore = lastLines.length > 0;
-            if (data.truncated) logTruncated = true;
-
-            if (isIncremental) {
-                if (incoming.length > 0) {
-                    lastLines = lastLines.concat(incoming);
-                    if (lastLines.length > MAX_CLIENT_LINES) {
-                        lastLines = lastLines.slice(lastLines.length - MAX_CLIENT_LINES);
-                        logTruncated = true;
-                    }
-                }
-            } else {
-                lastLines = incoming.length > MAX_CLIENT_LINES
-                    ? incoming.slice(incoming.length - MAX_CLIENT_LINES)
-                    : incoming;
-                if (incoming.length > MAX_CLIENT_LINES) logTruncated = true;
-            }
-
-            if (typeof data.nextCursor === 'number' && data.nextCursor >= 0) {
-                logCursor = data.nextCursor;
-            } else {
-                logCursor = lastLines.length;
-            }
-
-            if (logStatus) {
-                logStatus.className = statusClass(task.status);
-                logStatus.textContent = task.status || 'unknown';
-            }
-            if (logMeta) {
-                const bits = [];
-                if (task.limit) bits.push('limit: ' + task.limit);
-                if (task.dry_run) bits.push('dry-run');
-                if (task.diff) bits.push('diff');
-                if (logTruncated) bits.push('showing latest ' + lastLines.length + ' lines');
-                if (task.durationSeconds !== null && task.durationSeconds !== undefined) {
-                    bits.push(task.durationSeconds + 's');
-                } else if (!lastTerminal && runStartedAt !== null) {
-                    bits.push(Math.max(1, Math.round((Date.now() - runStartedAt) / 1000)) + 's elapsed');
-                }
-                logMeta.textContent = bits.join(' · ');
-            }
-            if (extLink) {
-                if (task.url) { extLink.href = task.url; extLink.hidden = false; }
-                else { extLink.hidden = true; }
-            }
-            if (downloadLink && downloadUrlTpl) {
-                downloadLink.href = withProject(downloadUrlTpl.replace('999999', String(taskId)));
-                downloadLink.hidden = false;
-            }
-            if (stopBtn) {
-                stopBtn.hidden = !(canRun && !lastTerminal);
-            }
-            if (rediscoverBtn) {
-                rediscoverBtn.hidden = !(canRun && rediscoverUrl && lastTerminal && String(task.status || '').toLowerCase() === 'success');
-            }
-            if (endMaintBtn) {
-                endMaintBtn.hidden = !(canRun && endMaintUrlTpl && activeMaintScheduleId > 0 && lastTerminal);
-            }
-            if (validateBtn) {
-                validateBtn.hidden = !(validateUrlTpl && lastTerminal && data.hasBeforeSnapshot && !task.dry_run);
-            }
-            renderValidationReport(
-                data.validation && typeof data.validation === 'object' ? data.validation : null,
-                data.validationState || 'not_run',
-                data.oxidizedChanges && typeof data.oxidizedChanges === 'object' ? data.oxidizedChanges : {},
-                data.validationFinishedAt || null
-            );
-            renderRecap(lastLines);
-            const q = logSearch ? logSearch.value.trim() : '';
-            if (isIncremental && hadLinesBefore && q === '' && !logTruncated && consoleEl) {
-                if (incoming.length > 0) {
-                    incoming.forEach(item => {
-                        const plain = String(item.output || '');
-                        const raw = String(item.raw !== undefined ? item.raw : plain);
-                        appendAnsiLine(consoleEl, raw, false);
-                    });
-                    if (!autoScrollBox || autoScrollBox.checked) {
-                        consoleEl.scrollTop = consoleEl.scrollHeight;
-                    }
-                }
-            } else {
-                renderConsole();
-            }
-            updateTabTitle(taskId, task.status || 'unknown', lastTerminal);
-            if (lastTerminal) {
-                stopPolling();
-                if (!finalDrainPending) {
-                    // Re-fetch once after the short server cache expires to pick up any
-                    // last output batch flushed just after the terminal status update.
-                    finalDrainPending = true;
-                    pollTimer = setTimeout(() => {
-                        if (activeTaskId !== null) fetchTaskLog(activeTaskId);
-                    }, 2600);
-                    return;
-                }
-                finalDrainPending = false;
-                refreshHistory();
-                maybeNotifyDone(taskId, task.status || 'finished', logTitle ? logTitle.textContent : '');
-            } else {
-                finalDrainPending = false;
-                scheduleNextPoll();
-            }
-        } catch (err) {
-            if (consoleEl) consoleEl.textContent = 'Error polling task log: ' + String(err);
-            stopPolling();
-        }
+        return Promise.resolve();
     }
 
     function openLog(taskId, label) {
         stopPolling();
+        clearPollBanner();
         activeTaskId = Number(taskId);
         notifiedTaskId = null;
         lastLines = [];
