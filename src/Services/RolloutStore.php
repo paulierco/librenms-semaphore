@@ -152,9 +152,12 @@ class RolloutStore
         if (array_key_exists('config', $updates)) {
             $payload['config_json'] = json_encode($updates['config'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         }
+        $previousStatus = (string) (DB::table(self::TABLE)->where('id', $id)->value('status') ?? '');
         DB::table(self::TABLE)->where('id', $id)->update($payload);
+        $updated = $this->find($id);
+        $this->notifyStatusTransition($previousStatus, $updated);
 
-        return $this->find($id);
+        return $updated;
     }
 
     /**
@@ -189,9 +192,12 @@ class RolloutStore
             if (array_key_exists('config', $updates)) {
                 $payload['config_json'] = json_encode($updates['config'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             }
+            $previousStatus = (string) ($row->status ?? '');
             DB::table(self::TABLE)->where('id', $id)->update($payload);
+            $updated = $this->find($id);
+            $this->notifyStatusTransition($previousStatus, $updated);
 
-            return $this->find($id);
+            return $updated;
         });
     }
 
@@ -246,6 +252,46 @@ class RolloutStore
             return;
         }
         DB::table(self::TABLE)->where('id', $id)->delete();
+    }
+
+    /** @param ?array<string,mixed> $updated */
+    private function notifyStatusTransition(string $previousStatus, ?array $updated): void
+    {
+        if ($updated === null) {
+            return;
+        }
+        $newStatus = (string) ($updated['status'] ?? '');
+        if ($newStatus === $previousStatus) {
+            return;
+        }
+        $event = match ($newStatus) {
+            'paused' => 'rollout_paused',
+            'completed' => 'rollout_completed',
+            default => '',
+        };
+        if ($event === '') {
+            return;
+        }
+        $targets = [];
+        if (is_array($updated['waves'] ?? null)) {
+            foreach ($updated['waves'] as $w) {
+                if (is_array($w['hostnames'] ?? null)) {
+                    foreach ($w['hostnames'] as $hn) {
+                        $targets[] = (string) $hn;
+                    }
+                }
+            }
+        }
+        NotificationService::queueEvent($event, [
+            'template' => (string) ($updated['name'] ?? ('Rollout #'.(int) ($updated['id'] ?? 0))),
+            'targets' => $targets,
+            'actor' => (string) ($updated['created_by'] ?? 'scheduler'),
+            'status' => $newStatus,
+            'url' => '/plugin/semaphore#rollouts',
+            'detail' => $newStatus === 'paused'
+                ? (string) ($updated['pause_reason'] ?? 'Rollout paused.')
+                : 'All rollout waves completed.',
+        ]);
     }
 
     /** @return array<string,mixed> */

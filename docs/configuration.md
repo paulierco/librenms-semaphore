@@ -27,6 +27,7 @@ Back to the [README](../README.md).
 - [Ansible targeting and dynamic inventory](#dynamic-inventory)
 - [Managing Semaphore from LibreNMS](#managing-semaphore-from-librenms)
 - [Integrations](#integrations)
+- [Notifications](#notifications)
 - [Operational profiles](#operational-profiles)
 
 ---
@@ -195,6 +196,22 @@ To link LibreNMS alert notifications to the device's Automation tab, add this to
 ```blade
 @includeIf('semaphore::alerts.device-action', ['alert' => $alert, 'html' => true])
 ```
+
+## Notifications
+
+Notifications are queued asynchronously in the `semaphore_notifications` database table and delivered by `semaphore:rollout-tick` (5 s timeout, 3 retries with backoff `30s / 120s / 300s`, then marked `failed`). Notifications are never sent inside a web request and never block a run.
+
+| Setting | Default | UI | Description |
+|---|---|:-:|---|
+| `SEMAPHORE_NOTIFICATIONS_WEBHOOK_URL` | *(empty)* | ✓ | Outbound webhook endpoint. HTTPS is required unless `SEMAPHORE_ALLOW_HTTP=true`. Redirects are refused. |
+| `SEMAPHORE_NOTIFICATIONS_WEBHOOK_SECRET` | *(empty)* | ✓ | Optional HMAC-SHA256 signing secret (encrypted at rest in DB, never echoed back). Sent as `X-Semaphore-Signature: sha256=<hex>`. Diagnostics shows only `configured` / `not set`. |
+| `SEMAPHORE_NOTIFICATIONS_FORMAT` | `generic` | ✓ | Payload format preset: `generic` (JSON), `slack`, or `teams` (MessageCard). |
+| `SEMAPHORE_NOTIFICATIONS_EMAIL_RECIPIENTS` | *(empty)* | ✓ | Comma-separated email recipients delivered using LibreNMS mail settings (`LibreNMS\Util\Mail::send()`). |
+| `SEMAPHORE_NOTIFICATIONS_EVENTS` | *(empty)* | ✓ | Comma-separated enabled events: `approval_requested`, `approval_decided`, `run_failed`, `change_impact_failed`, `rollout_paused`, `rollout_completed`, `run_lost`. |
+
+- **Payload contract:** Contains only `event`, `time`, `template`, `targets` (hostnames), `actor`, `status`, `url` (deep link), and `detail` (redacted, max 200 chars). Survey values, tokens, secrets, and task output are never included.
+- **Read-only mode:** The `POST /plugin/semaphore/settings/notifications/test` ("Send test notification") route is intentionally **blocked** (HTTP `423`) when `SEMAPHORE_READ_ONLY_MODE=true`.
+- **Diagnostics:** **Settings → Diagnostics** displays the last 20 delivery records and whether the webhook, HMAC secret, and email channel are configured.
 
 ## Operational profiles
 

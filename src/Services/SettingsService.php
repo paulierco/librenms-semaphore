@@ -68,6 +68,10 @@ final class SettingsService
         'servicenow_ticket_regex',
         'profile',
         'redundant_pairs',
+        'notifications_webhook_url',
+        'notifications_format',
+        'notifications_email_recipients',
+        'notifications_events',
     ];
 
     /**
@@ -127,6 +131,11 @@ final class SettingsService
             'servicenow_require_ticket' => (bool) config('semaphore.servicenow_require_ticket', false),
             'servicenow_url' => (string) config('semaphore.servicenow_url', ''),
             'servicenow_ticket_regex' => (string) config('semaphore.servicenow_ticket_regex', '/\\ACHG[0-9]{6,10}\\z/i'),
+            'notifications_webhook_url' => (string) config('semaphore.notifications_webhook_url', ''),
+            'notifications_webhook_secret' => (string) config('semaphore.notifications_webhook_secret', ''),
+            'notifications_format' => (string) config('semaphore.notifications_format', 'generic'),
+            'notifications_email_recipients' => (string) config('semaphore.notifications_email_recipients', ''),
+            'notifications_events' => (string) config('semaphore.notifications_events', ''),
         ]);
 
         foreach ($merged as $k => $v) {
@@ -178,6 +187,12 @@ final class SettingsService
             $plain = self::decryptToken($saved['token_encrypted'], $decryptor);
             if ($plain !== '') {
                 $out['token'] = $plain;
+            }
+        }
+        if (! empty($saved['notifications_webhook_secret_encrypted']) && is_string($saved['notifications_webhook_secret_encrypted'])) {
+            $plainSecret = self::decryptToken($saved['notifications_webhook_secret_encrypted'], $decryptor);
+            if ($plainSecret !== '') {
+                $out['notifications_webhook_secret'] = $plainSecret;
             }
         }
 
@@ -308,7 +323,25 @@ final class SettingsService
             'servicenow_require_ticket' => ! empty($input['servicenow_require_ticket']),
             'servicenow_url' => rtrim(trim((string) ($input['servicenow_url'] ?? '')), '/'),
             'servicenow_ticket_regex' => trim((string) ($input['servicenow_ticket_regex'] ?? '/\\ACHG[0-9]{6,10}\\z/i')) ?: '/\\ACHG[0-9]{6,10}\\z/i',
+            'notifications_webhook_url' => NotificationService::validateWebhookUrl((string) ($input['notifications_webhook_url'] ?? ''), $allowHttp),
+            'notifications_format' => NotificationService::normalizeFormat((string) ($input['notifications_format'] ?? 'generic')),
+            'notifications_email_recipients' => implode(', ', NotificationService::parseRecipients((string) ($input['notifications_email_recipients'] ?? ''))),
+            'notifications_events' => implode(',', NotificationService::parseEnabledEvents(
+                is_array($input['notifications_events'] ?? null)
+                    ? implode(',', array_map('strval', $input['notifications_events']))
+                    : (string) ($input['notifications_events'] ?? '')
+            )),
         ];
+
+        $clearNotifSecret = ! empty($input['clear_notifications_secret']);
+        $newNotifSecret = trim((string) ($input['notifications_webhook_secret'] ?? ''));
+        if ($clearNotifSecret) {
+            // Explicitly cleared; falls back to .env if set.
+        } elseif ($newNotifSecret !== '') {
+            $saved['notifications_webhook_secret_encrypted'] = self::encryptToken($newNotifSecret, $encryptor);
+        } elseif (! empty($existing['notifications_webhook_secret_encrypted']) && is_string($existing['notifications_webhook_secret_encrypted'])) {
+            $saved['notifications_webhook_secret_encrypted'] = $existing['notifications_webhook_secret_encrypted'];
+        }
 
         $clearToken = ! empty($input['clear_token']);
         $newToken = trim((string) ($input['token'] ?? ''));
@@ -634,6 +667,8 @@ final class SettingsService
         $dbSettings = self::loadRawDbSettings();
         $hasDbToken = ! empty($dbSettings['token_encrypted']);
         $hasEnvToken = ! $hasDbToken && trim((string) config('semaphore.token', '')) !== '';
+        $hasDbNotifSecret = ! empty($dbSettings['notifications_webhook_secret_encrypted']);
+        $hasEnvNotifSecret = ! $hasDbNotifSecret && trim((string) config('semaphore.notifications_webhook_secret', '')) !== '';
         $templatePolicies = app(TemplatePolicyStore::class)->all();
 
         return [
@@ -673,11 +708,18 @@ final class SettingsService
                 'servicenow_require_ticket' => (bool) config('semaphore.servicenow_require_ticket', false),
                 'servicenow_url' => (string) config('semaphore.servicenow_url', ''),
                 'servicenow_ticket_regex' => (string) config('semaphore.servicenow_ticket_regex', '/\\ACHG[0-9]{6,10}\\z/i'),
+                'notifications_webhook_url' => (string) config('semaphore.notifications_webhook_url', ''),
+                'notifications_format' => NotificationService::normalizeFormat((string) config('semaphore.notifications_format', 'generic')),
+                'notifications_email_recipients' => (string) config('semaphore.notifications_email_recipients', ''),
+                'notifications_events' => NotificationService::parseEnabledEvents((string) config('semaphore.notifications_events', '')),
             ],
             'hasDbSettings' => $dbSettings !== [],
             'hasDbToken' => $hasDbToken,
             'hasEnvToken' => $hasEnvToken,
             'tokenSource' => $hasDbToken ? 'database (encrypted)' : ($hasEnvToken ? '.env' : 'not set'),
+            'hasDbNotificationsSecret' => $hasDbNotifSecret,
+            'notificationsSecretSource' => $hasDbNotifSecret ? 'database (encrypted)' : ($hasEnvNotifSecret ? '.env' : 'not set'),
+            'notificationDeliveries' => app(NotificationService::class)->recentDeliveries(20),
             'templatePolicies' => $templatePolicies,
             'templatePolicyMeta' => $this->templateMetadataForPolicies($templatePolicies),
             'availableTemplates' => $this->availableTemplates(),
@@ -795,6 +837,9 @@ final class SettingsService
             'auto_validation' => (bool) config('semaphore.auto_validation', true),
             'reports_configured' => trim((string) config('semaphore.reports_token', '')) !== '',
             'servicenow_configured' => trim((string) config('semaphore.servicenow_url', '')) !== '',
+            'notifications_webhook_configured' => trim((string) config('semaphore.notifications_webhook_url', '')) !== '',
+            'notifications_secret_configured' => trim((string) config('semaphore.notifications_webhook_secret', '')) !== '',
+            'notifications_email_configured' => NotificationService::parseRecipients((string) config('semaphore.notifications_email_recipients', '')) !== [],
             'lock_health' => $lockHealth,
             'active_locks' => $activeLocks,
             'last_rollout_tick_at' => $lastTick,

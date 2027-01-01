@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Outbound Notifications (Option B — Finding B3)
+- Added queued webhook & email notifications stored in the new `semaphore_notifications` table (migration with `down()`) and delivered asynchronously by `semaphore:rollout-tick` (5 s timeout, `allow_redirects: false`, 3 retries with `30s / 120s / 300s` backoff, then `failed`).
+- Added **Settings → Notifications** supporting webhook URL (HTTPS required unless `SEMAPHORE_ALLOW_HTTP`), encrypted HMAC-SHA256 signing secret (`X-Semaphore-Signature: sha256=…`, never shown back), payload presets (`generic`, `slack`, `teams`), email recipients via LibreNMS mail settings, per-event checkboxes (`approval_requested`, `approval_decided`, `run_failed`, `change_impact_failed`, `rollout_paused`, `rollout_completed`, `run_lost`), and a **Send test notification** button (blocked in read-only mode).
+- Strict payload allow-list & redaction: only `event`, `time`, `template`, `targets`, `actor`, `status`, `url`, and `detail` (redacted, capped at 200 chars) are emitted — never survey values, tokens, secrets, or task output.
+- Added the last 20 notification deliveries and secret configured status (`configured` / `not set`) to **Settings → Diagnostics**.
+
 ### Device Automation Timeline (Finding B4)
 - Added read-only `DeviceTimelineService` and `GET /plugin/semaphore/device/{device}/timeline` (`SemaphoreTimelineController`) aggregating runs (with Change impact status), maintenance windows, approvals, rollout waves, and active locks with type filtering (`?type=run|approval|rollout|maintenance|lock|all`). Reads existing tables only; no new migrations or writes.
 

@@ -43,6 +43,9 @@ Route::middleware(['web', 'auth', EnsureNotReadOnly::class])->group(function ():
         ->name('semaphore.settings.reset');
     Route::post('/plugin/semaphore/settings/test', [SemaphoreSettingsController::class, 'test'])
         ->name('semaphore.settings.test');
+    // Intentionally NOT in EnsureNotReadOnly::ALLOW_LIST: blocked in read-only mode.
+    Route::post('/plugin/semaphore/settings/notifications/test', [SemaphoreSettingsController::class, 'testNotification'])
+        ->name('semaphore.settings.notifications.test');
 
     Route::get('/plugin/semaphore/policies', [SemaphorePolicyController::class, 'index'])
         ->name('semaphore.policies.index');

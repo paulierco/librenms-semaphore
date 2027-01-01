@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../src/Services/SemaphoreClient.php';
 require_once __DIR__.'/../src/Services/SemaphorePolicy.php';
+require_once __DIR__.'/../src/Services/NotificationService.php';
 require_once __DIR__.'/../src/Services/SettingsService.php';
 
 use LibreNMS\Plugins\Semaphore\Services\SettingsService;
