@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Full Read-Only Mode Coverage (Finding A4)
+- Added `EnsureNotReadOnly` middleware on the authenticated route group in `routes/web.php` so every state-changing route (POST/PUT/PATCH/DELETE) is blocked with HTTP `423` during emergency read-only mode — including `storeSchedule`, `toggleSchedule`, `rediscover`, policies, calendars, firmware, plans, and approving change requests.
+- Explicit allow-list keeps emergency stops (`tasks.stop`, `templates.stop_all`, `rollouts.pause`, `rollouts.abort`), rejecting pending approvals (`approvals.reject`), disabling read-only (`settings.update`), and read-only POST previews/checks (`settings.test`, `preflight`, `rollouts.preview`, `servicenow.verify`).
+- Added optional `SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES` setting (default `false`) to pause active Semaphore schedules when read-only is enabled in the UI and restore them when disabled.
+- Added `tests/Unit/ReadOnlyCoverageTest.php` walking `routes/web.php` and verifying middleware enforcement and schedule pause/restore behaviour.
+
 ### Public release preparation
 - **README:** rewritten for a public audience, with screenshots (device tab, Change impact, group runner, dark mode), a "how it works" diagram, upgrade steps and a Change impact section.
 - **License:** `LICENSE` now contains the full GPL-3.0 text, so GitHub and Packagist detect it correctly.

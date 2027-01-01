@@ -46,6 +46,15 @@ namespace {
     }
 }
 
+namespace Illuminate\Routing {
+    if (! class_exists(Route::class)) {
+        class Route
+        {
+            public function getName(): ?string { return null; }
+        }
+    }
+}
+
 namespace App\Models {
     use Illuminate\Database\Eloquent\Model;
 
