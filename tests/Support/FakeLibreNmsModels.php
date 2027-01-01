@@ -46,5 +46,10 @@ if (! class_exists(Device::class)) {
 
             return $str;
         }
+
+        public function isUnderMaintenance(): bool
+        {
+            return false;
+        }
     }
 }

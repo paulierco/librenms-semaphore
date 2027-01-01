@@ -234,6 +234,8 @@ final class ApprovalAndRolloutFlowTest extends TestCase
             gitBranch: 'main',
             survey: ['vlan' => 20],
             approvalId: (int) $created['id'],
+            confirmText: 'CONFIRM',
+            confirmExpected: 'CONFIRM',
         ));
         self::assertNull($ok['errorResponse'], $ok['errorResponse'] ? (string) $ok['errorResponse']->getContent() : '');
         self::assertSame(1001, $ok['task']['id']);
@@ -331,6 +333,7 @@ final class ApprovalAndRolloutFlowTest extends TestCase
             'maintenance_minutes' => 0,
             'dry_run' => false,
             'change_ticket' => 'CHG0099999',
+            'confirm_text' => '3-Wave Upgrade',
         ];
 
         // 1. Preview plan and compute exact plan_hash (3 waves: [101], [102], [103])
@@ -386,7 +389,7 @@ final class ApprovalAndRolloutFlowTest extends TestCase
 
         // 5. Creating a rollout with altered config (different plan_hash) is REJECTED
         try {
-            $rolloutSvc->create(3, 12, 'Firmware Rollout', 'Tampered Rollout', 5, 'alice', $devices, array_merge($opts, ['soak_minutes' => 30, 'approval_id' => $rolloutAppr['id']]));
+            $rolloutSvc->create(3, 12, 'Firmware Rollout', 'Tampered Rollout', 5, 'alice', $devices, array_merge($opts, ['soak_minutes' => 30, 'approval_id' => $rolloutAppr['id'], 'confirm_text' => 'Tampered Rollout']));
             self::fail('Altered plan_hash must be rejected');
         } catch (InvalidArgumentException $e) {
             self::assertStringContainsString('plan_hash', $e->getMessage());
@@ -404,7 +407,7 @@ final class ApprovalAndRolloutFlowTest extends TestCase
 
         // 7. Replaying that approval on a SECOND rollout is REJECTED
         try {
-            $rolloutSvc->create(3, 12, 'Firmware Rollout', 'Replay Rollout', 5, 'alice', $devices, $opts + ['approval_id' => $rolloutAppr['id']]);
+            $rolloutSvc->create(3, 12, 'Firmware Rollout', 'Replay Rollout', 5, 'alice', $devices, array_merge($opts, ['approval_id' => $rolloutAppr['id'], 'confirm_text' => 'Replay Rollout']));
             self::fail('Replaying claimed rollout approval must be rejected');
         } catch (InvalidArgumentException $e) {
             self::assertStringContainsString('in_use', $e->getMessage());

@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
+use LibreNMS\Plugins\Semaphore\DTO\PolicyContext;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
 use LibreNMS\Plugins\Semaphore\Services\ChangeApprovalService;
@@ -22,6 +23,7 @@ use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\ExecutionOrchestrator;
 use LibreNMS\Plugins\Semaphore\Services\FirmwarePolicyStore;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
+use LibreNMS\Plugins\Semaphore\Services\PolicyGuard;
 use LibreNMS\Plugins\Semaphore\Services\PortAutomationService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
@@ -184,21 +186,8 @@ final class SemaphoreComplianceController
             );
             $tpl['policy'] = $policy;
 
-            $compat = TemplatePolicyService::checkCompatibility($policy, [[
-                'device_id' => (int) $device->device_id,
-                'hostname' => (string) $device->hostname,
-                'os' => (string) ($device->os ?? ''),
-                'hardware' => (string) ($device->hardware ?? ''),
-            ]]);
-            if (! $compat['compatible']) {
-                $reason = $compat['incompatible'][0]['reason'] ?? 'Device is incompatible with this template policy.';
-
-                return response()->json(['ok' => false, 'error' => "Compatibility check failed: {$reason}", 'compatibility' => $compat], 422);
-            }
-
             $dryRun = (bool) $request->boolean('dry_run', false);
             $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
-            $requiresConfirm = ! empty($policy['requires_confirm']);
             $confirmText = is_string($request->input('confirm_text')) ? trim($request->input('confirm_text')) : '';
 
             // Disallow running a non-read_only template disguised under a read-only port action on a protected port.
@@ -211,39 +200,41 @@ final class SemaphoreComplianceController
                 }
             }
 
-            if ($requiresConfirm && ! $dryRunBypass && strcasecmp($confirmText, (string) $device->hostname) !== 0) {
-                return response()->json([
-                    'ok' => false,
-                    'error' => "Confirmation required: type '{$device->hostname}' to run '{$tpl['name']}'.",
-                ], 422);
-            }
-
             $target = SemaphorePolicy::deviceTarget($device);
             if ($target === null) {
                 throw new InvalidArgumentException('Device does not have a valid Ansible target.');
             }
 
             $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
-            $requireMaint = (bool) config('semaphore.require_maintenance', false) || ! empty($policy['require_maintenance']);
             $maintenance = app(MaintenanceService::class);
             $maintState = $maintenance->deviceMaintenanceState($device);
-            $eval = MaintenanceService::evaluateTargets(
-                [['device_id' => (int) $device->device_id, 'target' => $target, 'maintenance_state' => $maintState]],
-                false,
-                $requireMaint,
-                $maintMinutes,
-                $requiresConfirm || ! empty($policy['require_maintenance']),
-                $dryRunBypass
-            );
-            if ($eval['blockedByUnknown']) {
-                return response()->json(['ok' => false, 'error' => "Could not verify LibreNMS maintenance status for '{$device->hostname}'."], 503);
+
+            $decision = app(PolicyGuard::class)->evaluate(new PolicyContext(
+                templateId: $templateId,
+                templateName: (string) $tpl['name'],
+                policy: $policy,
+                devices: [[
+                    'device_id' => (int) $device->device_id,
+                    'hostname' => (string) $device->hostname,
+                    'os' => (string) ($device->os ?? ''),
+                    'hardware' => (string) ($device->hardware ?? ''),
+                    'target' => $target,
+                    'maintenance_state' => $maintState,
+                ]],
+                operation: PolicyContext::OP_PORT_ACTION,
+                dryRun: $dryRun,
+                maintenanceMinutes: $maintMinutes,
+                confirmText: $confirmText,
+                confirmExpected: (string) $device->hostname,
+                user: $request->user(),
+                survey: $validated['survey'],
+            ));
+            if (! $decision->allowed) {
+                return $decision->toJsonResponse();
             }
-            if ($eval['blockedByRequire']) {
-                return response()->json([
-                    'ok' => false,
-                    'error' => "LibreNMS Scheduled Maintenance required for '{$device->hostname}'. Select a maintenance duration or schedule maintenance first.",
-                ], 422);
-            }
+            $uncoveredIds = is_array($decision->details['maintenance']['uncoveredIds'] ?? null)
+                ? $decision->details['maintenance']['uncoveredIds']
+                : [];
 
             $user = $request->user();
             $username = (string) ($user?->username ?: 'user');
@@ -256,7 +247,7 @@ final class SemaphoreComplianceController
                 template: $tpl,
                 targets: [$target],
                 allDeviceIds: [(int) $device->device_id],
-                uncoveredIds: $eval['uncoveredIds'],
+                uncoveredIds: $uncoveredIds,
                 maintenanceMinutes: $maintMinutes,
                 userId: (int) ($user?->user_id ?? 0),
                 username: $username,
@@ -268,6 +259,9 @@ final class SemaphoreComplianceController
                 changeTicket: $changeTicket,
                 approvalId: $approvalId,
                 approvalState: 'not_required',
+                operation: PolicyContext::OP_PORT_ACTION,
+                confirmText: $confirmText,
+                confirmExpected: (string) $device->hostname,
             ));
 
             if ($exec['errorResponse'] !== null) {

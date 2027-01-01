@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Centralized Policy Guard & Retry Parameter Replay (Finding A1)
+- Added `PolicyGuard`, `PolicyContext`, and `PolicyDecision`, and enforced OS/model compatibility, `max_parallel_hosts`, `require_maintenance`, typed confirmation, and safe dry-run bypass centrally inside `ExecutionOrchestrator::execute()` before acquiring device locks.
+- `SemaphoreTaskController::retryFailed()` now replays original `survey`, `tags`, `skip_tags`, `diff`, and `git_ref` from `semaphore_runs` (refusing legacy runs without recorded survey values or runs that used secret survey fields), and enforces typed confirmation and compatibility.
+- Rolling deployments now validate `survey` / `rollback_survey`, enforce `require_maintenance` and `max_parallel_hosts` at creation and again at each wave launch (pausing cleanly with `error_code` if policy tightens mid-rollout), check rollback template compatibility, and record one-time typed confirmation (`confirmed_by`, `confirmed_at`).
+- Added migration `2027_01_01_000021_add_policy_guard_replay_and_rollout_confirm_columns.php` with working `down()`.
+
 ### Resilient Live Console Polling (Finding A3)
 - Extracted console polling into `resources/js/task-poller.js` (served via `semaphore.asset`) with Node unit tests.
 - Added generation/`activeTaskId` guards after every `await` so stale responses from a previously opened task cannot overwrite the active console.

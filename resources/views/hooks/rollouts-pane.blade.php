@@ -76,6 +76,10 @@
                             <option value="120">2h</option>
                         </select>
                     </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label style="display:block;font-size:11px">Confirmation (required for risky templates)</label>
+                        <input type="text" name="confirm_text" class="form-control input-sm" placeholder="Type deployment name" style="width:180px">
+                    </div>
                 </div>
                 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:8px">
                     <label style="font-size:12px;margin:0;cursor:pointer"><input type="checkbox" name="leaf_first" value="1" checked> Leaf-first (access before dist/core)</label>
@@ -207,7 +211,8 @@
             leaf_first: chk('leaf_first'),
             protect_redundant_pairs: chk('protect_redundant_pairs'),
             manual_approval: chk('manual_approval'),
-            dry_run: chk('dry_run')
+            dry_run: chk('dry_run'),
+            confirm_text: val('confirm_text')
         };
     }
 

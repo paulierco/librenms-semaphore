@@ -173,10 +173,16 @@ final class SemaphoreRolloutController
                 : null;
             $rawTicket = $request->input('change_ticket');
             $changeTicket = is_string($rawTicket) && trim($rawTicket) !== '' ? trim($rawTicket) : null;
+            $rawConfirm = $request->input('confirm_text');
+            $confirmText = is_string($rawConfirm) && trim($rawConfirm) !== '' ? trim($rawConfirm) : null;
 
             $options = $request->all();
             $options['approval_id'] = $approvalId;
             $options['change_ticket'] = $changeTicket;
+            $options['confirm_text'] = $confirmText;
+            $options['template_survey_vars'] = is_array($tpl['surveyVars'] ?? null) ? $tpl['surveyVars'] : [];
+            $options['survey'] = is_array($request->input('survey')) ? $request->input('survey') : [];
+            $options['rollback_survey'] = is_array($request->input('rollback_survey')) ? $request->input('rollback_survey') : [];
 
             $rollout = $rollouts->create(
                 $proj,
