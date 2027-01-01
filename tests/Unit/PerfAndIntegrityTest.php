@@ -408,6 +408,117 @@ namespace LibreNMS\Plugins\Semaphore\Tests {
             self::assertNotEmpty($res4['errors']);
         }
 
+        public function testExpiredStillRunningRunRechecksHourlyAndLegacyTouchedRunStillRechecks(): void
+        {
+            $now = time();
+            DB::table('devices')->insert([
+                'device_id' => 51,
+                'hostname' => 'sw-long-01',
+                'ip' => inet_pton('10.4.0.51'),
+                'status' => 1,
+                'disabled' => 0,
+                'os' => 'aos7',
+                'version' => '8.10.1',
+                'last_polled' => date('Y-m-d H:i:s', $now - 300),
+            ]);
+
+            $lockMap = [];
+            $locks = new DeviceLockService(
+                static function (int $id, string $owner, int $ttl) use (&$lockMap): bool {
+                    if (isset($lockMap[$id])) {
+                        return false;
+                    }
+                    $lockMap[$id] = $owner;
+
+                    return true;
+                },
+                static function (int $id, string $owner) use (&$lockMap): void {
+                    if (($lockMap[$id] ?? null) === $owner) {
+                        unset($lockMap[$id]);
+                    }
+                }
+            );
+
+            $runs = new RunRecordStore();
+            // Run A: >24h old, never checked yet
+            $uuidA = RunRecordStore::generateUuid();
+            self::assertTrue($locks->acquire([51], $uuidA, 1800)['acquired']);
+            $ridA = $runs->createPending(3, 7, 5, 'alice', [51], null, ['run_uuid' => $uuidA, 'dry_run' => false]);
+            $runs->markSubmitted($ridA, 5091);
+            DB::table(RunRecordStore::TABLE)->where('id', $ridA)->update([
+                'created_at' => date('Y-m-d H:i:s', $now - (26 * 3600)),
+                'last_checked_at' => null,
+            ]);
+
+            // Run B: legacy-touched (>24h old, last_checked_at already >24h after created_at, 2h ago)
+            $ridB = $runs->createPending(3, 7, 5, 'alice', [51], null, ['dry_run' => false]);
+            $runs->markSubmitted($ridB, 5092);
+            DB::table(RunRecordStore::TABLE)->where('id', $ridB)->update([
+                'created_at' => date('Y-m-d H:i:s', $now - (30 * 3600)),
+                'last_checked_at' => date('Y-m-d H:i:s', $now - (2 * 3600)), // 28h after created_at (>24h), 2h ago
+            ]);
+
+            $state = [
+                5091 => 'running',
+                5092 => 'success',
+            ];
+            $calls = [];
+            $fakeClient = new class($state, $calls) extends SemaphoreClient {
+                /** @var array<int,string> */
+                private array $state;
+                /** @var list<int> */
+                private array $calls;
+
+                /** @param array<int,string> $state @param list<int> $calls */
+                public function __construct(array &$state, array &$calls)
+                {
+                    $this->state = &$state;
+                    $this->calls = &$calls;
+                }
+
+                public function get(string $path): array
+                {
+                    if (preg_match('#^project/\d+/tasks/(\d+)$#', $path, $m)) {
+                        $tid = (int) $m[1];
+                        $this->calls[] = $tid;
+
+                        return ['id' => $tid, 'project_id' => 3, 'status' => $this->state[$tid] ?? 'running'];
+                    }
+
+                    return [];
+                }
+            };
+            $svc = new PostRunValidationService($runs, $locks, new DeviceStateSnapshotService(), new TaskService($fakeClient));
+            $logger = Facade::getFacadeApplication()->make('log');
+
+            // Tick at t=0: Run A still running (untouched, warning logged once); legacy Run B re-checked and finalized!
+            $svc->tick($now);
+            self::assertContains(5091, $calls);
+            self::assertContains(5092, $calls, 'Legacy-touched run (last_checked_at >24h after created_at) must still be re-checked');
+            self::assertSame('submitted', $runs->findByTask(3, 5091)['status']);
+            self::assertSame($uuidA, $lockMap[51] ?? null);
+            self::assertSame('success', $runs->findByTask(3, 5092)['status']);
+
+            $activeWarningsAfterT0 = array_values(array_filter(
+                $logger->warnings,
+                static fn (array $w): bool => str_contains($w['message'], 'still active in Semaphore')
+            ));
+            self::assertCount(1, $activeWarningsAfterT0);
+
+            // Tick at t=+10m: Run A must NOT be re-queried yet (hourly interval)
+            $calls = [];
+            $svc->tick($now + 600);
+            self::assertNotContains(5091, $calls, 'Expired still-running run must not be re-queried within 1h');
+
+            // Tick at t=+2h: Run A finishes in Semaphore -> re-checked, finalized, lock released!
+            $state[5091] = 'success';
+            $calls = [];
+            $svc->tick($now + 7200);
+            self::assertContains(5091, $calls, 'Expired still-running run must be re-checked after 1h');
+            self::assertSame('success', $runs->findByTask(3, 5091)['status']);
+            self::assertArrayNotHasKey(51, $lockMap);
+        }
+
         public function testAlreadyUnreachableBeforeChangeTimesOutAsInconclusiveNotFailed(): void
         {
             $finishedTs = time();

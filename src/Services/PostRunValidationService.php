@@ -32,6 +32,7 @@ final class PostRunValidationService
     public const MAX_RUNS_PER_TICK = 20;
     public const MAX_SEMAPHORE_API_CALLS_PER_TICK = 10;
     public const MAX_OPEN_RUN_AGE_SECONDS = 86400;
+    public const EXPIRED_RECHECK_INTERVAL_SECONDS = 3600;
 
     private static ?bool $hasLastPingColumn = null;
 
@@ -295,7 +296,10 @@ final class PostRunValidationService
                 $createdTs = ! empty($exp['created_at']) ? strtotime((string) $exp['created_at']) : false;
                 $lastCheckedTs = ! empty($exp['last_checked_at']) ? strtotime((string) $exp['last_checked_at']) : false;
                 $alreadyLogged = ($createdTs !== false && $lastCheckedTs !== false && ($lastCheckedTs - $createdTs) >= self::MAX_OPEN_RUN_AGE_SECONDS);
-                if ($alreadyLogged) {
+                $recentlyChecked = ($lastCheckedTs !== false && ($now - $lastCheckedTs) < self::EXPIRED_RECHECK_INTERVAL_SECONDS);
+                // Re-check >24h open runs at most once per hour; NEVER permanently skip them
+                // (including legacy runs whose last_checked_at is already >24h after created_at).
+                if ($recentlyChecked) {
                     continue;
                 }
                 $expTaskId = (int) ($exp['task_id'] ?? 0);
@@ -315,12 +319,14 @@ final class PostRunValidationService
                         }
                         $this->runs->touchLastCheckedAt($expId, $nowStr);
                     } else {
-                        Log::warning('Semaphore post-run tick: open run older than 24h is still active in Semaphore; leaving run and locks untouched', [
-                            'run_id' => $expId,
-                            'task_id' => $expTaskId,
-                            'project_id' => $expProjectId,
-                            'status' => $status,
-                        ]);
+                        if (! $alreadyLogged) {
+                            Log::warning('Semaphore post-run tick: open run older than 24h is still active in Semaphore; leaving run and locks untouched', [
+                                'run_id' => $expId,
+                                'task_id' => $expTaskId,
+                                'project_id' => $expProjectId,
+                                'status' => $status,
+                            ]);
+                        }
                         $this->runs->touchLastCheckedAt($expId, $nowStr);
                     }
                 } catch (\LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException $e) {
