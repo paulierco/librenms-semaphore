@@ -125,7 +125,7 @@ Run these as the `librenms` user (not root) from `/opt/librenms`:
 
 ```sh
 ./scripts/composer_wrapper.php config --global repositories.librenms-semaphore git https://github.com/paulierco/librenms-semaphore.git
-./lnms plugin:add community/librenms-semaphore 1.2.0
+./lnms plugin:add community/librenms-semaphore 1.3.0
 php artisan migrate --force
 php artisan view:clear
 php artisan config:clear

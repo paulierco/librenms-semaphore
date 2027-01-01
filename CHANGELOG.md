@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
+
+Safer runs, approvals that work end to end in the UI, a redesigned overview and settings, and new features: playbook viewer, saved presets, device timeline and notifications.
+
+### Upgrade notes
+- **Three new migrations** (`2027_01_01_000021`–`000023`). Run `php artisan migrate --force` after updating.
+- **Policy checks now apply to every run path**, including retries, rollouts, rollbacks and port actions. A dry run skips typed confirmation and the maintenance requirement only when the template has *safe dry run* enabled **and** its ID is listed in `SEMAPHORE_SAFE_DRY_RUN_TEMPLATES`.
+- **Retry failed** replays the original survey values, tags, skip-tags, diff flag and Git branch. It refuses runs created before this version (their parameters were not recorded) and runs that used a secret survey field.
+- **Read-only mode** now blocks every state-changing route. A short, documented allow-list remains: saving settings, stopping tasks, pausing/aborting rollouts, rejecting approvals, and read-only checks.
+- **Playbook viewer** is off by default (`SEMAPHORE_PLAYBOOK_VIEWER`) and needs two endpoints on your runner reports service. See `docs/reports-service-playbooks.md`.
+- **Notifications** are off until a webhook URL or email recipients are configured in Settings → Notifications.
+
+### Centralised policy guard (Finding A1)
+- Added `PolicyGuard`, called from `ExecutionOrchestrator` before any device lock, so OS/model compatibility, `max_parallel_hosts`, the maintenance requirement and typed confirmation are enforced identically for device, group and ad-hoc runs, retries, rollout waves, rollbacks and port actions.
+- The orchestrator refuses to run (HTTP 503, `device_metadata_unavailable`) when target device metadata cannot be loaded completely.
+- Rollouts: survey values are validated at creation and passed to every wave; the largest wave is checked against `max_parallel_hosts`; the maintenance requirement is re-checked at each wave launch (the rollout pauses if the policy became stricter); the rollback template is checked for compatibility at creation and at rollback time; typed confirmation is captured once at creation (`confirmed_by` / `confirmed_at`) and can no longer be supplied by the client.
+- Runs now record `survey` (secret fields are never stored), `tags`, `skip_tags` and `diff` so retries replay them exactly.
+
+### Read-only mode everywhere (Finding A4)
+- New `EnsureNotReadOnly` middleware on the whole plugin route group, with an explicit, commented allow-list and a test that fails if any state-changing route is not covered.
+- Optional `SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES`: pause active Semaphore schedules when read-only is switched on in the UI and restore exactly those when it is switched off.
+
+### Saved run presets (Finding B2)
+- Save a template, targets, survey values, tags and options as a named preset, personal or shared with the team (sharing needs admin). Presets appear in **Quick run** and on the template's **Presets** tab, and always go through the normal Review step, so every check runs again. A preset is never an approval.
+- New table `semaphore_run_presets` (migration `2027_01_01_000022`).
+
+### Dark-mode contrast
+- Raised the dark-mode muted text colour so secondary labels reach at least 4.5:1 contrast on cards, stripes and empty states.
+
 
 ### Outbound Notifications (Option B — Finding B3)
 - Added queued webhook & email notifications stored in the new `semaphore_notifications` table (migration `2027_01_01_000023`, with `down()`) and delivered asynchronously by `semaphore:rollout-tick` (5 s timeout, `allow_redirects: false`, 3 retries with `30s / 120s / 300s` backoff, then `failed`).
@@ -46,7 +74,7 @@
 - Transient network/5xx errors keep existing console text, show a compact inline retry banner with a **Retry now** button, and retry with exponential backoff (`2 s`, `4 s`, `8 s`, `16 s`, capped at `30 s` + jitter; reset on success).
 - Session expiry (`401`/`419`, redirect, or non-JSON/HTML response) stops polling and displays a clear reload notice.
 
-### Full Read-Only Mode Coverage (Finding A4 — follow-up)
+### Read-only mode follow-ups
 - Updated `SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES` docs to state it pauses all active Semaphore schedules in configured projects (including ones created directly in Semaphore) and only triggers when read-only is enabled via the UI (not `.env`).
 - Pause/restore now retains unprocessed/failed schedule IDs across errors and displays warnings on the Settings page (`semaphore_settings_warn`).
 
