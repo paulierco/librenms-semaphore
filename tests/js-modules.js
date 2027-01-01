@@ -513,5 +513,38 @@ assert.equal(
     assert.equal(expiredCalls, 1);
     assert.equal(htmlPoller.isStopped(), true);
 
+    // 6d. In-flight guard prevents retryNow() and pollIfVisible() from starting a duplicate request
+    let resolveInFlight;
+    let inFlightFetchCount = 0;
+    const guardPoller = taskPoller.createPoller({
+        fetchFn: () => {
+            inFlightFetchCount++;
+            return new Promise((resolve) => {
+                resolveInFlight = () => resolve({
+                    ok: true,
+                    status: 200,
+                    headers: { get: () => 'application/json' },
+                    json: async () => ({ ok: true, terminal: false, task: { id: 400, status: 'running' } }),
+                });
+            });
+        },
+        setTimeoutFn: () => 1,
+        clearTimeoutFn: () => {},
+        isHiddenFn: () => false,
+        buildUrl: (id) => '/tasks/' + id,
+        onData: () => ({ terminal: false }),
+    });
+    const firstPromise = guardPoller.start(400);
+    assert.equal(inFlightFetchCount, 1);
+    guardPoller.retryNow();
+    guardPoller.pollIfVisible();
+    assert.equal(inFlightFetchCount, 1, 'retryNow and pollIfVisible must NOT start a second request while one is in flight');
+    resolveInFlight();
+    await firstPromise;
+    const secondPromise = guardPoller.pollIfVisible();
+    assert.equal(inFlightFetchCount, 2, 'pollIfVisible must work again after the in-flight request finishes');
+    resolveInFlight();
+    await secondPromise;
+
     console.log('PASS all 6 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller)');
 })().catch(err => { console.error(err); process.exitCode = 1; });
