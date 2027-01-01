@@ -12,9 +12,13 @@
 
 ### Resilient Live Console Polling (Finding A3)
 - Extracted console polling into `resources/js/task-poller.js` (served via `semaphore.asset`) with Node unit tests.
-- Added generation/`activeTaskId` guards after every `await` so stale responses from a previously opened task cannot overwrite the active console.
+- Added generation/`activeTaskId` guards after every `await` so stale responses from a previously opened task cannot overwrite the active console, plus an in-flight guard so `retryNow()` and `pollIfVisible()` never overlap a pending request.
 - Transient network/5xx errors keep existing console text, show a compact inline retry banner with a **Retry now** button, and retry with exponential backoff (`2 s`, `4 s`, `8 s`, `16 s`, capped at `30 s` + jitter; reset on success).
 - Session expiry (`401`/`419`, redirect, or non-JSON/HTML response) stops polling and displays a clear reload notice.
+
+### Full Read-Only Mode Coverage (Finding A4 — follow-up)
+- Updated `SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES` docs to state it pauses all active Semaphore schedules in configured projects (including ones created directly in Semaphore) and only triggers when read-only is enabled via the UI (not `.env`).
+- Pause/restore now retains unprocessed/failed schedule IDs across errors and displays warnings on the Settings page (`semaphore_settings_warn`).
 
 ### Public release preparation
 - **README:** rewritten for a public audience, with screenshots (device tab, Change impact, group runner, dark mode), a "how it works" diagram, upgrade steps and a Change impact section.

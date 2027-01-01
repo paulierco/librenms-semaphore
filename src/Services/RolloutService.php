@@ -7,6 +7,7 @@ namespace LibreNMS\Plugins\Semaphore\Services;
 use App\Models\Device;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
+use LibreNMS\Plugins\Semaphore\DTO\PolicyContext;
 use RuntimeException;
 
 /**
@@ -174,6 +175,56 @@ final class RolloutService
             throw new InvalidArgumentException('Selected rollback template is not allowed.');
         }
 
+        // Validate survey values for the main template (and optional rollback_survey) at creation.
+        $tplMeta = null;
+        $rbMeta = null;
+        if (isset($options['template_survey_vars']) && is_array($options['template_survey_vars'])) {
+            $tplMeta = ['name' => $templateName, 'surveyVars' => $options['template_survey_vars']];
+        }
+        if (isset($options['rollback_template_meta']) && is_array($options['rollback_template_meta'])) {
+            $rbMeta = $options['rollback_template_meta'];
+        }
+        if ($tplMeta === null || ($rollbackTpl !== null && $rbMeta === null)) {
+            try {
+                foreach ($this->tasks->templates($projectId) as $t) {
+                    if ((int) ($t['id'] ?? 0) === $templateId && $tplMeta === null) {
+                        $tplMeta = $t;
+                    }
+                    if ($rollbackTpl !== null && (int) ($t['id'] ?? 0) === $rollbackTpl && $rbMeta === null) {
+                        $rbMeta = $t;
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+        $rawSurvey = is_array($options['survey'] ?? null) ? $options['survey'] : [];
+        $validatedSurvey = ($tplMeta !== null && is_array($tplMeta['surveyVars'] ?? null) && $tplMeta['surveyVars'] !== [])
+            ? SemaphorePolicy::validateSurveyVars($tplMeta['surveyVars'], $rawSurvey)
+            : $rawSurvey;
+        $storedSurvey = ExecutionOrchestrator::sanitizeSurveyForStorage(
+            is_array($tplMeta['surveyVars'] ?? null) ? $tplMeta['surveyVars'] : [],
+            $validatedSurvey
+        );
+        if (! empty($storedSurvey['__has_secret'])) {
+            throw new InvalidArgumentException('Secret survey fields cannot be persisted for multi-wave rolling deployments.');
+        }
+        $config['survey'] = $storedSurvey;
+
+        $rawRbSurvey = is_array($options['rollback_survey'] ?? null) ? $options['rollback_survey'] : [];
+        if ($rollbackTpl !== null && $rawRbSurvey !== []) {
+            $validatedRbSurvey = ($rbMeta !== null && is_array($rbMeta['surveyVars'] ?? null) && $rbMeta['surveyVars'] !== [])
+                ? SemaphorePolicy::validateSurveyVars($rbMeta['surveyVars'], $rawRbSurvey)
+                : $rawRbSurvey;
+            $storedRbSurvey = ExecutionOrchestrator::sanitizeSurveyForStorage(
+                is_array($rbMeta['surveyVars'] ?? null) ? $rbMeta['surveyVars'] : [],
+                $validatedRbSurvey
+            );
+            if (! empty($storedRbSurvey['__has_secret'])) {
+                throw new InvalidArgumentException('Secret rollback survey fields cannot be persisted for rolling deployments.');
+            }
+            $config['rollback_survey'] = $storedRbSurvey;
+        }
+
         $approvalId = ! empty($options['approval_id']) ? (int) $options['approval_id'] : null;
         $changeTicket = isset($options['change_ticket']) && is_string($options['change_ticket']) && trim($options['change_ticket']) !== ''
             ? ChangeApprovalService::validateTicketFormat($options['change_ticket'])
@@ -187,6 +238,74 @@ final class RolloutService
         );
         $dryRunBypass = ! empty($config['dry_run']) && ! empty($tplPolicy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
         $requiresApproval = ! $dryRunBypass && ! empty($tplPolicy['require_approval']);
+
+        // Centralized PolicyGuard check at rollout creation: compatibility, largest wave <= max_parallel_hosts,
+        // require_maintenance, and one-time typed confirmation (stored as confirmed_by/confirmed_at).
+        $largestWave = 0;
+        foreach ($waves as $w) {
+            $largestWave = max($largestWave, count($w['device_ids']));
+        }
+        $guard = new PolicyGuard();
+        $confirmText = isset($options['confirm_text']) && is_string($options['confirm_text']) ? trim($options['confirm_text']) : null;
+        $confirmExpected = isset($options['confirm_expected']) && is_string($options['confirm_expected']) && trim($options['confirm_expected']) !== ''
+            ? trim($options['confirm_expected'])
+            : $cleanName;
+        $preConfirmedBy = isset($options['confirmed_by']) && is_string($options['confirmed_by']) && trim($options['confirmed_by']) !== ''
+            ? trim($options['confirmed_by'])
+            : null;
+        $preConfirmedAt = isset($options['confirmed_at']) && is_string($options['confirmed_at']) && trim($options['confirmed_at']) !== ''
+            ? trim($options['confirmed_at'])
+            : null;
+
+        $mainDecision = $guard->evaluate(new PolicyContext(
+            templateId: $templateId,
+            templateName: $templateName,
+            policy: $tplPolicy,
+            devices: $devices,
+            operation: PolicyContext::OP_ROLLOUT_WAVE,
+            dryRun: ! empty($config['dry_run']),
+            maintenanceMinutes: (int) $config['maintenance_minutes'],
+            confirmText: $confirmText,
+            confirmExpected: $confirmExpected,
+            survey: $config['survey'],
+            confirmedBy: $preConfirmedBy,
+            confirmedAt: $preConfirmedAt,
+            largestWaveSize: $largestWave,
+        ));
+        if (! $mainDecision->allowed) {
+            throw new InvalidArgumentException($mainDecision->message);
+        }
+
+        // Check rollback template compatibility against all rollout devices at creation time.
+        if ($rollbackTpl !== null) {
+            $rbName = is_array($rbMeta) && ! empty($rbMeta['name']) ? (string) $rbMeta['name'] : "Rollback #{$rollbackTpl}";
+            $rbPolicy = TemplatePolicyService::resolveEffectivePolicy(
+                $rollbackTpl,
+                $rbName,
+                $this->policyStore?->findForTemplate($projectId, $rollbackTpl)
+            );
+            $rbDecision = $guard->evaluate(new PolicyContext(
+                templateId: $rollbackTpl,
+                templateName: $rbName,
+                policy: $rbPolicy,
+                devices: $devices,
+                operation: PolicyContext::OP_ROLLBACK,
+                dryRun: false,
+                maintenanceMinutes: (int) $config['maintenance_minutes'],
+                largestWaveSize: $largestWave,
+                requireConfirmation: false,
+            ));
+            if (! $rbDecision->allowed) {
+                throw new InvalidArgumentException("Rollback template '{$rbName}': {$rbDecision->message}");
+            }
+        }
+
+        $confirmedBy = $preConfirmedBy;
+        $confirmedAt = $preConfirmedAt;
+        if (! empty($tplPolicy['requires_confirm']) && ! $dryRunBypass && $confirmedBy === null) {
+            $confirmedBy = $username;
+            $confirmedAt = gmdate('Y-m-d H:i:s');
+        }
 
         $approvalSvc = $this->approvals;
         if ($approvalSvc === null && ($approvalId !== null || $requiresApproval) && class_exists(ChangeApprovalService::class)) {
@@ -223,6 +342,8 @@ final class RolloutService
             'change_ticket' => $changeTicket,
             'plan_hash' => $planHash,
             'username' => $username,
+            'confirmed_by' => $confirmedBy,
+            'confirmed_at' => $confirmedAt,
             'status' => 'planned',
             'current_wave' => 0,
             'total_devices' => count($deviceIds),
@@ -631,6 +752,7 @@ final class RolloutService
         }
 
         $rbAttempt = max(0, (int) ($wave['rollback_attempts'] ?? 0)) + 1;
+        $rbSurvey = is_array($cfg['rollback_survey'] ?? null) ? $cfg['rollback_survey'] : [];
         $waves[$idx]['status'] = 'rollback_pending';
         $waves[$idx]['rollback_attempts'] = $rbAttempt;
         $this->store->update($rolloutId, ['waves' => $waves]);
@@ -647,11 +769,15 @@ final class RolloutService
             dryRun: false,
             note: "Rollback of rollout #{$rolloutId} ({$wave['label']})",
             scopeLabel: "rollout #{$rolloutId} rollback",
+            survey: $rbSurvey,
             changeTicket: isset($rollout['change_ticket']) && is_string($rollout['change_ticket']) && trim($rollout['change_ticket']) !== '' ? trim($rollout['change_ticket']) : null,
             approvalId: ! empty($rollout['approval_id']) ? (int) $rollout['approval_id'] : null,
             idempotencyKey: "rollout-{$rolloutId}-wave-{$idx}-rollback-{$rbAttempt}",
             rolloutId: $rolloutId,
             rolloutPlanHash: isset($rollout['plan_hash']) ? (string) $rollout['plan_hash'] : null,
+            operation: PolicyContext::OP_ROLLBACK,
+            confirmedBy: isset($rollout['confirmed_by']) ? (string) $rollout['confirmed_by'] : null,
+            confirmedAt: isset($rollout['confirmed_at']) ? (string) $rollout['confirmed_at'] : null,
         ));
 
         if ($exec['errorResponse'] !== null) {
@@ -769,6 +895,7 @@ final class RolloutService
             ]) ?? $claimed;
         }
 
+        $waveSurvey = is_array($cfg['survey'] ?? null) ? $cfg['survey'] : [];
         $exec = $this->orchestrator->execute(new ExecutionRequest(
             projectId: $projId,
             template: ['id' => $tplId, 'name' => (string) ($claimed['template_name'] ?: "Template #{$tplId}"), 'requiresConfirm' => true],
@@ -781,19 +908,35 @@ final class RolloutService
             dryRun: $dryRun,
             note: "Rollout #{$claimed['id']} — {$wave['label']}",
             scopeLabel: "rollout #{$claimed['id']} {$wave['label']}",
+            survey: $waveSurvey,
             changeTicket: isset($claimed['change_ticket']) && is_string($claimed['change_ticket']) && trim($claimed['change_ticket']) !== '' ? trim($claimed['change_ticket']) : null,
             approvalId: ! empty($claimed['approval_id']) ? (int) $claimed['approval_id'] : null,
             idempotencyKey: "rollout-{$claimed['id']}-wave-{$idx}-try-{$attempt}",
             rolloutId: (int) $claimed['id'],
             rolloutPlanHash: isset($claimed['plan_hash']) ? (string) $claimed['plan_hash'] : null,
+            operation: PolicyContext::OP_ROLLOUT_WAVE,
+            confirmedBy: isset($claimed['confirmed_by']) ? (string) $claimed['confirmed_by'] : null,
+            confirmedAt: isset($claimed['confirmed_at']) ? (string) $claimed['confirmed_at'] : null,
         ));
 
         if ($exec['errorResponse'] !== null) {
             $errData = $exec['errorResponse']->getData(true);
             $errMsg = is_array($errData) && isset($errData['error']) ? (string) $errData['error'] : 'Wave submission blocked or failed.';
+            $errCode = is_array($errData) && isset($errData['error_code']) ? (string) $errData['error_code'] : null;
             $isAmbiguous = is_array($errData) && ! empty($errData['ambiguous']);
-            $waves[$idx]['status'] = $isAmbiguous ? 'ambiguous_timeout' : 'failed';
+            $isPolicyBlock = $errCode !== null && in_array($errCode, [
+                \LibreNMS\Plugins\Semaphore\DTO\PolicyDecision::CODE_COMPAT_OS_MISMATCH,
+                \LibreNMS\Plugins\Semaphore\DTO\PolicyDecision::CODE_COMPAT_MODEL_MISMATCH,
+                \LibreNMS\Plugins\Semaphore\DTO\PolicyDecision::CODE_MAX_PARALLEL_EXCEEDED,
+                \LibreNMS\Plugins\Semaphore\DTO\PolicyDecision::CODE_MAINTENANCE_REQUIRED,
+                \LibreNMS\Plugins\Semaphore\DTO\PolicyDecision::CODE_MAINTENANCE_UNKNOWN,
+                \LibreNMS\Plugins\Semaphore\DTO\PolicyDecision::CODE_CONFIRM_MISMATCH,
+            ], true);
+            $waves[$idx]['status'] = $isPolicyBlock ? 'pending' : ($isAmbiguous ? 'ambiguous_timeout' : 'failed');
             $waves[$idx]['error'] = $errMsg;
+            if ($errCode !== null) {
+                $waves[$idx]['error_code'] = $errCode;
+            }
 
             return $this->store->update((int) $claimed['id'], [
                 'status' => 'paused',

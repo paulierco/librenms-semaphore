@@ -162,10 +162,56 @@ final class ReadOnlyCoverageTest extends TestCase
         self::assertSame('project/3/schedules/11/active', $calls[0]['path']);
         self::assertFalse($calls[0]['payload']['active']);
 
-        SettingsService::restorePausedSchedules($paused, $tasks);
+        $remaining = SettingsService::restorePausedSchedules($paused, $tasks);
+        self::assertSame([], $remaining);
         self::assertCount(2, $calls);
         self::assertSame('project/3/schedules/11/active', $calls[1]['path']);
         self::assertTrue($calls[1]['payload']['active']);
+    }
+
+    public function testPauseAndRestoreRetainFailedIdsAndCollectErrors(): void
+    {
+        $fakeClient = new class extends SemaphoreClient {
+            public function __construct() {}
+
+            public function get(string $path): array
+            {
+                if ($path === 'project/3/schedules') {
+                    return [
+                        ['id' => 21, 'name' => 'OK Pause', 'cron' => '0 1 * * *', 'active' => true, 'template_id' => 1],
+                        ['id' => 22, 'name' => 'Fail Pause', 'cron' => '0 2 * * *', 'active' => true, 'template_id' => 1],
+                        ['id' => 23, 'name' => 'OK Pause 2', 'cron' => '0 3 * * *', 'active' => true, 'template_id' => 1],
+                    ];
+                }
+
+                return [];
+            }
+
+            public function put(string $path, array $payload = []): array
+            {
+                if (str_contains($path, 'schedules/22') && ($payload['active'] ?? true) === false) {
+                    throw new \RuntimeException('Semaphore 500 on pause');
+                }
+                if (str_contains($path, 'schedules/23') && ($payload['active'] ?? false) === true) {
+                    throw new \RuntimeException('Semaphore 503 on restore');
+                }
+
+                return [];
+            }
+        };
+
+        $tasks = new TaskService($fakeClient);
+        $pauseErrors = [];
+        $paused = SettingsService::pauseActiveSchedulesForReadOnly($tasks, $pauseErrors);
+        self::assertSame([3 => [21, 23]], $paused, 'Must continue pausing remaining schedules and record only paused IDs');
+        self::assertCount(1, $pauseErrors);
+        self::assertStringContainsString('#22', $pauseErrors[0]);
+
+        $restoreErrors = [];
+        $remaining = SettingsService::restorePausedSchedules($paused, $tasks, $restoreErrors);
+        self::assertSame([3 => [23]], $remaining, 'Failed restore MUST keep unprocessed schedule ID #23');
+        self::assertCount(1, $restoreErrors);
+        self::assertStringContainsString('#23', $restoreErrors[0]);
     }
 
     private function makeRequest(string $method, string $uri, string $routeName): Request

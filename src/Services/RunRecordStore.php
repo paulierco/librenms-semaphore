@@ -91,6 +91,22 @@ class RunRecordStore
             : null;
         $rolloutId = ! empty($meta['rollout_id']) ? (int) $meta['rollout_id'] : null;
 
+        $surveyJson = null;
+        if (array_key_exists('survey', $meta) && is_array($meta['survey'])) {
+            $surveyJson = json_encode($meta['survey'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        } elseif (array_key_exists('survey_json', $meta) && is_string($meta['survey_json'])) {
+            $surveyJson = $meta['survey_json'];
+        }
+        $tags = isset($meta['tags']) && is_string($meta['tags']) && trim($meta['tags']) !== ''
+            ? substr(trim($meta['tags']), 0, 255)
+            : null;
+        $skipTags = isset($meta['skip_tags']) && is_string($meta['skip_tags']) && trim($meta['skip_tags']) !== ''
+            ? substr(trim($meta['skip_tags']), 0, 255)
+            : null;
+        $diff = array_key_exists('diff', $meta) && $meta['diff'] !== null
+            ? (bool) $meta['diff']
+            : null;
+
         return (int) DB::table(self::TABLE)->insertGetId([
             'run_uuid' => (string) ($meta['run_uuid'] ?? self::generateUuid()),
             'instance_id' => isset($meta['instance_id']) ? (int) $meta['instance_id'] : null,
@@ -102,6 +118,10 @@ class RunRecordStore
             'device_ids' => json_encode($cleanIds),
             'dry_run' => $dryRun,
             'git_ref' => ! empty($meta['git_ref']) ? substr((string) $meta['git_ref'], 0, 120) : null,
+            'survey_json' => $surveyJson,
+            'tags' => $tags,
+            'skip_tags' => $skipTags,
+            'diff' => $diff,
             'maintenance_schedule_id' => $maintenanceScheduleId,
             'change_ticket' => ! empty($meta['change_ticket']) ? substr((string) $meta['change_ticket'], 0, 64) : null,
             'approval_id' => ! empty($meta['approval_id']) ? (int) $meta['approval_id'] : null,
@@ -551,6 +571,11 @@ class RunRecordStore
         $validation = is_string($row->validation_result ?? null) ? json_decode($row->validation_result, true) : null;
         $devResults = is_string($row->device_results ?? null) ? json_decode($row->device_results, true) : null;
         $oxRevs = is_string($row->oxidized_revisions ?? null) ? json_decode($row->oxidized_revisions, true) : null;
+        $surveyRaw = property_exists($row, 'survey_json') && is_string($row->survey_json)
+            ? json_decode($row->survey_json, true)
+            : null;
+        $surveyHasSecret = is_array($surveyRaw) && ! empty($surveyRaw['__has_secret']);
+        $survey = is_array($surveyRaw) && ! $surveyHasSecret ? $surveyRaw : (is_array($surveyRaw) ? [] : null);
 
         return [
             'id' => (int) ($row->id ?? 0),
@@ -564,6 +589,11 @@ class RunRecordStore
             'device_ids' => $deviceIds,
             'dry_run' => property_exists($row, 'dry_run') && $row->dry_run !== null ? (bool) $row->dry_run : null,
             'git_ref' => isset($row->git_ref) ? (string) $row->git_ref : null,
+            'survey' => $survey,
+            'survey_has_secret' => $surveyHasSecret,
+            'tags' => isset($row->tags) && $row->tags !== '' ? (string) $row->tags : null,
+            'skip_tags' => isset($row->skip_tags) && $row->skip_tags !== '' ? (string) $row->skip_tags : null,
+            'diff' => property_exists($row, 'diff') && $row->diff !== null ? (bool) $row->diff : null,
             'maintenance_schedule_id' => isset($row->maintenance_schedule_id) ? (int) $row->maintenance_schedule_id : null,
             'change_ticket' => isset($row->change_ticket) ? (string) $row->change_ticket : null,
             'approval_id' => isset($row->approval_id) ? (int) $row->approval_id : null,

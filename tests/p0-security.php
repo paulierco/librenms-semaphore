@@ -88,10 +88,12 @@ assertP0(AutomationRbacService::actionForRiskLevel('read_only') === 'run_diagnos
 
 // #6 & #7: Behavioral/structural check for port policy & rollout separation of duties
 $compCtrl = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreComplianceController.php');
+$policyGuard = (string) file_get_contents(__DIR__.'/../src/Services/PolicyGuard.php');
 assertP0(str_contains($compCtrl, 'TemplatePolicyService::resolveEffectivePolicy')
-    && str_contains($compCtrl, 'TemplatePolicyService::checkCompatibility')
-    && str_contains($compCtrl, 'MaintenanceService::evaluateTargets'),
-    '#6 Per-port action endpoint enforces template policy, compatibility, confirmation, and maintenance');
+    && str_contains($compCtrl, 'PolicyGuard::class')
+    && str_contains($policyGuard, 'TemplatePolicyService::checkCompatibility')
+    && str_contains($policyGuard, 'MaintenanceService::evaluateTargets'),
+    '#6 Per-port action endpoint enforces template policy, compatibility, confirmation, and maintenance via PolicyGuard');
 
 $rolloutCtrl = (string) file_get_contents(__DIR__.'/../src/Http/Controllers/SemaphoreRolloutController.php');
 $rolloutSvc = (string) file_get_contents(__DIR__.'/../src/Services/RolloutService.php');

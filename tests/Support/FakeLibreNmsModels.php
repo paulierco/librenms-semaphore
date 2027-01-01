@@ -46,6 +46,37 @@ if (! class_exists(Device::class)) {
 
             return $str;
         }
+
+        public function isUnderMaintenance(): bool
+        {
+            return false;
+        }
+
+        /**
+         * Minimal LibreNMS hasAccess scope double for SQLite controller tests.
+         *
+         * @param \Illuminate\Database\Eloquent\Builder<self> $query
+         * @return \Illuminate\Database\Eloquent\Builder<self>
+         */
+        public function scopeHasAccess(mixed $query, mixed $user = null): mixed
+        {
+            return $query;
+        }
+
+        public function location(): mixed
+        {
+            return $this->belongsTo(Location::class, 'location_id', 'id');
+        }
+    }
+}
+
+if (! class_exists(Location::class)) {
+    class Location extends Model
+    {
+        protected $table = 'locations';
+        protected $primaryKey = 'id';
+        public $timestamps = false;
+        protected $guarded = [];
     }
 }
 

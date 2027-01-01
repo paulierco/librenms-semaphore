@@ -8,6 +8,8 @@ use App\Models\Device;
 use Illuminate\Http\JsonResponse;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
+use LibreNMS\Plugins\Semaphore\DTO\PolicyContext;
+use LibreNMS\Plugins\Semaphore\DTO\PolicyDecision;
 use LibreNMS\Plugins\Semaphore\Exceptions\DeviceLockUnavailableException;
 use LibreNMS\Plugins\Semaphore\Exceptions\LimitMismatchException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
@@ -35,6 +37,7 @@ final class ExecutionOrchestrator
         private readonly ?ChangeApprovalService $approvals = null,
         private readonly ?AutomationRbacService $rbac = null,
         private readonly ?TemplatePolicyStore $policyStore = null,
+        private readonly ?PolicyGuard $policyGuard = null,
     ) {}
 
     /** Compute a deterministic parameter fingerprint for idempotency binding (2.4). */
@@ -224,6 +227,81 @@ final class ExecutionOrchestrator
                     'ok' => false,
                     'error' => 'Change approval is required for this template/role before execution.',
                 ], 403),
+            ];
+        }
+
+        // 0d. Centralized template policy guard (Finding A1): OS/model compatibility,
+        // max_parallel_hosts, maintenance requirement, and typed confirmation — BEFORE
+        // taking any device locks, so every execution path enforces identical rules.
+        $guard = $this->policyGuard ?? new PolicyGuard();
+        $guardDevices = $req->targetDevices;
+        if ($guardDevices === null) {
+            $guardDevices = [];
+            $requestedDeviceIds = array_values(array_unique(array_filter(
+                array_map('intval', $req->allDeviceIds),
+                static fn (int $id): bool => $id > 0
+            )));
+            if ($requestedDeviceIds !== []) {
+                $metadataUnavailable = null;
+                if (! class_exists(Device::class)) {
+                    $metadataUnavailable = 'Device model unavailable while evaluating template policy guard.';
+                } else {
+                    try {
+                        $loaded = Device::query()
+                            ->whereIn('device_id', $requestedDeviceIds)
+                            ->get(['device_id', 'hostname', 'ip', 'os', 'hardware']);
+                        foreach ($loaded as $gd) {
+                            $guardDevices[] = [
+                                'device_id' => (int) $gd->device_id,
+                                'hostname' => (string) $gd->hostname,
+                                'os' => (string) ($gd->os ?? ''),
+                                'hardware' => (string) ($gd->hardware ?? ''),
+                                'target' => SemaphorePolicy::deviceTarget($gd) ?? (string) $gd->hostname,
+                                'maintenance_state' => $this->maintenance->deviceMaintenanceState($gd),
+                            ];
+                        }
+                        if (count($guardDevices) < count($requestedDeviceIds)) {
+                            $metadataUnavailable = 'Unable to load complete target device metadata ('.count($guardDevices).'/'.count($requestedDeviceIds).' loaded); refusing execution.';
+                        }
+                    } catch (\Throwable) {
+                        $metadataUnavailable = 'Failed to load target device metadata while evaluating template policy guard; refusing execution.';
+                    }
+                }
+                if ($metadataUnavailable !== null) {
+                    $unavailableDecision = PolicyDecision::deny('device_metadata_unavailable', $metadataUnavailable, 503);
+
+                    return [
+                        'task' => null,
+                        'maintId' => null,
+                        'runUuid' => null,
+                        'idempotentReplay' => false,
+                        'errorResponse' => $unavailableDecision->toJsonResponse(),
+                    ];
+                }
+            }
+        }
+        $policyDecision = $guard->evaluate(new PolicyContext(
+            templateId: $tplId,
+            templateName: (string) ($req->template['name'] ?? "Template #{$tplId}"),
+            policy: $tplPolicy,
+            devices: $guardDevices,
+            operation: $req->operation,
+            dryRun: $req->dryRun,
+            maintenanceMinutes: $req->maintenanceMinutes,
+            confirmText: $req->confirmText,
+            confirmExpected: $req->confirmExpected,
+            survey: $req->survey,
+            confirmedBy: $req->confirmedBy,
+            confirmedAt: $req->confirmedAt,
+            skipMaintenanceIfNoState: true,
+        ));
+        if (! $policyDecision->allowed) {
+            return [
+                'task' => null,
+                'maintId' => null,
+                'runUuid' => null,
+                'idempotentReplay' => false,
+                'errorResponse' => $policyDecision->toJsonResponse(),
             ];
         }
 
@@ -442,6 +520,10 @@ final class ExecutionOrchestrator
             }
 
             // 5. Persist canonical run record before calling Semaphore (fail closed — 2.12).
+            // Strip any secret-typed survey values so credentials are never persisted; mark
+            // `__has_secret` so `retryFailed` refuses to replay with missing secret values.
+            $storedSurvey = self::sanitizeSurveyForStorage($req->template['surveyVars'] ?? [], $req->survey);
+
             $recordId = $this->runs->createPending(
                 $req->projectId,
                 (int) $req->template['id'],
@@ -455,6 +537,10 @@ final class ExecutionOrchestrator
                     'dry_run' => $req->dryRun,
                     'rollout_id' => $req->rolloutId,
                     'git_ref' => $req->gitBranch,
+                    'survey' => $storedSurvey,
+                    'tags' => $req->tags,
+                    'skip_tags' => $req->skipTags,
+                    'diff' => $req->diff,
                     'change_ticket' => $req->changeTicket,
                     'approval_id' => $verifiedApprovalId,
                     'approval_state' => $effectiveApprovalState,
@@ -659,5 +745,46 @@ final class ExecutionOrchestrator
                 $this->locks->release($req->allDeviceIds, $runUuid);
             }
         }
+    }
+
+    /**
+     * Prepare survey values for persistence in `semaphore_runs.survey_json`.
+     * Secret-typed survey fields are never written to the database; if any secret
+     * field was provided, a `['__has_secret' => true]` marker is stored so
+     * `retryFailed` explicitly refuses replay instead of running with blanks.
+     *
+     * @param list<array<string,mixed>> $surveyVars
+     * @param array<string,mixed> $surveyInput
+     * @return array<string,mixed>
+     */
+    public static function sanitizeSurveyForStorage(array $surveyVars, array $surveyInput): array
+    {
+        $secretKeys = [];
+        foreach ($surveyVars as $sv) {
+            if (! is_array($sv)) {
+                continue;
+            }
+            $name = (string) ($sv['name'] ?? '');
+            $type = strtolower((string) ($sv['type'] ?? 'string'));
+            if ($name !== '' && $type === 'secret') {
+                $secretKeys[$name] = true;
+            }
+        }
+
+        $clean = [];
+        foreach ($surveyInput as $k => $v) {
+            $key = (string) $k;
+            if (isset($secretKeys[$key])) {
+                if ($v !== null && (string) $v !== '') {
+                    return ['__has_secret' => true];
+                }
+                continue;
+            }
+            if (is_scalar($v)) {
+                $clean[$key] = $v;
+            }
+        }
+
+        return $clean;
     }
 }
