@@ -56,6 +56,8 @@
         let retryAttempt = 0;
         let finalDrainPending = false;
         let stopped = true;
+        let inFlight = false;
+        let inFlightGen = -1;
 
         function clearTimer() {
             if (pollTimer !== null) {
@@ -71,6 +73,8 @@
             activeTaskId = null;
             retryAttempt = 0;
             finalDrainPending = false;
+            inFlight = false;
+            inFlightGen = -1;
         }
 
         function schedule(delayMs, fn) {
@@ -89,19 +93,33 @@
 
         async function pollOnce(taskId, gen) {
             if (!isCurrent(taskId, gen) || !fetchFn) return;
+            if (inFlight && inFlightGen === gen) return;
+            inFlight = true;
+            inFlightGen = gen;
+            const releaseInFlight = () => {
+                if (inFlightGen === gen) {
+                    inFlight = false;
+                    inFlightGen = -1;
+                }
+            };
             const url = opts.buildUrl(taskId);
             let res;
             try {
                 res = await fetchFn(url, { headers: { 'Accept': 'application/json' } });
             } catch (err) {
+                releaseInFlight();
                 if (!isCurrent(taskId, gen)) return;
                 handleTransientError(taskId, gen, 'Connection lost');
                 return;
             }
-            if (!isCurrent(taskId, gen)) return;
+            if (!isCurrent(taskId, gen)) {
+                releaseInFlight();
+                return;
+            }
 
             const ct = readContentType(res);
             if (isSessionExpiredResponse(res, ct)) {
+                releaseInFlight();
                 clearTimer();
                 stopped = true;
                 if (typeof opts.onSessionExpired === 'function') {
@@ -114,6 +132,7 @@
             try {
                 data = await res.json();
             } catch (err) {
+                releaseInFlight();
                 if (!isCurrent(taskId, gen)) return;
                 // Invalid/HTML body despite missing content-type header -> treat as session expired.
                 clearTimer();
@@ -123,6 +142,7 @@
                 }
                 return;
             }
+            releaseInFlight();
             if (!isCurrent(taskId, gen)) return;
 
             if (!res.ok || !data || !data.ok) {
@@ -198,17 +218,21 @@
             retryAttempt = 0;
             finalDrainPending = false;
             stopped = false;
+            inFlight = false;
+            inFlightGen = -1;
             return pollOnce(activeTaskId, gen);
         }
 
         function retryNow() {
             if (stopped || activeTaskId === null) return;
+            if (inFlight && inFlightGen === generation) return;
             clearTimer();
             return pollOnce(activeTaskId, generation);
         }
 
         function pollIfVisible() {
             if (!stopped && activeTaskId !== null && !isHiddenFn()) {
+                if (inFlight && inFlightGen === generation) return;
                 clearTimer();
                 return pollOnce(activeTaskId, generation);
             }
