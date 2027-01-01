@@ -250,7 +250,9 @@ final class SemaphoreGlobalController
             'waitingApprovalsCount' => $canApprove
                 ? app(ChangeApprovalService::class)->waitingCountForApprover(
                     $userId,
-                    $activeProjectId > 0 ? $activeProjectId : null
+                    $activeProjectId > 0 ? $activeProjectId : null,
+                    Gate::allows('plugin.admin'),
+                    $rbacRole,
                 )
                 : 0,
             'currentUserId' => $userId,

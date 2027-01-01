@@ -97,9 +97,28 @@ namespace LibreNMS\Plugins\Semaphore\Tests {
             self::assertSame($expectedHash, $created['params_hash']);
             self::assertSame('Monthly security patching', $created['payload']['reason']);
 
-            // Waiting count: requester sees 0, another approver sees 1
-            self::assertSame(0, $approvals->waitingCountForApprover(10, 3));
-            self::assertSame(1, $approvals->waitingCountForApprover(20, 3));
+            // Waiting count: requester sees 0; global admin sees 1; ineligible role (engineer) sees 0;
+            // out-of-scope senior approver (allowed_projects=[9]) sees 0; in-scope senior sees 1.
+            self::assertSame(0, $approvals->waitingCountForApprover(10, 3, true));
+            self::assertSame(1, $approvals->waitingCountForApprover(20, 3, true));
+            self::assertSame(0, $approvals->waitingCountForApprover(20, 3, false, null));
+            self::assertSame(0, $approvals->waitingCountForApprover(20, 3, false, ['role' => 'engineer', 'scope' => []]));
+            self::assertSame(0, $approvals->waitingCountForApprover(20, 3, false, ['role' => 'senior', 'scope' => ['allowed_projects' => [9]]]));
+            self::assertSame(1, $approvals->waitingCountForApprover(20, 3, false, ['role' => 'senior', 'scope' => ['allowed_projects' => [3]]]));
+
+            // Expired pending request must NOT be counted
+            $approvals->createRequest([
+                'project_id' => 3,
+                'template_id' => 7,
+                'template_name' => 'Expired Req',
+                'risk_level' => 'high',
+                'required_approvals' => 1,
+                'requester_user_id' => 10,
+                'requester_username' => 'alice',
+                'expires_at' => gmdate('Y-m-d H:i:s', time() - 3600),
+                'payload' => ['device_ids' => [100]],
+            ]);
+            self::assertSame(1, $approvals->waitingCountForApprover(20, 3, true));
 
             // Self-approval MUST be refused
             try {
@@ -112,7 +131,7 @@ namespace LibreNMS\Plugins\Semaphore\Tests {
             // Different approver succeeds
             $approved = $approvals->approve((int) $created['id'], 20, 'bob');
             self::assertSame('approved', $approved['status']);
-            self::assertSame(0, $approvals->waitingCountForApprover(20, 3));
+            self::assertSame(0, $approvals->waitingCountForApprover(20, 3, true));
 
             // Exact params validate; tampered params fail; expired fails; claimed replay fails
             self::assertTrue(ChangeApprovalService::validateApprovedRecord($approved, 3, 7, [100], 10, $expectedHash)['valid']);
