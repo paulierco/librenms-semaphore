@@ -92,6 +92,70 @@ class DeviceLockService
         return ['acquired' => true, 'busyDeviceIds' => []];
     }
 
+    /**
+     * Read-only inspection of active lock owners for the given device IDs (used by the
+     * Review-step dry-evaluate endpoint only; never acquires or affects fail-closed locks).
+     *
+     * @param list<int> $deviceIds
+     * @return array<int,string> Map of busy device_id => owner
+     */
+    public function activeLocksFor(array $deviceIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $deviceIds), static fn (int $id): bool => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $now = time();
+        $busy = [];
+
+        foreach ($ids as $did) {
+            if (isset($this->memoryLocks[$did]) && $this->memoryLocks[$did]['expires'] > $now) {
+                $busy[$did] = $this->memoryLocks[$did]['owner'];
+            }
+        }
+
+        if ($this->customLockBackend !== null) {
+            // Custom backends don't expose a non-mutating peek API; skip probing to avoid side effects.
+            return $busy;
+        }
+
+        if (class_exists(Cache::class)) {
+            foreach ($ids as $did) {
+                if (isset($busy[$did])) {
+                    continue;
+                }
+                try {
+                    $owner = Cache::get($this->cacheKey($did));
+                    if (is_string($owner) && $owner !== '') {
+                        $busy[$did] = $owner;
+                    }
+                } catch (\Throwable) {
+                }
+            }
+        }
+
+        if (class_exists(DB::class) && class_exists(Schema::class)) {
+            try {
+                if ($this->ensureTable()) {
+                    $rows = DB::table(self::TABLE)
+                        ->whereIn('device_id', $ids)
+                        ->where('expires_at', '>', $now)
+                        ->get(['device_id', 'owner']);
+                    foreach ($rows as $row) {
+                        $did = (int) $row->device_id;
+                        if (! isset($busy[$did]) && is_string($row->owner) && $row->owner !== '') {
+                            $busy[$did] = $row->owner;
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        return $busy;
+    }
+
     /** @param list<int> $deviceIds */
     public function release(array $deviceIds, string $owner): void
     {

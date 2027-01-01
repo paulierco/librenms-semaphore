@@ -210,6 +210,13 @@ final class SemaphoreGlobalController
         }
         unset($adhocDev);
 
+        $userId = (int) ($user->user_id ?? 0);
+        $rbacRole = app(AutomationRbacService::class)->findForUser($userId);
+        $canApprove = Gate::allows('plugin.admin') || (
+            $rbacRole !== null
+            && AutomationRbacService::evaluate($rbacRole['role'], 'approve_changes')['decision'] === 'allow'
+        );
+
         return response()->view('semaphore::global.index', [
             'canRun' => $canRun,
             'canManage' => $canManage,
@@ -239,10 +246,14 @@ final class SemaphoreGlobalController
                 SemaphoreFirmwareController::loadAccessibleDevices($user),
                 $fwPols
             ),
-            'canApprove' => Gate::allows('plugin.admin') || (
-                ($r = app(AutomationRbacService::class)->findForUser((int) ($user?->user_id ?? 0))) !== null
-                && AutomationRbacService::evaluate($r['role'], 'approve_changes')['decision'] === 'allow'
-            ),
+            'canApprove' => $canApprove,
+            'waitingApprovalsCount' => $canApprove
+                ? app(ChangeApprovalService::class)->waitingCountForApprover(
+                    $userId,
+                    $activeProjectId > 0 ? $activeProjectId : null
+                )
+                : 0,
+            'currentUserId' => $userId,
             'warnings' => $warnings,
             'lockHealth' => app(DeviceLockService::class)->health(),
             'error' => $error,

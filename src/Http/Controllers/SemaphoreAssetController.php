@@ -20,6 +20,8 @@ final class SemaphoreAssetController
         'report-viewer.js',
         'change-impact.js',
         'task-poller.js',
+        'review-step.js',
+        'approvals.js',
     ];
 
     public function script(string $file): Response

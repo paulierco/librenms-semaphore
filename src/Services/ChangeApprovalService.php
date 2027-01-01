@@ -236,6 +236,11 @@ class ChangeApprovalService
 
         $now = now();
         $payload = is_array($data['payload'] ?? null) ? $data['payload'] : [];
+        if (isset($data['reason']) && is_string($data['reason']) && trim($data['reason']) !== '') {
+            $payload['reason'] = substr(trim($data['reason']), 0, 500);
+        } elseif (isset($payload['reason']) && is_string($payload['reason'])) {
+            $payload['reason'] = substr(trim($payload['reason']), 0, 500);
+        }
         $prepared = is_array($payload['prepared_params'] ?? null) ? $payload['prepared_params'] : [];
         $planHash = trim((string) ($data['plan_hash'] ?? $payload['plan_hash'] ?? ''));
 
@@ -338,6 +343,42 @@ class ChangeApprovalService
         }
 
         return $out;
+    }
+
+    /**
+     * Count pending approval requests awaiting action from $approverUserId
+     * (excludes requests created by that user or already voted on by them).
+     */
+    public function waitingCountForApprover(int $approverUserId, ?int $projectId = null): int
+    {
+        if (! $this->ensureTable()) {
+            return 0;
+        }
+        $q = DB::table(self::TABLE)->where('status', 'pending');
+        if ($projectId !== null && $projectId > 0) {
+            $q->where('project_id', $projectId);
+        }
+        $count = 0;
+        foreach ($q->get(['requester_user_id', 'approvals_json']) as $row) {
+            if ($approverUserId > 0 && (int) ($row->requester_user_id ?? 0) === $approverUserId) {
+                continue;
+            }
+            $votes = is_string($row->approvals_json ?? null) ? json_decode($row->approvals_json, true) : [];
+            $alreadyVoted = false;
+            if (is_array($votes) && $approverUserId > 0) {
+                foreach ($votes as $v) {
+                    if ((int) ($v['user_id'] ?? 0) === $approverUserId) {
+                        $alreadyVoted = true;
+                        break;
+                    }
+                }
+            }
+            if (! $alreadyVoted) {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     /** @return array<string,mixed> */
