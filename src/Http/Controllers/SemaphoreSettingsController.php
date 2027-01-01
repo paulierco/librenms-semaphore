@@ -12,6 +12,7 @@ use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\AuditLogger;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
+use LibreNMS\Plugins\Semaphore\Services\NotificationService;
 use LibreNMS\Plugins\Semaphore\Services\SettingsService;
 
 /**
@@ -84,5 +85,36 @@ final class SemaphoreSettingsController
         } catch (\Throwable $e) {
             return ErrorSanitizer::json($e, 'Connection test to Semaphore API failed.', 502, ['controller' => 'SemaphoreSettingsController']);
         }
+    }
+
+    public function testNotification(Request $request, NotificationService $notifications): JsonResponse
+    {
+        abort_unless(SemaphoreServiceProvider::isEnabled(), 404);
+        Gate::authorize('plugin.admin');
+
+        $username = (string) ($request->user()?->username ?: 'admin');
+        $queued = $notifications->enqueue('test', [
+            'template' => 'Test notification',
+            'targets' => [],
+            'actor' => $username,
+            'status' => 'test',
+            'url' => '/plugin/semaphore/settings#notifications',
+            'detail' => 'Queued from Semaphore Settings → Notifications.',
+        ], true);
+
+        if ($queued === 0) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Configure and save a webhook URL or email recipient first.',
+            ], 422);
+        }
+
+        AuditLogger::recordResourceChange($username, 'queued test notification', 'plugin_settings', 0, 'semaphore');
+
+        return response()->json([
+            'ok' => true,
+            'queued' => $queued,
+            'message' => "Queued {$queued} test notification(s) for delivery on the next scheduler tick.",
+        ]);
     }
 }

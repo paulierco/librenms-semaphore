@@ -7,6 +7,7 @@ namespace LibreNMS\Plugins\Semaphore\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+use LibreNMS\Plugins\Semaphore\Services\NotificationService;
 use LibreNMS\Plugins\Semaphore\Services\PostRunValidationService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutService;
 
@@ -72,6 +73,23 @@ final class SemaphoreRolloutTickCommand extends Command
                 count($valRes['errors'])
             ));
             foreach ($valRes['errors'] as $err) {
+                $this->warn($err);
+            }
+        }
+
+        $notifSvc = app(NotificationService::class);
+        $notifRes = $notifSvc->deliverPending(20);
+        $pruned = $notifSvc->pruneOldDeliveries();
+        if ($notifRes['checked'] > 0 || $pruned > 0) {
+            $this->info(sprintf(
+                'Semaphore notifications tick: checked=%d sent=%d retried=%d failed=%d pruned=%d',
+                $notifRes['checked'],
+                $notifRes['sent'],
+                $notifRes['retried'],
+                $notifRes['failed'],
+                $pruned
+            ));
+            foreach ($notifRes['errors'] as $err) {
                 $this->warn($err);
             }
         }

@@ -303,8 +303,7 @@ class ChangeApprovalService
         ];
 
         $id = (int) DB::table(self::TABLE)->insertGetId($insert);
-
-        return $this->find($id) ?? ($data + [
+        $created = $this->find($id) ?? ($data + [
             'id' => $id,
             'status' => 'pending',
             'approval_type' => $approvalType,
@@ -314,6 +313,17 @@ class ChangeApprovalService
             'plan_hash' => $planHash !== '' ? $planHash : null,
             'expires_at' => $expiresAt,
         ]);
+
+        NotificationService::queueEvent('approval_requested', [
+            'template' => (string) ($created['template_name'] ?? ('Template #'.(int) ($data['template_id'] ?? 0))),
+            'targets' => is_array($payload['target_hostnames'] ?? null) ? array_values($payload['target_hostnames']) : [],
+            'actor' => (string) ($data['requester_username'] ?? ''),
+            'status' => 'pending',
+            'url' => '/plugin/semaphore#approvals',
+            'detail' => (string) ($payload['reason'] ?? ''),
+        ]);
+
+        return $created;
     }
 
     /** @return ?array<string,mixed> */
@@ -437,7 +447,17 @@ class ChangeApprovalService
                 'updated_at' => now(),
             ]);
 
-            return $this->find($id) ?? $rec;
+            $updated = $this->find($id) ?? $rec;
+            NotificationService::queueEvent('approval_decided', [
+                'template' => (string) ($updated['template_name'] ?? ('Template #'.(int) ($updated['template_id'] ?? 0))),
+                'targets' => is_array($updated['payload']['target_hostnames'] ?? null) ? array_values($updated['payload']['target_hostnames']) : [],
+                'actor' => $approverUsername,
+                'status' => (string) ($updated['status'] ?? $next['status']),
+                'url' => '/plugin/semaphore#approvals',
+                'detail' => $note !== null ? $note : "Approval #{$id} updated to {$next['status']}.",
+            ]);
+
+            return $updated;
         });
     }
 
@@ -464,7 +484,17 @@ class ChangeApprovalService
                 'updated_at' => now(),
             ]);
 
-            return $this->find($id) ?? $rec;
+            $updated = $this->find($id) ?? $rec;
+            NotificationService::queueEvent('approval_decided', [
+                'template' => (string) ($updated['template_name'] ?? ('Template #'.(int) ($updated['template_id'] ?? 0))),
+                'targets' => is_array($updated['payload']['target_hostnames'] ?? null) ? array_values($updated['payload']['target_hostnames']) : [],
+                'actor' => $approverUsername,
+                'status' => 'rejected',
+                'url' => '/plugin/semaphore#approvals',
+                'detail' => $note !== null ? $note : "Approval #{$id} rejected.",
+            ]);
+
+            return $updated;
         });
     }
 

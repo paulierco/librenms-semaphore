@@ -110,4 +110,12 @@ return [
     'profile' => (string) env('SEMAPHORE_PROFILE', 'custom'),
     // Explicit administrator-defined redundant pairs for rollout anti-affinity (e.g. "core01:core02,fw-east:fw-west").
     'redundant_pairs' => (string) env('SEMAPHORE_REDUNDANT_PAIRS', ''),
+    // Outbound webhook & email notification settings (Option B: queued & delivered via `semaphore:rollout-tick`).
+    'notifications_webhook_url' => rtrim((string) env('SEMAPHORE_NOTIFICATIONS_WEBHOOK_URL', ''), '/'),
+    'notifications_webhook_secret' => (string) env('SEMAPHORE_NOTIFICATIONS_WEBHOOK_SECRET', ''),
+    'notifications_format' => (string) env('SEMAPHORE_NOTIFICATIONS_FORMAT', 'generic'),
+    'notifications_email_recipients' => (string) env('SEMAPHORE_NOTIFICATIONS_EMAIL_RECIPIENTS', ''),
+    'notifications_events' => (string) env('SEMAPHORE_NOTIFICATIONS_EVENTS', ''),
+    // Days to retain sent/failed notification delivery logs before pruning in `semaphore:rollout-tick` (clamped 1-365).
+    'notifications_retention_days' => (int) env('SEMAPHORE_NOTIFICATIONS_RETENTION_DAYS', 30),
 ];

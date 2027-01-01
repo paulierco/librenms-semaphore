@@ -186,11 +186,23 @@ final class PostRunValidationService
         }
 
         $validationQueued = false;
+        $validationQueued = false;
         if (self::isEligibleForAutoValidation($runRec)) {
             $validationQueued = $this->runs->markValidationPending($recordId);
             if ($validationQueued && $allowOxidizedTrigger) {
                 $this->maybeTriggerPostChangeOxidizedBackup($runRec);
             }
+        }
+
+        if ($transitioned && in_array(strtolower($terminalStatus), ['error', 'failed'], true)) {
+            NotificationService::queueEvent('run_failed', [
+                'template' => (string) ($runRec['template_name'] ?? ('Template #'.(int) ($runRec['template_id'] ?? 0))),
+                'targets' => $this->extractRunTargetHostnames($runRec),
+                'actor' => (string) ($runRec['username'] ?? ''),
+                'status' => strtolower($terminalStatus),
+                'url' => ! empty($runRec['task_id']) ? '/plugin/semaphore#task-'.(int) $runRec['task_id'] : '/plugin/semaphore',
+                'detail' => "Run ended with status '{$terminalStatus}'.",
+            ]);
         }
 
         return [
@@ -342,6 +354,14 @@ final class PostRunValidationService
                             $this->locks->release($exp['device_ids'], (string) $exp['run_uuid']);
                         }
                         $this->runs->touchLastCheckedAt($expId, $nowStr);
+                        NotificationService::queueEvent('run_lost', [
+                            'template' => (string) ($exp['template_name'] ?? ('Template #'.(int) ($exp['template_id'] ?? 0))),
+                            'targets' => $this->extractRunTargetHostnames($exp),
+                            'actor' => 'scheduler',
+                            'status' => 'lost',
+                            'url' => '/plugin/semaphore#task-'.$expTaskId,
+                            'detail' => "Open run older than 24h returned 404 from Semaphore and was marked lost.",
+                        ]);
                     } else {
                         // Non-404 HTTP error (e.g. 5xx): change nothing this tick.
                         $summary['errors'][] = "Expired task #{$expTaskId}: {$e->getMessage()}";
@@ -458,6 +478,16 @@ final class PostRunValidationService
             $this->runs->saveValidation($recordId, $after, $diff);
             // Read-only Oxidized revision/diff check (never triggers backups here)
             $this->syncOxidizedPostChange($run, $devices, 'scheduler', false);
+            if (strtolower((string) ($diff['verdict'] ?? '')) === 'failed' || ($diff['outcome'] ?? '') === DeviceStateSnapshotService::OUTCOME_VALIDATION_FAILED) {
+                NotificationService::queueEvent('change_impact_failed', [
+                    'template' => (string) ($run['template_name'] ?? ('Template #'.(int) ($run['template_id'] ?? 0))),
+                    'targets' => $this->extractRunTargetHostnames($run),
+                    'actor' => 'scheduler',
+                    'status' => 'failed',
+                    'url' => ! empty($run['task_id']) ? '/plugin/semaphore#task-'.(int) $run['task_id'] : '/plugin/semaphore',
+                    'detail' => (string) ($diff['failureReason'] ?? 'Post-run LibreNMS validation failed.'),
+                ]);
+            }
 
             return 'validated';
         }
@@ -500,6 +530,14 @@ final class PostRunValidationService
                     }
                     $this->runs->saveValidation($recordId, $after, $diff);
                     $this->syncOxidizedPostChange($run, $devices, 'scheduler', false);
+                    NotificationService::queueEvent('change_impact_failed', [
+                        'template' => (string) ($run['template_name'] ?? ('Template #'.(int) ($run['template_id'] ?? 0))),
+                        'targets' => $newlyUnreachable,
+                        'actor' => 'scheduler',
+                        'status' => 'failed',
+                        'url' => ! empty($run['task_id']) ? '/plugin/semaphore#task-'.(int) $run['task_id'] : '/plugin/semaphore',
+                        'detail' => $diff['failureReason'],
+                    ]);
 
                     return 'validated';
                 }
@@ -561,6 +599,33 @@ final class PostRunValidationService
         return Device::query()
             ->whereIn('device_id', $deviceIds)
             ->get($cols);
+    }
+
+    /**
+     * Extract target hostnames safely from a run record (before_snapshot or limit).
+     *
+     * @param array<string,mixed> $runRec
+     * @return list<string>
+     */
+    private function extractRunTargetHostnames(array $runRec): array
+    {
+        $hosts = [];
+        $before = is_array($runRec['before_snapshot'] ?? null) ? $runRec['before_snapshot'] : [];
+        foreach ($before as $snap) {
+            if (is_array($snap) && ! empty($snap['hostname'])) {
+                $hosts[] = (string) $snap['hostname'];
+            }
+        }
+        if ($hosts === [] && ! empty($runRec['limit_hostnames']) && is_string($runRec['limit_hostnames'])) {
+            foreach (explode(',', $runRec['limit_hostnames']) as $h) {
+                $h = trim($h);
+                if ($h !== '') {
+                    $hosts[] = $h;
+                }
+            }
+        }
+
+        return array_values(array_unique($hosts));
     }
 
     /**

@@ -5,7 +5,7 @@
     $hasDbTok = !empty($hasDbToken);
     $isEmbedded = !empty($embedded);
 @endphp
-<div class="sem-settings-wrap" data-sem-settings-root data-sem-test-url="{{ route('semaphore.settings.test') }}" data-sem-csrf="{{ csrf_token() }}">
+<div class="sem-settings-wrap" data-sem-settings-root data-sem-test-url="{{ route('semaphore.settings.test') }}" data-sem-notif-test-url="{{ route('semaphore.settings.notifications.test') }}" data-sem-csrf="{{ csrf_token() }}">
 @include('semaphore::hooks.styles')
 
     <div class="sem-set-card">
@@ -59,6 +59,10 @@
                 <button type="button" role="tab" aria-selected="false" class="sem-settings-nav-btn" data-sem-settings-nav-btn="rbac">
                     <span>Roles &amp; access</span>
                     @if($waitApprCount > 0)<span class="sem-badge sem-badge-warn">{{ $waitApprCount }}</span>@endif
+                </button>
+                <button type="button" role="tab" aria-selected="false" class="sem-settings-nav-btn" data-sem-settings-nav-btn="notifications">
+                    <span>Notifications</span>
+                    @if(!empty($diag['notifications_webhook_configured']) || !empty($diag['notifications_email_configured']))<span class="sem-badge sem-badge-ok">On</span>@endif
                 </button>
                 <button type="button" role="tab" aria-selected="false" class="sem-settings-nav-btn" data-sem-settings-nav-btn="diagnostics">
                     <span>Diagnostics</span>
@@ -276,6 +280,76 @@
                     </div>
                 </div>
                 <div style="margin-top:10px"><button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-save"></i> Save settings</button></div>
+            </div>
+
+            <div class="sem-set-section" data-sem-settings-section="notifications" hidden>
+                <h4>Notifications</h4>
+                <div class="sem-set-sub" style="margin-bottom:10px">
+                    Events are queued into <code>semaphore_notifications</code> and delivered asynchronously by <code>semaphore:rollout-tick</code> (never inside a web request or blocking a run). Timeout: 5s, 3 retries with backoff.
+                </div>
+                @php
+                    $notifEvents = is_array($v['notifications_events'] ?? null) ? $v['notifications_events'] : [];
+                    $notifFormat = (string) old('notifications_format', $v['notifications_format'] ?? 'generic');
+                    $notifUrlSource = (string) ($notificationsWebhookUrlSource ?? 'not set');
+                    $notifUrlMasked = (string) ($notificationsWebhookUrlMasked ?? '');
+                    $hasDbNotifUrl = !empty($hasDbNotificationsWebhookUrl);
+                    $notifSecretSource = (string) ($notificationsSecretSource ?? 'not set');
+                    $hasDbNotifSec = !empty($hasDbNotificationsSecret);
+                    $allNotifEvents = \LibreNMS\Plugins\Semaphore\Services\NotificationService::EVENTS;
+                    $allNotifFormats = \LibreNMS\Plugins\Semaphore\Services\NotificationService::FORMATS;
+                @endphp
+                <div class="sem-set-grid">
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-notif-url" style="font-size:12px">Webhook URL (<code>SEMAPHORE_NOTIFICATIONS_WEBHOOK_URL</code>)</label>
+                        <input id="sem-set-notif-url" name="notifications_webhook_url" type="password" autocomplete="new-password" class="form-control input-sm" placeholder="Leave blank to keep existing webhook URL">
+                        <div class="sem-set-sub">
+                            Status: <strong>{{ $notifUrlSource !== 'not set' ? 'configured' : 'not set' }}</strong>@if($notifUrlSource !== 'not set') ({{ $notifUrlSource }}@if($notifUrlMasked !== '') · <code>{{ $notifUrlMasked }}</code>@endif)@endif — HTTPS required unless <em>Allow plain HTTP</em> is enabled.
+                            @if($hasDbNotifUrl)
+                                <label style="margin-left:8px;font-weight:400"><input type="checkbox" name="clear_notifications_webhook_url" value="1"> Clear saved URL</label>
+                            @endif
+                        </div>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-notif-secret" style="font-size:12px">HMAC Signing Secret (<code>SEMAPHORE_NOTIFICATIONS_WEBHOOK_SECRET</code>)</label>
+                        <input id="sem-set-notif-secret" name="notifications_webhook_secret" type="password" autocomplete="new-password" class="form-control input-sm" placeholder="Leave blank to keep existing secret">
+                        <div class="sem-set-sub">
+                            Status: <strong>{{ $notifSecretSource }}</strong> (sent as <code>X-Semaphore-Signature: sha256=…</code>, never echoed back).
+                            @if($hasDbNotifSec)
+                                <label style="margin-left:8px;font-weight:400"><input type="checkbox" name="clear_notifications_secret" value="1"> Clear saved secret</label>
+                            @endif
+                        </div>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-notif-format" style="font-size:12px">Payload Format Preset (<code>SEMAPHORE_NOTIFICATIONS_FORMAT</code>)</label>
+                        <select id="sem-set-notif-format" name="notifications_format" class="form-control input-sm">
+                            @foreach($allNotifFormats as $fmtKey => $fmtLabel)
+                                <option value="{{ $fmtKey }}" @selected($notifFormat === $fmtKey)>{{ $fmtLabel }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0">
+                        <label for="sem-set-notif-emails" style="font-size:12px">Email Recipients (<code>SEMAPHORE_NOTIFICATIONS_EMAIL_RECIPIENTS</code>)</label>
+                        <input id="sem-set-notif-emails" name="notifications_email_recipients" type="text" class="form-control input-sm" value="{{ old('notifications_email_recipients', $v['notifications_email_recipients'] ?? '') }}" placeholder="netops@example.net, oncall@example.net">
+                        <div class="sem-set-sub">Comma-separated; sent using LibreNMS mail settings.</div>
+                    </div>
+                </div>
+                <div style="margin-top:12px">
+                    <div style="font-size:12px;font-weight:600;margin-bottom:4px">Enabled Events (<code>SEMAPHORE_NOTIFICATIONS_EVENTS</code>)</div>
+                    <div class="sem-set-grid">
+                        @foreach($allNotifEvents as $evKey => $evLabel)
+                            <label class="sem-set-check">
+                                <input type="checkbox" name="notifications_events[]" value="{{ $evKey }}" @checked(in_array($evKey, $notifEvents, true))>
+                                {{ $evLabel }} (<code>{{ $evKey }}</code>)
+                            </label>
+                        @endforeach
+                    </div>
+                </div>
+                <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-save"></i> Save settings</button>
+                    <button type="button" class="btn btn-default btn-sm" data-sem-notif-test-btn><i class="fa fa-paper-plane"></i> Send test notification</button>
+                    <span class="sem-set-sub" data-sem-notif-test-out hidden></span>
+                </div>
+                <div class="sem-set-sub" style="margin-top:6px">Note: <em>Send test notification</em> is blocked while Read-Only Mode is active.</div>
             </div>
 
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px" data-sem-settings-section="safety" hidden>
@@ -562,6 +636,9 @@
                     'Last rollout-tick: '.$tickLabel,
                     'Reports service configured: '.(!empty($diag['reports_configured']) ? 'yes' : 'no'),
                     'ServiceNow configured: '.(!empty($diag['servicenow_configured']) ? 'yes' : 'no'),
+                    'Notifications webhook host: '.(!empty($diag['notifications_webhook_host']) ? (string) $diag['notifications_webhook_host'] : (!empty($diag['notifications_webhook_configured']) ? 'configured' : 'not set')),
+                    'Notifications HMAC secret: '.(!empty($diag['notifications_secret_configured']) ? 'configured' : 'not set'),
+                    'Notifications email: '.(!empty($diag['notifications_email_configured']) ? 'configured' : 'not set'),
                 ]);
             @endphp
             <div class="sem-diag-grid">
@@ -581,8 +658,56 @@
                     <div class="sem-diag-tile-label">Reports service</div>
                     <div class="sem-diag-tile-val">{{ !empty($diag['reports_configured']) ? 'Configured' : 'Off' }}</div>
                 </div>
+                <div class="sem-diag-tile">
+                    <div class="sem-diag-tile-label">Notifications webhook</div>
+                    <div class="sem-diag-tile-val">{{ !empty($diag['notifications_webhook_host']) ? (string) $diag['notifications_webhook_host'] : (!empty($diag['notifications_webhook_configured']) ? 'configured' : 'not set') }}</div>
+                </div>
+                <div class="sem-diag-tile">
+                    <div class="sem-diag-tile-label">Notifications HMAC</div>
+                    <div class="sem-diag-tile-val">{{ !empty($diag['notifications_secret_configured']) ? 'configured' : 'not set' }}</div>
+                </div>
             </div>
             <pre class="sem-diag-pre" data-sem-diag-text>{{ $diagText }}</pre>
+            @php
+                $notifDeliveries = is_array($notificationDeliveries ?? null) ? $notificationDeliveries : [];
+            @endphp
+            <div style="margin-top:12px">
+                <h5 style="margin:0 0 6px;font-size:12.5px;font-weight:650">Last 20 notification deliveries</h5>
+                @if($notifDeliveries === [])
+                    <div class="sem-set-sub">No notification deliveries recorded yet.</div>
+                @else
+                    <div class="sem-table-wrap">
+                        <table class="sem-table" style="font-size:11.5px">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Event</th>
+                                    <th>Channel</th>
+                                    <th>Status</th>
+                                    <th>Attempts</th>
+                                    <th>HTTP</th>
+                                    <th>Error</th>
+                                    <th>Sent / Created</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($notifDeliveries as $nd)
+                                    <tr>
+                                        <td><code>#{{ (int) ($nd['id'] ?? 0) }}</code></td>
+                                        <td><code>{{ (string) ($nd['event'] ?? '') }}</code></td>
+                                        <td>{{ (string) ($nd['channel'] ?? '') }}</td>
+                                        <td><span class="sem-badge {{ ($nd['status'] ?? '') === 'sent' ? 'sem-badge-ok' : (($nd['status'] ?? '') === 'failed' ? 'sem-badge-err' : 'sem-badge-warn') }}">{{ (string) ($nd['status'] ?? '') }}</span></td>
+                                        <td>{{ (int) ($nd['attempts'] ?? 0) }}/{{ (int) ($nd['max_attempts'] ?? 4) }}</td>
+                                        <td>{{ $nd['http_status'] !== null ? (int) $nd['http_status'] : '—' }}</td>
+                                        <td>{{ ($nd['last_error'] ?? '') !== '' ? (string) $nd['last_error'] : '—' }}</td>
+                                        <td class="text-nowrap">{{ ($nd['sent_at'] ?? '') !== '' ? (string) $nd['sent_at'] : (string) ($nd['created_at'] ?? '') }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            </div>
         </div>
 
             </div>
@@ -753,6 +878,38 @@
     });
     if (polCancel) {
         polCancel.addEventListener('click', resetPolicyForm);
+    }
+
+    const notifTestBtn = root.querySelector('[data-sem-notif-test-btn]');
+    const notifTestOut = root.querySelector('[data-sem-notif-test-out]');
+    const notifTestUrl = root.dataset.semNotifTestUrl || '';
+    if (notifTestBtn && notifTestUrl) {
+        notifTestBtn.addEventListener('click', async () => {
+            notifTestBtn.disabled = true;
+            if (notifTestOut) {
+                notifTestOut.hidden = false;
+                notifTestOut.textContent = 'Queuing test notification…';
+            }
+            try {
+                const res = await fetch(notifTestUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                });
+                const data = await res.json().catch(() => ({}));
+                if (notifTestOut) {
+                    notifTestOut.textContent = res.ok
+                        ? (data.message || 'Test notification queued.')
+                        : (data.error || ('Failed (HTTP ' + res.status + ').'));
+                }
+            } catch (err) {
+                if (notifTestOut) {
+                    notifTestOut.textContent = 'Request error: ' + String(err);
+                }
+            } finally {
+                notifTestBtn.disabled = false;
+            }
+        });
     }
 })();
 </script>
