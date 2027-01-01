@@ -17,6 +17,7 @@ use LibreNMS\Plugins\Semaphore\Services\FirmwareComplianceService;
 use LibreNMS\Plugins\Semaphore\Services\FirmwarePolicyStore;
 use LibreNMS\Plugins\Semaphore\Services\MaintenanceService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutStore;
+use LibreNMS\Plugins\Semaphore\Services\RunPresetStore;
 use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
@@ -275,6 +276,7 @@ final class SemaphoreGlobalController
                 )
                 : 0,
             'currentUserId' => $userId,
+            'presets' => app(RunPresetStore::class)->listVisible($userId, $activeProjectId > 0 ? $activeProjectId : null, null, 12),
             'warnings' => $warnings,
             'lockHealth' => app(DeviceLockService::class)->health(),
             'error' => $error,

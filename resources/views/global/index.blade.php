@@ -512,9 +512,24 @@
             </div>
             <div class="sem-attention-card" data-sem-quick-run>
                 <h4>Quick run</h4>
-                <div class="sem-empty" style="padding:12px">
-                    <div class="sem-sub">Saved run presets will appear here once configured.</div>
-                </div>
+                @php $quickPresets = is_array($presets ?? null) ? $presets : []; @endphp
+                @if(count($quickPresets) === 0)
+                    <div class="sem-empty" style="padding:12px">
+                        <div class="sem-sub">No saved run presets yet.</div>
+                    </div>
+                @else
+                    <ul class="sem-attention-list">
+                        @foreach($quickPresets as $pr)
+                            <li class="sem-attention-item">
+                                <span>
+                                    <strong>{{ $pr['name'] }}</strong>
+                                    <small>{{ !empty($pr['is_shared']) ? 'Shared' : 'Personal' }} · {{ count($pr['device_ids'] ?? []) > 0 ? count($pr['device_ids']).' device(s)' : ($pr['target_mode'] ?? 'adhoc') }}</small>
+                                </span>
+                                <a href="{{ route('semaphore.templates.show', ['template' => (int) $pr['template_id'], 'project' => (int) ($activeProjectId ?? 0)]) }}" class="btn btn-default btn-xs">Open</a>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
             </div>
         </aside>
         </div>
