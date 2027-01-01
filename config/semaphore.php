@@ -32,6 +32,8 @@ return [
     'reports_api_port' => (int) env('SEMAPHORE_REPORTS_PORT', 8767),
     'reports_api_timeout_seconds' => (int) env('SEMAPHORE_REPORTS_TIMEOUT_SECONDS', 10),
     'reports_api_max_bytes' => (int) env('SEMAPHORE_REPORTS_MAX_BYTES', 5242880),
+    // Read-only playbook viewer backed by the runner reports service (GET /playbooks/tree & /playbooks/file).
+    'playbook_viewer' => (bool) env('SEMAPHORE_PLAYBOOK_VIEWER', false),
     // Optional direct link to Semaphore UI in task rows (requires browser reachability).
     'show_direct_link' => (bool) env('SEMAPHORE_SHOW_LINK', true),
     // Opt-in Sanctum-authenticated dynamic Ansible inventory endpoint (/plugin/semaphore/inventory).

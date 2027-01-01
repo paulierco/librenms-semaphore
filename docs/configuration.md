@@ -184,6 +184,7 @@ Shows per-switch report and log files in the console. This needs a separate read
 | `SEMAPHORE_REPORTS_PORT` | `8767` | | Port used when the URL is derived. |
 | `SEMAPHORE_REPORTS_TIMEOUT_SECONDS` | `10` | | Timeout (2–30). |
 | `SEMAPHORE_REPORTS_MAX_BYTES` | `5242880` | | Largest file the plugin will fetch (64 KiB – 25 MiB). |
+| `SEMAPHORE_PLAYBOOK_VIEWER` | `false` | | Enable the read-only Playbook viewer tab on template detail pages (uses the reports service's `/playbooks/tree` and `/playbooks/file` endpoints; enforces extension allowlist, secret deny-list, `$ANSIBLE_VAULT;` blocking, and 256 KB size cap). |
 
 The service must serve files named per device hostname, in one folder: `<host>.txt` (summary report), `<host>_upgrade_progress.log`, `<host>_aos6_upgrade_progress.log`, `<host>_aos6_transcript.log`, and `.pre_<host>.json` or `.pre_aos6_<host>.json` (pre-change baseline). Only these names are fetched; report text is redacted before display.
 
