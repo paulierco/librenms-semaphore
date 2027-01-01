@@ -12,6 +12,7 @@ use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\ErrorSanitizer;
 use LibreNMS\Plugins\Semaphore\Services\PlaybookViewerService;
+use LibreNMS\Plugins\Semaphore\Services\RunPresetStore;
 use LibreNMS\Plugins\Semaphore\Services\SemaphorePolicy;
 use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
 use LibreNMS\Plugins\Semaphore\Services\TaskService;
@@ -75,6 +76,7 @@ final class SemaphorePlaybookController
             'successRate' => $successRate,
             'playbookEnabled' => $viewer->isEnabled(),
             'canRun' => Gate::allows('update', Device::class),
+            'presets' => app(RunPresetStore::class)->listVisible((int) ($user->user_id ?? 0), $proj, $template, 30),
         ]);
     }
 

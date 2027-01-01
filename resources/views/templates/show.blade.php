@@ -108,9 +108,34 @@
         </div>
 
         <div data-sem-tpl-pane="presets" hidden style="margin-top:12px">
-            <div class="sem-empty">
-                <div class="sem-sub">Saved run presets for this template will appear here once configured.</div>
-            </div>
+            @php $tplPresets = is_array($presets ?? null) ? $presets : []; @endphp
+            @if(count($tplPresets) === 0)
+                <div class="sem-empty">
+                    <div class="sem-sub">No saved run presets for this template yet. Presets always go through the normal Review step before executing.</div>
+                </div>
+            @else
+                <div class="table-responsive sem-table-wrap">
+                    <table class="sem-table">
+                        <thead><tr><th>Name</th><th>Scope</th><th>Targets</th><th>Options</th><th>By</th></tr></thead>
+                        <tbody>
+                            @foreach($tplPresets as $pr)
+                                <tr>
+                                    <td><strong>{{ $pr['name'] }}</strong></td>
+                                    <td><span class="sem-badge {{ !empty($pr['is_shared']) ? 'sem-badge-ok' : 'sem-badge-muted' }}">{{ !empty($pr['is_shared']) ? 'Shared' : 'Personal' }}</span></td>
+                                    <td>{{ count($pr['device_ids'] ?? []) > 0 ? count($pr['device_ids']).' device(s)' : ($pr['target_mode'] ?? 'adhoc') }}</td>
+                                    <td>
+                                        @if(!empty($pr['dry_run']))<code>dry-run</code> @endif
+                                        @if(!empty($pr['diff']))<code>diff</code> @endif
+                                        @if(($pr['git_branch'] ?? '') !== '')<code>branch={{ $pr['git_branch'] }}</code> @endif
+                                        @if((int) ($pr['maintenance_minutes'] ?? 0) > 0)<code>{{ (int) $pr['maintenance_minutes'] }}m maint</code>@endif
+                                    </td>
+                                    <td>{{ $pr['username'] ?? '' }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @endif
         </div>
     </div>
 </div>

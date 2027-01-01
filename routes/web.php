@@ -15,6 +15,7 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreInventoryController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreManageController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePlanController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePlaybookController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePresetController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphorePolicyController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreRolloutController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreReportController;
@@ -265,6 +266,15 @@ Route::middleware(['web', 'auth', EnsureNotReadOnly::class])->group(function ():
     Route::get('/plugin/semaphore/templates/{template}/playbook/file', [SemaphorePlaybookController::class, 'file'])
         ->whereNumber('template')
         ->name('semaphore.templates.playbook.file');
+
+    // Saved Run Presets (B2)
+    Route::get('/plugin/semaphore/presets', [SemaphorePresetController::class, 'index'])
+        ->name('semaphore.presets.index');
+    Route::post('/plugin/semaphore/presets', [SemaphorePresetController::class, 'store'])
+        ->name('semaphore.presets.store');
+    Route::delete('/plugin/semaphore/presets/{preset}', [SemaphorePresetController::class, 'destroy'])
+        ->whereNumber('preset')
+        ->name('semaphore.presets.destroy');
 
     Route::get('/plugin/semaphore/backup', [SemaphoreTaskController::class, 'projectBackup'])
         ->name('semaphore.backup');
