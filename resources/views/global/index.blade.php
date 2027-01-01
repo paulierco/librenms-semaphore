@@ -316,6 +316,7 @@
                 <input type="checkbox" data-sem-autoscroll checked> Auto-scroll
             </label>
         </div>
+        <div data-sem-poll-banner hidden style="margin-top:8px"></div>
         <div class="sem-console" data-sem-console role="log" aria-live="polite">Waiting for output…</div>
             <div class="sem-console-resize" data-sem-console-resize role="separator" aria-orientation="horizontal" aria-label="Resize console height" title="Drag to resize console height (double-click to reset)" tabindex="0"></div>
     </div>

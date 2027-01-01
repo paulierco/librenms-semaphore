@@ -61,6 +61,10 @@
 /* ---- Inline banners (running jobs) ------------------------------------ */
 .sem-banner { display:block; padding:8px 12px; border-radius:var(--sem-radius-sm); font-size:12px; margin-bottom:12px; border:1px solid transparent; }
 .sem-banner-run { background:var(--sem-accent-soft); color:var(--sem-info); border-color:rgba(47,127,193,.25); }
+.sem-banner-warn { background:rgba(194,122,18,.10); color:var(--sem-warn); border-color:rgba(194,122,18,.28); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.sem-banner-err { background:rgba(201,48,44,.09); color:var(--sem-err); border-color:rgba(201,48,44,.25); }
+.dark .sem-banner-warn { background:#42341e; color:#f6c478; border-color:rgba(240,179,90,.30); }
+.dark .sem-banner-err { background:#452325; color:#f98e8b; border-color:rgba(240,124,120,.30); }
 .sem-banner strong { font-weight:650; }
 .sem-banner .sem-dot { vertical-align:middle; margin:-2px 6px 0 0; }
 

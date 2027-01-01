@@ -19,6 +19,7 @@ final class SemaphoreAssetController
         'adhoc-table.js',
         'report-viewer.js',
         'change-impact.js',
+        'task-poller.js',
     ];
 
     public function script(string $file): Response
