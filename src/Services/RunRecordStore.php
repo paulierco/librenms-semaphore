@@ -302,7 +302,7 @@ class RunRecordStore
             })
             ->where('created_at', '<', trim($cutoffCreatedAt))
             ->orderByRaw('CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END ASC')
-            ->orderBy('created_at', 'desc')
+            ->orderBy('last_checked_at', 'asc')
             ->orderBy('id', 'asc')
             ->limit(max(1, min(50, $limit)))
             ->get();

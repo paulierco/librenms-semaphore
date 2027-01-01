@@ -39,6 +39,8 @@ final class EnsureNotReadOnly
         'semaphore.approvals.reject' => 'Rejecting pending approvals remains allowed; approving is blocked.',
         // Read-only pre-flight health check (uses POST for device list body, mutates nothing).
         'semaphore.preflight' => 'Read-only pre-flight readiness check.',
+        // Read-only dry-evaluate preview for the Review step (mutates nothing, takes no locks).
+        'semaphore.evaluate' => 'Read-only Review-step dry evaluation.',
         // Read-only rollout topology preview (uses POST for device list body, mutates nothing).
         'semaphore.rollouts.preview' => 'Read-only rollout wave simulation.',
         // Read-only ServiceNow ticket verification check (mutates nothing).
