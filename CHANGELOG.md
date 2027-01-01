@@ -7,7 +7,7 @@
 - **Cached plugin settings:** `SettingsService::loadRawDbSettings()` now caches raw DB overrides under `semaphore.settings` for 300s and clears the cache on `save()` and `resetToEnv()`.
 - **Batched list visibility checks:** Added `TaskAuthorizationService::visibleDeviceIdMap()` / `canViewFromVisibleMap()` and switched `changeReport`, `approvals.index`, `rollouts.index`, and `plans.index` away from per-row device permission queries (eliminating N+1 queries).
 - **Atomic firmware import:** Wrapped `SemaphoreFirmwareController::import()` in `DB::transaction()` so a failing row rolls back the entire import.
-- **Abandoned open runs marked `lost`:** `semaphore:rollout-tick` now marks open non-rollout runs older than 24 hours as terminal `lost`, releases their device locks, and logs once.
+- **Abandoned open runs marked `lost` (verified with Semaphore first):** Before marking an open run older than 24 hours as `lost`, `semaphore:rollout-tick` now queries Semaphore (`404` → `lost` + release locks; terminal → normal `finalizeTerminalRun()`; still `running`/`waiting` → leave run & locks untouched, log once; unreachable/error → change nothing this tick).
 - **Already-down devices in Change impact:** Devices that were already unreachable before a run time out as `inconclusive` (*Device was already unreachable before the change*) instead of `failed`.
 
 ### Resilient Live Console Polling (Finding A3)

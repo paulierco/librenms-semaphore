@@ -291,9 +291,10 @@ namespace LibreNMS\Plugins\Semaphore\Tests {
             self::assertSame(0, DB::table(FirmwarePolicyStore::TABLE)->count(), 'Transaction must roll back rows 1 and 2 when row 3 fails');
         }
 
-        public function testExpiredOpenRunIsMarkedLostAndReleasesLock(): void
+        public function testExpiredOpenRunChecksSemaphoreBeforeActingAllFourCases(): void
         {
             $now = time();
+            $createdOld = date('Y-m-d H:i:s', $now - (26 * 3600));
             DB::table('devices')->insert([
                 'device_id' => 50,
                 'hostname' => 'sw-lost-01',
@@ -322,27 +323,89 @@ namespace LibreNMS\Plugins\Semaphore\Tests {
                 }
             );
 
-            $runUuid = RunRecordStore::generateUuid();
-            self::assertTrue($locks->acquire([50], $runUuid, 1800)['acquired']);
-
             $runs = new RunRecordStore();
-            $rid = $runs->createPending(3, 7, 5, 'alice', [50], null, [
-                'run_uuid' => $runUuid,
-                'dry_run' => false,
-            ]);
-            self::assertNotNull($rid);
-            $runs->markSubmitted($rid, 5050);
-            DB::table(RunRecordStore::TABLE)->where('id', $rid)->update([
-                'created_at' => date('Y-m-d H:i:s', $now - (26 * 3600)),
-                'last_checked_at' => null,
-            ]);
+            $mkExpired = static function (int $taskId, int $devId, string $uuid) use ($runs, $createdOld): int {
+                $rid = $runs->createPending(3, 7, 5, 'alice', [$devId], null, [
+                    'run_uuid' => $uuid,
+                    'dry_run' => false,
+                ]);
+                self::assertNotNull($rid);
+                $runs->markSubmitted($rid, $taskId);
+                DB::table(RunRecordStore::TABLE)->where('id', $rid)->update([
+                    'created_at' => $createdOld,
+                    'last_checked_at' => null,
+                ]);
 
-            $svc = new PostRunValidationService($runs, $locks, new DeviceStateSnapshotService(), null);
+                return $rid;
+            };
+
+            $taskMap = [
+                5044 => ['__throw_404' => true],
+                5045 => ['id' => 5045, 'project_id' => 3, 'status' => 'success', 'end' => gmdate('Y-m-d\TH:i:s\Z', $now - 60)],
+                5046 => ['id' => 5046, 'project_id' => 3, 'status' => 'running'],
+                5047 => ['__throw_unreachable' => true],
+            ];
+            $fakeClient = new class($taskMap) extends SemaphoreClient {
+                /** @param array<int,array<string,mixed>> $map */
+                public function __construct(private array $map) {}
+
+                public function get(string $path): array
+                {
+                    if (preg_match('#^project/\d+/tasks/(\d+)$#', $path, $m)) {
+                        $tid = (int) $m[1];
+                        $entry = $this->map[$tid] ?? [];
+                        if (! empty($entry['__throw_404'])) {
+                            throw new \LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException('Task not found', 404);
+                        }
+                        if (! empty($entry['__throw_unreachable'])) {
+                            throw new \RuntimeException('Connection refused');
+                        }
+
+                        return $entry;
+                    }
+
+                    return [];
+                }
+            };
+            $svc = new PostRunValidationService($runs, $locks, new DeviceStateSnapshotService(), new TaskService($fakeClient));
+
+            // 1. 404 -> marked 'lost' and lock released
+            $u1 = RunRecordStore::generateUuid();
+            self::assertTrue($locks->acquire([50], $u1, 1800)['acquired']);
+            $mkExpired(5044, 50, $u1);
             $svc->tick($now);
+            self::assertSame('lost', $runs->findByTask(3, 5044)['status']);
+            self::assertArrayNotHasKey(50, $lockMap, '404 must release lock');
 
-            $row = $runs->findByTask(3, 5050);
-            self::assertSame('lost', $row['status']);
-            self::assertArrayNotHasKey(50, $lockMap, 'Device lock must be released when expired run is marked lost');
+            // 2. Finished (success) -> normal terminal handling + lock released
+            $u2 = RunRecordStore::generateUuid();
+            self::assertTrue($locks->acquire([50], $u2, 1800)['acquired']);
+            $mkExpired(5045, 50, $u2);
+            $svc->tick($now);
+            self::assertSame('success', $runs->findByTask(3, 5045)['status']);
+            self::assertArrayNotHasKey(50, $lockMap, 'Finished task must release lock');
+
+            // 3. Still running/waiting -> run and lock untouched, logged once
+            $u3 = RunRecordStore::generateUuid();
+            self::assertTrue($locks->acquire([50], $u3, 1800)['acquired']);
+            $mkExpired(5046, 50, $u3);
+            $svc->tick($now);
+            self::assertSame('submitted', $runs->findByTask(3, 5046)['status']);
+            self::assertSame($u3, $lockMap[50] ?? null, 'Still-running task must keep its lock');
+            self::assertNotNull($runs->findByTask(3, 5046)['last_checked_at'], 'Must stamp last_checked_at so it logs once');
+
+            // Release lock manually for case 4
+            $locks->release([50], $u3);
+
+            // 4. Semaphore unreachable -> change nothing this tick
+            $u4 = RunRecordStore::generateUuid();
+            self::assertTrue($locks->acquire([50], $u4, 1800)['acquired']);
+            $mkExpired(5047, 50, $u4);
+            $res4 = $svc->tick($now);
+            self::assertSame('submitted', $runs->findByTask(3, 5047)['status']);
+            self::assertSame($u4, $lockMap[50] ?? null, 'Unreachable Semaphore must NOT release lock');
+            self::assertNull($runs->findByTask(3, 5047)['last_checked_at'], 'Unreachable Semaphore must leave last_checked_at untouched');
+            self::assertNotEmpty($res4['errors']);
         }
 
         public function testAlreadyUnreachableBeforeChangeTimesOutAsInconclusiveNotFailed(): void
