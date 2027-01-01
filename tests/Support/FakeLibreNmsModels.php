@@ -48,3 +48,24 @@ if (! class_exists(Device::class)) {
         }
     }
 }
+
+if (! class_exists(Plugin::class)) {
+    /**
+     * Minimal LibreNMS Plugin Eloquent model double for SQLite tests.
+     *
+     * @property int $plugin_id
+     * @property string $plugin_name
+     * @property int $plugin_active
+     * @property array<string,mixed>|null $settings
+     */
+    class Plugin extends Model
+    {
+        protected $table = 'plugins';
+        protected $primaryKey = 'plugin_id';
+        public $timestamps = false;
+        protected $guarded = [];
+        protected $casts = [
+            'settings' => 'array',
+        ];
+    }
+}

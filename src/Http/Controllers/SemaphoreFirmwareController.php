@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
@@ -65,11 +66,15 @@ final class SemaphoreFirmwareController
         try {
             $raw = is_string($request->input('catalog')) ? $request->input('catalog') : '';
             $entries = FirmwareComplianceService::parseOfflineImport($raw);
-            $count = 0;
-            foreach ($entries as $entry) {
-                $store->upsert($entry);
-                $count++;
-            }
+            $count = DB::transaction(static function () use ($entries, $store): int {
+                $imported = 0;
+                foreach ($entries as $entry) {
+                    $store->upsert($entry);
+                    $imported++;
+                }
+
+                return $imported;
+            });
             $actor = (string) ($request->user()?->username ?: 'admin');
             AuditLogger::recordResourceChange($actor, "imported {$count} offline firmware policies", 'firmware_catalog', $count);
 

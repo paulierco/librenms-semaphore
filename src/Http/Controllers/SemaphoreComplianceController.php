@@ -377,10 +377,23 @@ final class SemaphoreComplianceController
         $rows = [];
         try {
             if (Schema::hasTable(RunRecordStore::TABLE)) {
-                foreach (DB::table(RunRecordStore::TABLE)->orderByDesc('id')->limit($limit)->get() as $r) {
+                $rawRows = DB::table(RunRecordStore::TABLE)->orderByDesc('id')->limit($limit)->get();
+                $allDevIds = [];
+                $decodedByIdx = [];
+                foreach ($rawRows as $idx => $r) {
                     $devIds = is_string($r->device_ids ?? null) ? (json_decode($r->device_ids, true) ?: []) : [];
+                    $cleanIds = is_array($devIds) ? array_values(array_map('intval', $devIds)) : [];
+                    $decodedByIdx[$idx] = $cleanIds;
+                    foreach ($cleanIds as $id) {
+                        $allDevIds[$id] = $id;
+                    }
+                }
+                $visibleMap = $user !== null ? $taskAuth->visibleDeviceIdMap($user, array_values($allDevIds)) : [];
+
+                foreach ($rawRows as $idx => $r) {
+                    $cleanIds = $decodedByIdx[$idx];
                     $ownerId = (int) ($r->user_id ?? 0);
-                    if ($user === null || ! $taskAuth->canViewDeviceIds($user, is_array($devIds) ? $devIds : [], $ownerId)) {
+                    if ($user === null || ! TaskAuthorizationService::canViewFromVisibleMap($user, $visibleMap, $cleanIds, $ownerId)) {
                         continue;
                     }
                     $rows[] = [
@@ -394,7 +407,7 @@ final class SemaphoreComplianceController
                         'approval_state' => (string) ($r->approval_state ?? ''),
                         'status' => (string) ($r->status ?? ''),
                         'validation_state' => (string) ($r->validation_state ?? ''),
-                        'device_count' => is_array($devIds) ? count($devIds) : 0,
+                        'device_count' => count($cleanIds),
                         'git_ref' => (string) ($r->git_ref ?? ''),
                     ];
                 }

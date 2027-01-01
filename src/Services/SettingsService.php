@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Semaphore\Services;
 
 use App\Models\Plugin;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
@@ -20,6 +21,9 @@ use RuntimeException;
  */
 final class SettingsService
 {
+    public const CACHE_KEY = 'semaphore.settings';
+    public const CACHE_TTL_SECONDS = 300;
+
     public const BOOL_KEYS = [
         'allow_http',
         'device_tab',
@@ -353,6 +357,7 @@ final class SettingsService
         $plugin->settings = $normalized;
         $plugin->save();
 
+        self::clearCache();
         self::hydrateConfig($normalized);
 
         return $normalized;
@@ -426,6 +431,18 @@ final class SettingsService
         if ($plugin !== null) {
             $plugin->settings = [];
             $plugin->save();
+        }
+        self::clearCache();
+    }
+
+    /** Clear the cached raw `plugins.settings` payload. */
+    public static function clearCache(): void
+    {
+        try {
+            if (class_exists(Cache::class)) {
+                Cache::forget(self::CACHE_KEY);
+            }
+        } catch (\Throwable) {
         }
     }
 
@@ -669,12 +686,22 @@ final class SettingsService
     public static function loadRawDbSettings(): array
     {
         try {
-            if (! class_exists(Plugin::class)) {
-                return [];
-            }
-            $settings = Plugin::query()->where('plugin_name', SemaphoreServiceProvider::NAME)->value('settings');
+            $loader = static function (): array {
+                if (! class_exists(Plugin::class)) {
+                    return [];
+                }
+                $settings = Plugin::query()->where('plugin_name', SemaphoreServiceProvider::NAME)->value('settings');
 
-            return is_array($settings) ? $settings : [];
+                return is_array($settings) ? $settings : [];
+            };
+
+            if (class_exists(Cache::class)) {
+                $cached = Cache::remember(self::CACHE_KEY, self::CACHE_TTL_SECONDS, $loader);
+
+                return is_array($cached) ? $cached : [];
+            }
+
+            return $loader();
         } catch (\Throwable) {
             return [];
         }

@@ -846,10 +846,6 @@ final class SemaphoreTaskController
                 $runRec['validation_result'] ?? null
             );
 
-            if ($runRec !== null && ! empty($data['terminal'])) {
-                $runs->saveDeviceResults((int) $runRec['id'], $structured);
-            }
-
             return response()->json([
                 'ok' => true,
                 'task_id' => $task,
@@ -860,6 +856,70 @@ final class SemaphoreTaskController
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
             return ErrorSanitizer::json($e, 'Failed to build structured task results.', 502, ['action' => 'results', 'task_id' => $task]);
+        }
+    }
+
+    /**
+     * Explicitly persist structured per-device JSON results via POST (Finding A5:
+     * keeps GET /tasks/{task}/results strictly side-effect free).
+     */
+    public function persistResults(
+        int $task,
+        Request $request,
+        TaskService $service,
+        TaskAuthorizationService $taskAuth,
+        RunRecordStore $runs,
+    ): JsonResponse {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        try {
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $data = $service->taskWithOutput($task, $proj, 0);
+            if (! $taskAuth->canViewTask($request->user(), $data['task'])) {
+                return response()->json(['ok' => false, 'error' => 'You are not authorized to persist results for this task.'], 403);
+            }
+
+            $runRec = $runs->findByTask($proj, $task);
+            if ($runRec === null) {
+                return response()->json(['ok' => false, 'error' => 'No run record found for this task.'], 404);
+            }
+
+            $knownDevices = [];
+            if ($runRec['device_ids'] !== []) {
+                foreach (Device::query()->whereIn('device_id', $runRec['device_ids'])->get(['device_id', 'hostname', 'ip']) as $d) {
+                    $knownDevices[] = [
+                        'device_id' => (int) $d->device_id,
+                        'hostname' => (string) $d->hostname,
+                        'target' => SemaphorePolicy::deviceTarget($d) ?? (string) $d->hostname,
+                    ];
+                }
+            }
+
+            $structured = StructuredResultService::buildFromTaskOutput(
+                (string) ($data['output'] ?? ''),
+                $knownDevices,
+                $runRec['before_snapshot'] ?? null,
+                $runRec['after_snapshot'] ?? null,
+                $runRec['validation_result'] ?? null
+            );
+
+            $persisted = false;
+            if (! empty($data['terminal'])) {
+                $runs->saveDeviceResults((int) $runRec['id'], $structured);
+                $persisted = true;
+            }
+
+            return response()->json([
+                'ok' => true,
+                'persisted' => $persisted,
+                'task_id' => $task,
+                'run_uuid' => $runRec['run_uuid'] ?? null,
+            ] + $structured);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to persist structured task results.', 502, ['action' => 'persistResults', 'task_id' => $task]);
         }
     }
 

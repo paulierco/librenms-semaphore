@@ -44,13 +44,21 @@ final class SemaphorePlanController
         $rawProj = $request->query('project');
         $proj = is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null;
         $user = $request->user();
+        $recent = $plans->recent($proj, 25);
+        $allDevIds = [];
+        foreach ($recent as $p) {
+            foreach (is_array($p['device_ids'] ?? null) ? $p['device_ids'] : [] as $id) {
+                $allDevIds[(int) $id] = (int) $id;
+            }
+        }
+        $visibleMap = $user !== null ? $taskAuth->visibleDeviceIdMap($user, array_values($allDevIds)) : [];
         $visible = array_values(array_filter(
-            $plans->recent($proj, 25),
-            static function (array $p) use ($taskAuth, $user): bool {
+            $recent,
+            static function (array $p) use ($visibleMap, $user): bool {
                 $ids = is_array($p['device_ids'] ?? null) ? $p['device_ids'] : [];
                 $owner = (int) ($p['user_id'] ?? 0);
 
-                return $user !== null && $taskAuth->canViewDeviceIds($user, $ids, $owner);
+                return $user !== null && TaskAuthorizationService::canViewFromVisibleMap($user, $visibleMap, $ids, $owner);
             }
         ));
 

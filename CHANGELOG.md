@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Performance & Data Integrity
+- **Read-only task results endpoint:** `GET /plugin/semaphore/tasks/{task}/results` no longer writes `device_results` on read; explicit persistence now uses `POST /plugin/semaphore/tasks/{task}/results/persist`.
+- **Cached plugin settings:** `SettingsService::loadRawDbSettings()` now caches raw DB overrides under `semaphore.settings` for 300s and clears the cache on `save()` and `resetToEnv()`.
+- **Batched list visibility checks:** Added `TaskAuthorizationService::visibleDeviceIdMap()` / `canViewFromVisibleMap()` and switched `changeReport`, `approvals.index`, `rollouts.index`, and `plans.index` away from per-row device permission queries (eliminating N+1 queries).
+- **Atomic firmware import:** Wrapped `SemaphoreFirmwareController::import()` in `DB::transaction()` so a failing row rolls back the entire import.
+- **Abandoned open runs marked `lost`:** `semaphore:rollout-tick` now marks open non-rollout runs older than 24 hours as terminal `lost`, releases their device locks, and logs once.
+- **Already-down devices in Change impact:** Devices that were already unreachable before a run time out as `inconclusive` (*Device was already unreachable before the change*) instead of `failed`.
+
 ### Resilient Live Console Polling (Finding A3)
 - Extracted console polling into `resources/js/task-poller.js` (served via `semaphore.asset`) with Node unit tests.
 - Added generation/`activeTaskId` guards after every `await` so stale responses from a previously opened task cannot overwrite the active console.

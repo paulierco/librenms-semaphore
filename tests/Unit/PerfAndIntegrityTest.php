@@ -1,0 +1,491 @@
+<?php
+
+declare(strict_types=1);
+
+namespace {
+    if (! function_exists('abort_unless')) {
+        function abort_unless(bool $boolean, int $code = 404, string $message = ''): void
+        {
+            if (! $boolean) {
+                throw new \RuntimeException("HTTP {$code}" . ($message !== '' ? ": {$message}" : ''));
+            }
+        }
+    }
+
+    if (! function_exists('redirect')) {
+        function redirect(): object
+        {
+            return new class {
+                public function back(): object
+                {
+                    return new class {
+                        public function with(string $key, mixed $value): \Illuminate\Http\RedirectResponse
+                        {
+                            return new \Illuminate\Http\RedirectResponse('/');
+                        }
+
+                        public function withInput(): self
+                        {
+                            return $this;
+                        }
+                    };
+                }
+            };
+        }
+    }
+}
+
+namespace LibreNMS\Plugins\Semaphore\Tests {
+
+    use App\Models\Device;
+    use App\Models\Plugin;
+    use Illuminate\Database\Schema\Blueprint;
+    use Illuminate\Http\Request;
+    use Illuminate\Support\Facades\Cache;
+    use Illuminate\Support\Facades\DB;
+    use Illuminate\Support\Facades\Facade;
+    use Illuminate\Support\Facades\Schema;
+    use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreComplianceController;
+    use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreFirmwareController;
+    use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
+    use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
+    use LibreNMS\Plugins\Semaphore\Services\DeviceLockService;
+    use LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService;
+    use LibreNMS\Plugins\Semaphore\Services\FirmwarePolicyStore;
+    use LibreNMS\Plugins\Semaphore\Services\PostRunValidationService;
+    use LibreNMS\Plugins\Semaphore\Services\RunRecordStore;
+    use LibreNMS\Plugins\Semaphore\Services\SemaphoreClient;
+    use LibreNMS\Plugins\Semaphore\Services\SettingsService;
+    use LibreNMS\Plugins\Semaphore\Services\TaskAuthorizationService;
+    use LibreNMS\Plugins\Semaphore\Services\TaskService;
+    use PHPUnit\Framework\TestCase;
+    use RuntimeException;
+
+    final class PerfAndIntegrityTest extends TestCase
+    {
+        protected function setUp(): void
+        {
+            parent::setUp();
+            $GLOBALS['__semaphore_test_config'] = [
+                'semaphore.url' => 'https://sem.example.test',
+                'semaphore.token' => 'test-token',
+                'semaphore.project_id' => '3',
+                'semaphore.allow_http' => false,
+                'semaphore.read_only_mode' => false,
+                'semaphore.auto_validation' => true,
+                'semaphore.validation_timeout_minutes' => 30,
+                'semaphore.oxidized_url' => '',
+                'semaphore.oxidized_auto_backup' => false,
+                'semaphore.lock_ttl_seconds' => 1800,
+                'semaphore.target_field' => 'hostname',
+            ];
+            SqliteTestHarness::bootAndMigrate();
+            $this->ensureSupportTables();
+            $this->installAuthorizeGate();
+        }
+
+        public function testGetResultsIsReadOnlyAndPostPersistResultsWritesDeviceResults(): void
+        {
+            DB::table('devices')->insert([
+                'device_id' => 10,
+                'hostname' => 'sw-res-01',
+                'ip' => inet_pton('10.2.0.10'),
+                'status' => 1,
+                'disabled' => 0,
+                'os' => 'aos7',
+                'version' => '8.10.93',
+            ]);
+
+            $runs = new RunRecordStore();
+            $recordId = $runs->createPending(3, 7, 5, 'alice', [10], null, ['dry_run' => false]);
+            self::assertNotNull($recordId);
+            $runs->markSubmitted($recordId, 9001);
+            $runs->markTerminalStatus($recordId, 'success', gmdate('Y-m-d H:i:s'));
+
+            $fakeClient = new class extends SemaphoreClient {
+                public function __construct() {}
+
+                public function get(string $path): array
+                {
+                    if ($path === 'project/3/tasks/9001') {
+                        return [
+                            'id' => 9001,
+                            'project_id' => 3,
+                            'template_id' => 7,
+                            'status' => 'success',
+                            'limit' => 'sw-res-01',
+                        ];
+                    }
+                    if ($path === 'project/3/tasks/9001/output') {
+                        return [
+                            ['task_id' => 9001, 'output' => "PLAY RECAP *****\nsw-res-01 : ok=2 changed=1 unreachable=0 failed=0\n"],
+                        ];
+                    }
+
+                    return [];
+                }
+            };
+
+            $taskService = new TaskService($fakeClient);
+            $taskAuth = new TaskAuthorizationService($runs);
+            $controller = new SemaphoreTaskController();
+
+            $user = (object) ['user_id' => 5, 'username' => 'alice', 'level' => 10];
+            $reqGet = Request::create('/plugin/semaphore/tasks/9001/results?project=3', 'GET');
+            $reqGet->setUserResolver(static fn () => $user);
+
+            // GET must NOT persist device_results
+            $getRes = $controller->results(9001, $reqGet, $taskService, $taskAuth, $runs);
+            self::assertSame(200, $getRes->getStatusCode());
+            self::assertNull(DB::table(RunRecordStore::TABLE)->where('id', $recordId)->value('device_results'));
+
+            // POST must persist device_results
+            $reqPost = Request::create('/plugin/semaphore/tasks/9001/results/persist?project=3', 'POST');
+            $reqPost->setUserResolver(static fn () => $user);
+            $postRes = $controller->persistResults(9001, $reqPost, $taskService, $taskAuth, $runs);
+            self::assertSame(200, $postRes->getStatusCode());
+            $postData = $postRes->getData(true);
+            self::assertTrue($postData['persisted']);
+
+            $stored = DB::table(RunRecordStore::TABLE)->where('id', $recordId)->value('device_results');
+            self::assertNotNull($stored);
+            $decoded = json_decode((string) $stored, true);
+            self::assertIsArray($decoded);
+            self::assertNotEmpty($decoded['devices'] ?? []);
+            self::assertSame('sw-res-01', $decoded['devices'][0]['hostname']);
+        }
+
+        public function testSettingsServiceCachesRawDbSettingsAndInvalidatesOnSaveAndReset(): void
+        {
+            Plugin::query()->insert([
+                'plugin_name' => SemaphoreServiceProvider::NAME,
+                'plugin_active' => 1,
+                'settings' => json_encode(['url' => 'https://cached-1.example.test', 'project_id' => '1']),
+            ]);
+
+            Cache::forget(SettingsService::CACHE_KEY);
+            DB::connection()->flushQueryLog();
+            DB::connection()->enableQueryLog();
+
+            $first = SettingsService::loadRawDbSettings();
+            self::assertSame('https://cached-1.example.test', $first['url']);
+            $queriesAfterFirst = count(DB::connection()->getQueryLog());
+            self::assertSame(1, $queriesAfterFirst);
+
+            // Second read must hit cache (0 additional DB queries)
+            $second = SettingsService::loadRawDbSettings();
+            self::assertSame('https://cached-1.example.test', $second['url']);
+            self::assertCount($queriesAfterFirst, DB::connection()->getQueryLog());
+
+            // save() must clear cache and return updated settings on next load
+            $svc = new SettingsService();
+            $svc->save(['url' => 'https://cached-2.example.test', 'project_id' => '2']);
+            self::assertNull(Cache::get(SettingsService::CACHE_KEY));
+            $afterSave = SettingsService::loadRawDbSettings();
+            self::assertSame('https://cached-2.example.test', $afterSave['url']);
+
+            // resetToEnv() must also clear cache
+            $svc->resetToEnv();
+            self::assertNull(Cache::get(SettingsService::CACHE_KEY));
+            $afterReset = SettingsService::loadRawDbSettings();
+            self::assertSame([], $afterReset);
+        }
+
+        public function testChangeReportUsesBoundedQueriesFor200Rows(): void
+        {
+            $devices = [];
+            for ($i = 1; $i <= 20; $i++) {
+                $devices[] = [
+                    'device_id' => $i,
+                    'hostname' => "sw-batch-{$i}",
+                    'ip' => inet_pton("10.3.0.{$i}"),
+                    'status' => 1,
+                    'disabled' => 0,
+                    'os' => 'aos7',
+                    'version' => '8.10.1',
+                ];
+            }
+            DB::table('devices')->insert($devices);
+
+            $now = gmdate('Y-m-d H:i:s');
+            $runs = [];
+            for ($r = 1; $r <= 200; $r++) {
+                $devId = (($r - 1) % 20) + 1;
+                $runs[] = [
+                    'run_uuid' => sprintf('run-%04d', $r),
+                    'project_id' => 3,
+                    'template_id' => 7,
+                    'task_id' => 2000 + $r,
+                    'user_id' => 5,
+                    'username' => 'alice',
+                    'device_ids' => json_encode([$devId]),
+                    'status' => 'success',
+                    'validation_state' => 'validation_successful',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+            DB::table(RunRecordStore::TABLE)->insert($runs);
+
+            // Scoped (non-admin) user who can only view even device IDs
+            $user = (object) ['user_id' => 5, 'username' => 'alice', 'level' => 5];
+            $gate = Facade::getFacadeApplication()->make('gate');
+            $gate->policy = static function (object $u, string $ability, mixed $subject): bool {
+                if ($ability === 'viewAny') {
+                    return true;
+                }
+                if ($ability === 'view' && $subject instanceof Device) {
+                    return ((int) $subject->device_id) % 2 === 0;
+                }
+
+                return false;
+            };
+
+            $req = Request::create('/plugin/semaphore/compliance/change-report?format=json&limit=200', 'GET');
+            $req->setUserResolver(static fn () => $user);
+
+            DB::connection()->flushQueryLog();
+            DB::connection()->enableQueryLog();
+
+            $controller = new SemaphoreComplianceController();
+            $res = $controller->changeReport($req, new TaskAuthorizationService(new RunRecordStore()));
+            $queryCount = count(DB::connection()->getQueryLog());
+
+            self::assertSame(200, $res->getStatusCode());
+            $payload = $res->getData(true);
+            self::assertSame(100, $payload['count'], 'Only the 100 runs targeting even device IDs should be visible');
+            self::assertLessThanOrEqual(5, $queryCount, "Expected bounded queries (<=5) for 200 rows, got {$queryCount}");
+        }
+
+        public function testFirmwareImportRollsBackEntireTransactionWhenRowThreeFails(): void
+        {
+            $catalog = json_encode([
+                ['os' => 'aos7', 'model_pattern' => 'OS6860', 'approved_version' => '8.10.1.R01'],
+                ['os' => 'aos7', 'model_pattern' => 'OS6900', 'approved_version' => '8.10.1.R01'],
+                ['os' => 'aos8', 'model_pattern' => 'OS6865', 'approved_version' => '8.10.2.R01'],
+            ], JSON_THROW_ON_ERROR);
+
+            $failingStore = new class extends FirmwarePolicyStore {
+                private int $calls = 0;
+
+                public function upsert(array $policy): array
+                {
+                    $this->calls++;
+                    if ($this->calls === 3) {
+                        throw new RuntimeException('Simulated DB constraint failure on row 3');
+                    }
+
+                    return parent::upsert($policy);
+                }
+            };
+
+            $req = Request::create('/plugin/semaphore/firmware/import', 'POST', ['catalog' => $catalog], [], [], [
+                'HTTP_ACCEPT' => 'application/json',
+            ]);
+            $req->setUserResolver(static fn () => (object) ['user_id' => 1, 'username' => 'admin', 'level' => 10]);
+
+            $controller = new SemaphoreFirmwareController();
+            $res = $controller->import($req, $failingStore);
+            self::assertSame(500, $res->getStatusCode());
+
+            self::assertSame(0, DB::table(FirmwarePolicyStore::TABLE)->count(), 'Transaction must roll back rows 1 and 2 when row 3 fails');
+        }
+
+        public function testExpiredOpenRunIsMarkedLostAndReleasesLock(): void
+        {
+            $now = time();
+            DB::table('devices')->insert([
+                'device_id' => 50,
+                'hostname' => 'sw-lost-01',
+                'ip' => inet_pton('10.4.0.50'),
+                'status' => 1,
+                'disabled' => 0,
+                'os' => 'aos7',
+                'version' => '8.10.1',
+                'last_polled' => date('Y-m-d H:i:s', $now - 300),
+            ]);
+
+            $lockMap = [];
+            $locks = new DeviceLockService(
+                static function (int $id, string $owner, int $ttl) use (&$lockMap): bool {
+                    if (isset($lockMap[$id])) {
+                        return false;
+                    }
+                    $lockMap[$id] = $owner;
+
+                    return true;
+                },
+                static function (int $id, string $owner) use (&$lockMap): void {
+                    if (($lockMap[$id] ?? null) === $owner) {
+                        unset($lockMap[$id]);
+                    }
+                }
+            );
+
+            $runUuid = RunRecordStore::generateUuid();
+            self::assertTrue($locks->acquire([50], $runUuid, 1800)['acquired']);
+
+            $runs = new RunRecordStore();
+            $rid = $runs->createPending(3, 7, 5, 'alice', [50], null, [
+                'run_uuid' => $runUuid,
+                'dry_run' => false,
+            ]);
+            self::assertNotNull($rid);
+            $runs->markSubmitted($rid, 5050);
+            DB::table(RunRecordStore::TABLE)->where('id', $rid)->update([
+                'created_at' => date('Y-m-d H:i:s', $now - (26 * 3600)),
+                'last_checked_at' => null,
+            ]);
+
+            $svc = new PostRunValidationService($runs, $locks, new DeviceStateSnapshotService(), null);
+            $svc->tick($now);
+
+            $row = $runs->findByTask(3, 5050);
+            self::assertSame('lost', $row['status']);
+            self::assertArrayNotHasKey(50, $lockMap, 'Device lock must be released when expired run is marked lost');
+        }
+
+        public function testAlreadyUnreachableBeforeChangeTimesOutAsInconclusiveNotFailed(): void
+        {
+            $finishedTs = time();
+            $staleTime = date('Y-m-d H:i:s', $finishedTs - 3600);
+
+            DB::table('devices')->insert([
+                'device_id' => 60,
+                'hostname' => 'sw-already-down',
+                'ip' => inet_pton('10.5.0.60'),
+                'status' => 0,
+                'disabled' => 0,
+                'os' => 'aos7',
+                'version' => '8.10.1',
+                'last_polled' => $staleTime,
+                'last_ping' => $staleTime,
+            ]);
+
+            $snapshots = new DeviceStateSnapshotService();
+            $before = $snapshots->captureForDevices(Device::query()->whereIn('device_id', [60])->get());
+            self::assertFalse($before[60]['snmp_reachable']);
+
+            $runs = new RunRecordStore();
+            $rid = $runs->createPending(3, 7, 5, 'alice', [60], null, ['dry_run' => false]);
+            $runs->saveBeforeSnapshot($rid, $before);
+            $runs->markSubmitted($rid, 6060);
+            $runs->markTerminalStatus($rid, 'success', date('Y-m-d H:i:s', $finishedTs));
+            $runs->markValidationPending($rid);
+
+            $lockMap = [];
+            $locks = new DeviceLockService(
+                static fn (int $id, string $owner, int $ttl): bool => true,
+                static function (int $id, string $owner): void {}
+            );
+            $svc = new PostRunValidationService($runs, $locks, $snapshots, null);
+
+            $res = $svc->tick($finishedTs + (30 * 60));
+            self::assertSame(1, $res['inconclusive']);
+            self::assertSame(0, $res['validated']);
+
+            $final = $runs->findByTask(3, 6060);
+            self::assertSame(DeviceStateSnapshotService::OUTCOME_VALIDATION_INCONCLUSIVE, $final['validation_state']);
+            self::assertSame('inconclusive', $final['validation_result']['verdict']);
+            self::assertStringContainsString('already unreachable before the change', (string) $final['validation_result']['inconclusiveReason']);
+            self::assertSame(['sw-already-down'], $final['validation_result']['alreadyUnreachableDevices']);
+        }
+
+        private function ensureSupportTables(): void
+        {
+            if (! Schema::hasTable('plugins')) {
+                Schema::create('plugins', static function (Blueprint $table): void {
+                    $table->increments('plugin_id');
+                    $table->string('plugin_name', 128)->unique();
+                    $table->integer('plugin_active')->default(1);
+                    $table->text('settings')->nullable();
+                });
+            }
+            if (! Schema::hasTable('ports')) {
+                Schema::create('ports', static function (Blueprint $table): void {
+                    $table->increments('port_id');
+                    $table->unsignedBigInteger('device_id');
+                    $table->string('ifName', 64)->nullable();
+                    $table->string('ifOperStatus', 16)->default('up');
+                    $table->string('ifAdminStatus', 16)->default('up');
+                    $table->tinyInteger('deleted')->default(0);
+                    $table->tinyInteger('ignore')->default(0);
+                    $table->tinyInteger('disabled')->default(0);
+                });
+            }
+            if (! Schema::hasTable('links')) {
+                Schema::create('links', static function (Blueprint $table): void {
+                    $table->increments('id');
+                    $table->unsignedBigInteger('local_device_id');
+                    $table->unsignedBigInteger('remote_device_id')->nullable();
+                });
+            }
+            if (! Schema::hasTable('alerts')) {
+                Schema::create('alerts', static function (Blueprint $table): void {
+                    $table->increments('id');
+                    $table->unsignedBigInteger('device_id');
+                    $table->integer('state')->default(0);
+                    $table->string('severity', 32)->default('warning');
+                });
+            }
+            if (! Schema::hasTable('sensors')) {
+                Schema::create('sensors', static function (Blueprint $table): void {
+                    $table->increments('sensor_id');
+                    $table->unsignedBigInteger('device_id');
+                    $table->string('sensor_class', 32)->default('state');
+                    $table->string('sensor_descr', 128)->default('');
+                    $table->float('sensor_current')->default(0);
+                    $table->tinyInteger('sensor_deleted')->default(0);
+                });
+            }
+        }
+
+        private function installAuthorizeGate(): void
+        {
+            $container = Facade::getFacadeApplication();
+            $gate = new class {
+                /** @var ?callable(object,string,mixed):bool */
+                public $policy = null;
+
+                public function authorize(string $ability, mixed $arguments = null): bool
+                {
+                    return true;
+                }
+
+                public function allows(string $ability, mixed $arguments = null): bool
+                {
+                    return true;
+                }
+
+                public function forUser(object $user): object
+                {
+                    $policy = $this->policy;
+
+                    return new class($user, $policy) {
+                        private object $user;
+                        /** @var ?callable(object,string,mixed):bool */
+                        private $policy;
+
+                        public function __construct(object $user, ?callable $policy)
+                        {
+                            $this->user = $user;
+                            $this->policy = $policy;
+                        }
+
+                        public function allows(string $ability, mixed $subject = null): bool
+                        {
+                            if ($this->policy !== null) {
+                                return (bool) ($this->policy)($this->user, $ability, $subject);
+                            }
+
+                            return true;
+                        }
+                    };
+                }
+            };
+            $container->instance(\Illuminate\Contracts\Auth\Access\Gate::class, $gate);
+            $container->instance('gate', $gate);
+            Facade::clearResolvedInstance('gate');
+        }
+    }
+}

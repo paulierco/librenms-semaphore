@@ -18,8 +18,16 @@ if (! function_exists('env')) {
 if (! function_exists('config')) {
     $GLOBALS['__semaphore_test_config'] = [];
 
-    function config(string $key, mixed $default = null): mixed
+    function config(string|array $key, mixed $default = null): mixed
     {
+        if (is_array($key)) {
+            foreach ($key as $k => $v) {
+                $GLOBALS['__semaphore_test_config'][(string) $k] = $v;
+            }
+
+            return null;
+        }
+
         return $GLOBALS['__semaphore_test_config'][$key] ?? $default;
     }
 }
