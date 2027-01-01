@@ -19,6 +19,7 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreRolloutController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreReportController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreSettingsController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
+use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTimelineController;
 use LibreNMS\Plugins\Semaphore\Http\Middleware\EnsureNotReadOnly;
 
 Route::middleware(['web', 'auth', EnsureNotReadOnly::class])->group(function (): void {
@@ -57,6 +58,10 @@ Route::middleware(['web', 'auth', EnsureNotReadOnly::class])->group(function ():
     Route::post('/plugin/semaphore/device/{device}/rediscover', [SemaphoreTaskController::class, 'rediscover'])
         ->whereNumber('device')
         ->name('semaphore.device.rediscover');
+
+    Route::get('/plugin/semaphore/device/{device}/timeline', [SemaphoreTimelineController::class, 'show'])
+        ->whereNumber('device')
+        ->name('semaphore.device.timeline');
 
     Route::post('/plugin/semaphore/group/{group}/run', [SemaphoreTaskController::class, 'runGroup'])
         ->whereNumber('group')

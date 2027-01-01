@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Device Automation Timeline (Finding B4)
+- Added read-only `DeviceTimelineService` and `GET /plugin/semaphore/device/{device}/timeline` (`SemaphoreTimelineController`) aggregating runs (with Change impact status), maintenance windows, approvals, rollout waves, and active locks with type filtering (`?type=run|approval|rollout|maintenance|lock|all`). Reads existing tables only; no new migrations or writes.
+
 ### UI v2: Overview, Sectioned Settings & Accessibility (Findings C1, C3, C5)
 - **Global Overview (C1):** Added Semaphore version display in the connection pill, a responsive two-column layout (`.sem-overview-grid`) with a **Needs attention** card (change impact failures, approvals waiting for you, paused rollouts, `lost` runs) and a **Quick run** card placeholder for saved presets. Below `1500px` viewport width, **Needs attention** and **Quick run** move above the jobs table at full width so the table is not squeezed.
 - **Sectioned Settings (C3):** Split `settings-panel.blade.php` into left-navigation sections (**Connection**, **Safety & UI**, **Maintenance & inventory**, **Template policies**, **Roles & access**, **Diagnostics**) via `resources/js/settings-nav.js` with URL-hash sync, **Unsaved changes** badge + `beforeunload` warning, searchable Template policies table, LibreNMS user dropdown picker for RBAC roles, and a redacted **Diagnostics** panel with plain-HTTP-safe **Copy diagnostics** and scheduler heartbeat (`semaphore.last_rollout_tick_at`). The Settings nav approvals badge now reuses `ChangeApprovalService::waitingCountForApprover()` so it excludes self-requested, expired, already-voted, and ineligible requests.
