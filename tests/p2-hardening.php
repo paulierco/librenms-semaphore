@@ -68,13 +68,16 @@ $planCtrl = $read('src/Http/Controllers/SemaphorePlanController.php');
 $check(
     str_contains($planCtrl, "Gate::allows('configBackupView', \$dev)")
     && str_contains($planCtrl, 'SemaphorePolicy::redactSensitiveOutput($rawDiff)')
-    && str_contains($planCtrl, 'canViewDeviceIds'),
+    && (str_contains($planCtrl, 'canViewDeviceIds') || str_contains($planCtrl, 'visibleDeviceIdMap')),
     '#10 SemaphorePlanController enforces configBackupView, redaction, and device scoping'
 );
 
 foreach (['SemaphoreApprovalController.php', 'SemaphoreRolloutController.php', 'SemaphoreComplianceController.php'] as $ctrl) {
     $src = $read('src/Http/Controllers/' . $ctrl);
-    $check(str_contains($src, 'canViewDeviceIds'), "#10 {$ctrl} enforces device scoping");
+    $check(
+        str_contains($src, 'canViewDeviceIds') || str_contains($src, 'visibleDeviceIdMap'),
+        "#10 {$ctrl} enforces device scoping"
+    );
 }
 
 // #16: Ambiguous submission timeout handling

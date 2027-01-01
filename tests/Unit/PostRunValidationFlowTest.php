@@ -523,7 +523,7 @@ final class PostRunValidationFlowTest extends TestCase
                     $this->queriedIds[] = $tid;
                     $entry = $this->taskMap[$tid] ?? ['id' => $tid, 'project_id' => 3, 'status' => 'running'];
                     if (! empty($entry['__throw_404'])) {
-                        throw new SemaphoreHttpException(404, 'Task not found');
+                        throw new SemaphoreHttpException('Task not found', 404);
                     }
 
                     return $entry;
@@ -536,14 +536,15 @@ final class PostRunValidationFlowTest extends TestCase
         $svc = new PostRunValidationService($runs, $locks, $snapshots, new TaskService($fakeClient));
         $logger = Facade::getFacadeApplication()->make('log');
 
-        // Tick 1: checks runs 1101..1110 (NULL last_checked_at, oldest first), stamps last_checked_at even on 404 (1110),
-        // never polls expired 1001/1002, and logs 24h abandonment once for each expired run.
+        // Tick 1: checks expired runs 1001 & 1002 once with Semaphore (still running -> leave untouched & log once),
+        // then fills remaining API budget with unchecked open runs 1101..1108 (10 total calls).
         $t1 = $svc->tick($now);
         self::assertSame(10, $t1['apiCalls']);
         self::assertSame(0, $t1['reconciled']);
-        self::assertNotContains(1001, $queriedIds);
-        self::assertNotContains(1002, $queriedIds);
-        self::assertNotNull($runs->findByTask(3, 1110)['last_checked_at'], '404 task must still update last_checked_at so it moves to the back');
+        self::assertContains(1001, $queriedIds);
+        self::assertContains(1002, $queriedIds);
+        self::assertNotNull($runs->findByTask(3, 1001)['last_checked_at']);
+        self::assertNotNull($runs->findByTask(3, 1002)['last_checked_at']);
 
         $expiredWarningsAfterT1 = array_values(array_filter(
             $logger->warnings,
@@ -551,11 +552,14 @@ final class PostRunValidationFlowTest extends TestCase
         ));
         self::assertCount(2, $expiredWarningsAfterT1);
 
-        // Tick 2 (1 minute later): unchecked runs 1111 & 1112 MUST be picked first (no starvation behind 1101..1110),
-        // reconciled to terminal + validation_pending, and expired runs 1001/1002 MUST NOT log again.
+        // Tick 2 (1 minute later): expired runs 1001/1002 are NOT polled or logged again;
+        // remaining unchecked open runs 1109..1112 (including 404 task 1110) are picked first,
+        // reconciling 1111 & 1112 without starvation.
+        $queriedIds = [];
         $t2 = $svc->tick($now + 60);
         self::assertSame(10, $t2['apiCalls']);
         self::assertSame(2, $t2['reconciled']);
+        self::assertNotNull($runs->findByTask(3, 1110)['last_checked_at'], '404 task must still update last_checked_at so it moves to the back');
         self::assertSame('success', $runs->findByTask(3, 1111)['status']);
         self::assertSame(DeviceStateSnapshotService::OUTCOME_VALIDATION_PENDING, $runs->findByTask(3, 1111)['validation_state']);
         self::assertSame('success', $runs->findByTask(3, 1112)['status']);

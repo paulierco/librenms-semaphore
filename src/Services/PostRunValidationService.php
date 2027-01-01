@@ -32,6 +32,7 @@ final class PostRunValidationService
     public const MAX_RUNS_PER_TICK = 20;
     public const MAX_SEMAPHORE_API_CALLS_PER_TICK = 10;
     public const MAX_OPEN_RUN_AGE_SECONDS = 86400;
+    public const EXPIRED_RECHECK_INTERVAL_SECONDS = 3600;
 
     private static ?bool $hasLastPingColumn = null;
 
@@ -281,24 +282,79 @@ final class PostRunValidationService
         $readOnly = function_exists('config') && (bool) config('semaphore.read_only_mode', false);
         $processed = 0;
 
-        // Phase 1: Detect closed-browser non-dry-run runs that finished in Semaphore
+        // Expired (>24h) open runs: verify with Semaphore before taking any destructive action.
+        //   - 404 => mark terminal 'lost' and release locks
+        //   - terminal status => normal finalizeTerminalRun()
+        //   - still running/waiting => leave run and locks untouched (log once)
+        //   - unreachable / 5xx / error => change nothing this tick
         if ($this->tasks !== null) {
-            // Stop polling open runs older than 24h and log abandonment once per run.
             foreach ($this->runs->findExpiredOpenNonRolloutRuns($openCutoff, self::MAX_RUNS_PER_TICK) as $exp) {
+                if ($summary['apiCalls'] >= self::MAX_SEMAPHORE_API_CALLS_PER_TICK) {
+                    break;
+                }
                 $expId = (int) ($exp['id'] ?? 0);
                 $createdTs = ! empty($exp['created_at']) ? strtotime((string) $exp['created_at']) : false;
                 $lastCheckedTs = ! empty($exp['last_checked_at']) ? strtotime((string) $exp['last_checked_at']) : false;
                 $alreadyLogged = ($createdTs !== false && $lastCheckedTs !== false && ($lastCheckedTs - $createdTs) >= self::MAX_OPEN_RUN_AGE_SECONDS);
-                if (! $alreadyLogged) {
-                    Log::warning('Semaphore post-run tick: stopped polling open run older than 24h', [
-                        'run_id' => $expId,
-                        'task_id' => $exp['task_id'] ?? null,
-                        'project_id' => $exp['project_id'] ?? null,
-                        'created_at' => $exp['created_at'] ?? null,
-                    ]);
-                    $this->runs->touchLastCheckedAt($expId, $nowStr);
+                $recentlyChecked = ($lastCheckedTs !== false && ($now - $lastCheckedTs) < self::EXPIRED_RECHECK_INTERVAL_SECONDS);
+                // Re-check >24h open runs at most once per hour; NEVER permanently skip them
+                // (including legacy runs whose last_checked_at is already >24h after created_at).
+                if ($recentlyChecked) {
+                    continue;
+                }
+                $expTaskId = (int) ($exp['task_id'] ?? 0);
+                $expProjectId = (int) ($exp['project_id'] ?? 0);
+                if ($expTaskId <= 0 || $expProjectId <= 0) {
+                    continue;
+                }
+                $summary['apiCalls']++;
+                try {
+                    $meta = $this->tasks->taskMetadata($expTaskId, $expProjectId);
+                    $status = strtolower(trim((string) ($meta['status'] ?? 'running')));
+                    if (SemaphorePolicy::isTerminalStatus($status)) {
+                        $end = is_string($meta['end'] ?? null) ? $meta['end'] : null;
+                        $res = $this->finalizeTerminalRun($exp, $status, $end, $now, ! $readOnly);
+                        if ($res['transitioned']) {
+                            $summary['reconciled']++;
+                        }
+                        $this->runs->touchLastCheckedAt($expId, $nowStr);
+                    } else {
+                        if (! $alreadyLogged) {
+                            Log::warning('Semaphore post-run tick: open run older than 24h is still active in Semaphore; leaving run and locks untouched', [
+                                'run_id' => $expId,
+                                'task_id' => $expTaskId,
+                                'project_id' => $expProjectId,
+                                'status' => $status,
+                            ]);
+                        }
+                        $this->runs->touchLastCheckedAt($expId, $nowStr);
+                    }
+                } catch (\LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException $e) {
+                    if ($e->statusCode === 404) {
+                        Log::warning('Semaphore post-run tick: marking open run older than 24h as lost (Semaphore returned 404)', [
+                            'run_id' => $expId,
+                            'task_id' => $expTaskId,
+                            'project_id' => $expProjectId,
+                            'created_at' => $exp['created_at'] ?? null,
+                        ]);
+                        $this->runs->markTerminalStatus($expId, 'lost', $nowStr);
+                        if (! empty($exp['run_uuid']) && ! empty($exp['device_ids']) && is_array($exp['device_ids'])) {
+                            $this->locks->release($exp['device_ids'], (string) $exp['run_uuid']);
+                        }
+                        $this->runs->touchLastCheckedAt($expId, $nowStr);
+                    } else {
+                        // Non-404 HTTP error (e.g. 5xx): change nothing this tick.
+                        $summary['errors'][] = "Expired task #{$expTaskId}: {$e->getMessage()}";
+                    }
+                } catch (\Throwable $e) {
+                    // Semaphore unreachable / network error: change nothing this tick.
+                    $summary['errors'][] = "Expired task #{$expTaskId}: {$e->getMessage()}";
                 }
             }
+        }
+
+        // Phase 1: Detect closed-browser non-dry-run runs that finished in Semaphore
+        if ($this->tasks !== null) {
 
             $openRuns = $this->runs->findOpenNonRolloutRuns(self::MAX_SEMAPHORE_API_CALLS_PER_TICK, $openCutoff);
             foreach ($openRuns as $run) {
@@ -411,19 +467,55 @@ final class PostRunValidationService
             $diff = DeviceStateSnapshotService::compareSnapshots($before, $after, ['finishedAt' => $finishedTs]);
 
             if ($freshCheck['unreachableHostnames'] !== []) {
-                // One or more devices are still down (status=0 / missing) after timeout -> FAILED (unreachable after change)
-                $diff['outcome'] = DeviceStateSnapshotService::OUTCOME_VALIDATION_FAILED;
-                $diff['verdict'] = 'failed';
+                // Separate devices that were ALREADY down before the run (inconclusive) from
+                // devices that became unreachable during/after the change (failed).
+                $alreadyDownBefore = [];
+                $newlyUnreachable = [];
+                $beforeByHost = [];
+                foreach ($before as $bDevId => $bSnap) {
+                    if (is_array($bSnap)) {
+                        $bHost = trim((string) ($bSnap['hostname'] ?? '')) ?: "device-{$bDevId}";
+                        $beforeByHost[$bHost] = $bSnap;
+                    }
+                }
+                foreach ($freshCheck['unreachableHostnames'] as $hn) {
+                    if (isset($beforeByHost[$hn]) && empty($beforeByHost[$hn]['snmp_reachable'])) {
+                        $alreadyDownBefore[] = $hn;
+                    } else {
+                        $newlyUnreachable[] = $hn;
+                    }
+                }
+
+                if ($newlyUnreachable !== []) {
+                    $diff['outcome'] = DeviceStateSnapshotService::OUTCOME_VALIDATION_FAILED;
+                    $diff['verdict'] = 'failed';
+                    $diff['passed'] = false;
+                    $diff['failureReason'] = 'Unreachable after change: '.implode(', ', $newlyUnreachable);
+                    $diff['unreachableDevices'] = $newlyUnreachable;
+                    if ($alreadyDownBefore !== []) {
+                        $diff['alreadyUnreachableDevices'] = $alreadyDownBefore;
+                    }
+                    if ($freshCheck['staleHostnames'] !== []) {
+                        $diff['staleDevices'] = $freshCheck['staleHostnames'];
+                    }
+                    $this->runs->saveValidation($recordId, $after, $diff);
+                    $this->syncOxidizedPostChange($run, $devices, 'scheduler', false);
+
+                    return 'validated';
+                }
+
+                $diff['outcome'] = DeviceStateSnapshotService::OUTCOME_VALIDATION_INCONCLUSIVE;
+                $diff['verdict'] = 'inconclusive';
                 $diff['passed'] = false;
-                $diff['failureReason'] = 'Unreachable after change: '.implode(', ', $freshCheck['unreachableHostnames']);
-                $diff['unreachableDevices'] = $freshCheck['unreachableHostnames'];
+                $diff['inconclusiveReason'] = 'Device was already unreachable before the change: '.implode(', ', $alreadyDownBefore);
+                $diff['alreadyUnreachableDevices'] = $alreadyDownBefore;
                 if ($freshCheck['staleHostnames'] !== []) {
                     $diff['staleDevices'] = $freshCheck['staleHostnames'];
                 }
                 $this->runs->saveValidation($recordId, $after, $diff);
                 $this->syncOxidizedPostChange($run, $devices, 'scheduler', false);
 
-                return 'validated';
+                return 'inconclusive';
             }
 
             // All non-fresh devices are up (status=1) but have not been freshly polled -> inconclusive

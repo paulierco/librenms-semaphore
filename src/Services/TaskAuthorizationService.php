@@ -229,6 +229,62 @@ final class TaskAuthorizationService
         return $this->userAllowsAllDeviceIds($user, $ids, 'view');
     }
 
+    /**
+     * Resolve the set of device IDs visible to $user in one batched query (avoids N+1
+     * permission checks across list endpoints — Finding A6).
+     *
+     * Returns `null` for global admins and global-read users (meaning all devices are visible),
+     * or an associative map `[device_id => true]` for scoped users.
+     *
+     * @param list<int> $candidateDeviceIds
+     * @return ?array<int,true>
+     */
+    public function visibleDeviceIdMap(object $user, array $candidateDeviceIds): ?array
+    {
+        if ($this->isGlobalAdmin($user) || $this->hasGlobalRead($user)) {
+            return null;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $candidateDeviceIds), static fn (int $id): bool => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $visible = [];
+        foreach (Device::query()->whereIn('device_id', $ids)->get() as $dev) {
+            if (Gate::forUser($user)->allows('view', $dev)) {
+                $visible[(int) $dev->device_id] = true;
+            }
+        }
+
+        return $visible;
+    }
+
+    /**
+     * Check record visibility against a pre-resolved `visibleDeviceIdMap()`.
+     *
+     * @param ?array<int,true> $visibleMap Null means global admin / global read
+     * @param list<int> $deviceIds
+     */
+    public static function canViewFromVisibleMap(object $user, ?array $visibleMap, array $deviceIds, int $ownerUserId = 0): bool
+    {
+        if ($visibleMap === null) {
+            return true;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $deviceIds), static fn (int $id): bool => $id > 0)));
+        if ($ids === []) {
+            $uid = (int) ($user->user_id ?? 0);
+
+            return $uid > 0 && $ownerUserId > 0 && $uid === $ownerUserId;
+        }
+        foreach ($ids as $id) {
+            if (! isset($visibleMap[$id])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** @param list<int> $deviceIds */
     public function userAllowsAllDeviceIds(object $user, array $deviceIds, string $ability): bool
     {

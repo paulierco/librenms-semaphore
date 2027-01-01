@@ -99,8 +99,8 @@ Template **policies** (risk level, supported OS/models, maximum parallel hosts, 
 
 | Setting | Default | UI | Description |
 |---|---|:-:|---|
-| `SEMAPHORE_AUTO_VALIDATION` | `true` | | Automatically capture an after-state LibreNMS snapshot and compute the Change impact summary for every completed non-dry-run job via the LibreNMS scheduler (`semaphore:rollout-tick`). |
-| `SEMAPHORE_VALIDATION_TIMEOUT_MINUTES` | `30` | | Minutes to wait after a job finishes for every device to be polled again by LibreNMS (5–180). When time runs out, devices that are still down are marked **failed** (*unreachable after change*); devices that are up but not polled yet are marked **inconclusive**. |
+| `SEMAPHORE_AUTO_VALIDATION` | `true` | | Automatically capture an after-state LibreNMS snapshot and compute the Change impact summary for every completed non-dry-run job via the LibreNMS scheduler (`semaphore:rollout-tick`). Open runs still in `submitted`/`running` after 24 hours are marked terminal `lost` and their device locks are released. |
+| `SEMAPHORE_VALIDATION_TIMEOUT_MINUTES` | `30` | | Minutes to wait after a job finishes for every device to be polled again by LibreNMS (5–180). When time runs out, devices that became unreachable during the change are marked **failed** (*unreachable after change*); devices that were already unreachable before the change or stayed up without a fresh poll are marked **inconclusive**. |
 
 ## Approvals and change tickets
 

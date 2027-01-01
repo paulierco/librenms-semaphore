@@ -35,22 +35,30 @@ final class SemaphoreRolloutController
         $rawProj = $request->query('project');
         $proj = is_scalar($rawProj) && ctype_digit((string) $rawProj) ? (int) $rawProj : null;
         $user = $request->user();
-        $visible = array_values(array_filter(
-            $store->recentForProject($proj, 25),
-            static function (array $r) use ($taskAuth, $user): bool {
-                $ids = [];
-                foreach (is_array($r['waves'] ?? null) ? $r['waves'] : [] as $w) {
-                    if (is_array($w['device_ids'] ?? null)) {
-                        foreach ($w['device_ids'] as $id) {
-                            $ids[] = (int) $id;
-                        }
+        $recent = $store->recentForProject($proj, 25);
+        $allDevIds = [];
+        $waveIdsByRollout = [];
+        foreach ($recent as $idx => $r) {
+            $ids = [];
+            foreach (is_array($r['waves'] ?? null) ? $r['waves'] : [] as $w) {
+                if (is_array($w['device_ids'] ?? null)) {
+                    foreach ($w['device_ids'] as $id) {
+                        $iid = (int) $id;
+                        $ids[] = $iid;
+                        $allDevIds[$iid] = $iid;
                     }
                 }
-                $owner = (int) ($r['user_id'] ?? 0);
-
-                return $user !== null && $taskAuth->canViewDeviceIds($user, $ids, $owner);
             }
-        ));
+            $waveIdsByRollout[$idx] = $ids;
+        }
+        $visibleMap = $user !== null ? $taskAuth->visibleDeviceIdMap($user, array_values($allDevIds)) : [];
+        $visible = [];
+        foreach ($recent as $idx => $r) {
+            $owner = (int) ($r['user_id'] ?? 0);
+            if ($user !== null && TaskAuthorizationService::canViewFromVisibleMap($user, $visibleMap, $waveIdsByRollout[$idx], $owner)) {
+                $visible[] = $r;
+            }
+        }
 
         return response()->json(['ok' => true, 'rollouts' => $visible]);
     }

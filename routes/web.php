@@ -76,6 +76,10 @@ Route::middleware(['web', 'auth', EnsureNotReadOnly::class])->group(function ():
         ->whereNumber('task')
         ->name('semaphore.tasks.results');
 
+    Route::post('/plugin/semaphore/tasks/{task}/results/persist', [SemaphoreTaskController::class, 'persistResults'])
+        ->whereNumber('task')
+        ->name('semaphore.tasks.results.persist');
+
     Route::post('/plugin/semaphore/tasks/{task}/retry-failed', [SemaphoreTaskController::class, 'retryFailed'])
         ->whereNumber('task')
         ->name('semaphore.tasks.retry_failed');
