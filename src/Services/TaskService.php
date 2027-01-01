@@ -404,7 +404,7 @@ final class TaskService
         if ($returnedLimit === '' && $tid > 0) {
             try {
                 $fetched = $this->client->get("project/{$proj}/tasks/{$tid}");
-                $returnedLimit = trim((string) ($fetched['limit'] ?? ''));
+                $returnedLimit = self::extractTaskLimit($fetched);
             } catch (\Throwable) {
             }
         }
@@ -412,7 +412,7 @@ final class TaskService
             $stopOk = false;
             if ($tid > 0) {
                 try {
-                    $this->client->post("project/{$proj}/tasks/{$tid}/stop", []);
+                    $this->client->post("project/{$proj}/tasks/{$tid}/stop", ['force' => false]);
                     $stopOk = true;
                 } catch (\Throwable) {
                 }
@@ -551,7 +551,7 @@ final class TaskService
             throw new InvalidArgumentException('Invalid task ID.');
         }
         $proj = $this->resolveProjectId($projectId);
-        $this->client->post("project/{$proj}/tasks/{$taskId}/stop");
+        $this->client->post("project/{$proj}/tasks/{$taskId}/stop", ['force' => false]);
     }
 
     public function deleteTask(int $taskId, ?int $projectId = null): void
@@ -569,7 +569,7 @@ final class TaskService
             throw new InvalidArgumentException('Selected template is not allowed.');
         }
         $proj = $this->resolveProjectId($projectId);
-        $this->client->post("project/{$proj}/templates/{$templateId}/stop_all_tasks");
+        $this->client->post("project/{$proj}/templates/{$templateId}/stop_all_tasks", ['force' => false]);
     }
 
     /**
@@ -1060,7 +1060,7 @@ final class TaskService
             'template_id' => $templateId,
             'template_name' => $templateMap[$templateId] ?? (trim((string) ($raw['tpl_alias'] ?? '')) ?: "Template #{$templateId}"),
             'status' => $status,
-            'limit' => trim((string) ($raw['limit'] ?? '')),
+            'limit' => self::extractTaskLimit($raw),
             'dry_run' => ! empty($raw['dry_run']),
             'diff' => ! empty($raw['diff']),
             'debug' => ! empty($raw['debug']),
@@ -1075,5 +1075,37 @@ final class TaskService
             'durationSeconds' => $duration,
             'url' => $directUrl,
         ];
+    }
+
+    /**
+     * Extract task Ansible limit from top-level `limit` (v2.13) or `params.limit`
+     * string / string-array (v2.20+). Rejects non-string array entries.
+     *
+     * @param array<string,mixed> $raw
+     */
+    private static function extractTaskLimit(array $raw): string
+    {
+        $top = $raw['limit'] ?? null;
+        if (is_string($top) && trim($top) !== '') {
+            return trim($top);
+        }
+        $params = is_array($raw['params'] ?? null) ? $raw['params'] : [];
+        $paramLimit = $params['limit'] ?? null;
+        if (is_string($paramLimit) && trim($paramLimit) !== '') {
+            return trim($paramLimit);
+        }
+        if (is_array($paramLimit) && $paramLimit !== []) {
+            $parts = [];
+            foreach ($paramLimit as $item) {
+                if (! is_string($item) || trim($item) === '') {
+                    return '';
+                }
+                $parts[] = trim($item);
+            }
+
+            return implode(',', $parts);
+        }
+
+        return '';
     }
 }
