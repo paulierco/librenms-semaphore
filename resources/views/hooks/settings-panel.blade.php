@@ -25,6 +25,9 @@
         @if(session('semaphore_settings_ok'))
             <div class="alert alert-success" style="padding:8px 12px;font-size:12px">{{ session('semaphore_settings_ok') }}</div>
         @endif
+        @if(session('semaphore_settings_warn'))
+            <div class="alert alert-warning" style="padding:8px 12px;font-size:12px" data-sem-settings-warn>{{ session('semaphore_settings_warn') }}</div>
+        @endif
         @if(session('semaphore_settings_err'))
             <div class="alert alert-danger" style="padding:8px 12px;font-size:12px">{{ session('semaphore_settings_err') }}</div>
         @endif
