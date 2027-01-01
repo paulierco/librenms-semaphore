@@ -2,8 +2,19 @@
 
 ## Unreleased
 
+### Saved Run Presets (Finding B2)
+- Added migration `2027_01_01_000022_create_semaphore_run_presets_table.php` (with working `down()`), `RunPresetStore`, and `SemaphorePresetController` (`GET/POST /plugin/semaphore/presets`, `DELETE /plugin/semaphore/presets/{preset}`).
+- Supports personal presets and team-shared presets (requiring `plugin.admin` + `manage_project`).
+- Wired visible presets into the global **Quick run** card and template detail **Presets** tab (presets always go through the normal run flow & Review step; never bypass approvals or guards).
+
 ### Device Automation Timeline (Finding B4)
 - Added read-only `DeviceTimelineService` and `GET /plugin/semaphore/device/{device}/timeline` (`SemaphoreTimelineController`) aggregating runs (with Change impact status), maintenance windows, approvals, rollout waves, and active locks with type filtering (`?type=run|approval|rollout|maintenance|lock|all`). Reads existing tables only; no new migrations or writes.
+
+### Template Detail Page & Read-Only Playbook Viewer (Findings B1, C4)
+- **Playbook viewer (`SEMAPHORE_PLAYBOOK_VIEWER`, default `false`):** Added `PlaybookViewerService` extending the hardened runner Reports service contract (`GET /playbooks/tree?repo=<id>` and `GET /playbooks/file?repo=<id>&path=<relpath>`). Enforces path traversal blocking, extension allowlist (`.yml`, `.yaml`, `.j2`, `.cfg`, `.ini`, `.md`, `.txt`), secret deny-list (`*vault*`, `*.key`, `*.pem`, `id_*`, `.env`, `*secret*`), `$ANSIBLE_VAULT;` content blocking, 256 KB cap, and hint-only operation detection.
+- **Template detail page (`/plugin/semaphore/templates/{template}`):** Added `SemaphorePlaybookController` and `resources/views/templates/show.blade.php` with **Overview**, **Playbook**, **Run history**, and **Presets** tabs.
+- **Safe YAML highlighter (`resources/js/yaml-highlight.js`):** Pure DOM tokenizer with line numbers and zero `innerHTML`.
+- **Server contract docs:** Added `docs/reports-service-playbooks.md` specifying the authoritative server-side contract for `GET /playbooks/tree` and `GET /playbooks/file` (noting plugin checks are defence-in-depth only).
 
 ### UI v2: Overview, Sectioned Settings & Accessibility (Findings C1, C3, C5)
 - **Global Overview (C1):** Added Semaphore version display in the connection pill, a responsive two-column layout (`.sem-overview-grid`) with a **Needs attention** card (change impact failures, approvals waiting for you, paused rollouts, `lost` runs) and a **Quick run** card placeholder for saved presets. Below `1500px` viewport width, **Needs attention** and **Quick run** move above the jobs table at full width so the table is not squeezed.
