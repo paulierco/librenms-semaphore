@@ -22,6 +22,8 @@ final class SemaphoreAssetController
         'task-poller.js',
         'review-step.js',
         'approvals.js',
+        'ui-a11y.js',
+        'settings-nav.js',
     ];
 
     public function script(string $file): Response

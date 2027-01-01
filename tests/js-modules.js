@@ -633,5 +633,65 @@ assert.equal(
     }, 'dc1-access-sw07');
     assert.equal(confirmedPayload.confirm_text, 'dc1-access-sw07');
 
-    console.log('PASS all 8 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller, review-step, approvals)');
+    // 9. ui-a11y.js (plain-HTTP clipboard fallback + tablist keyboard nav)
+    const uiA11y = require(path.join(__dirname, '..', 'resources', 'js', 'ui-a11y.js'));
+    let execCopied = false;
+    const mockDoc = {
+        body: { appendChild: () => {}, removeChild: () => {} },
+        createElement: () => ({ value: '', style: {}, setAttribute: () => {}, select: () => {} }),
+        execCommand: (cmd) => { execCopied = cmd === 'copy'; return true; },
+    };
+    const copied = await uiA11y.copyText('diag-output', { navigator: {}, document: mockDoc });
+    assert.equal(copied, true);
+    assert.equal(execCopied, true);
+
+    const tabs = [0, 1, 2].map((i) => {
+        let focused = false;
+        let clicked = false;
+        return {
+            hidden: false,
+            disabled: false,
+            focus: () => { focused = true; },
+            click: () => { clicked = true; },
+            get focused() { return focused; },
+            get clicked() { return clicked; },
+        };
+    });
+    const tablistHandlers = {};
+    const mockTablist = {
+        addEventListener: (ev, fn) => { tablistHandlers[ev] = fn; },
+        querySelectorAll: () => tabs,
+    };
+    uiA11y.bindTablistKeyboard(mockTablist);
+    tablistHandlers.keydown({ key: 'ArrowRight', target: tabs[0], preventDefault: () => {} });
+    assert.equal(tabs[1].focused, true);
+    assert.equal(tabs[1].clicked, true);
+    tablistHandlers.keydown({ key: 'End', target: tabs[1], preventDefault: () => {} });
+    assert.equal(tabs[2].focused, true);
+
+    // 10. settings-nav.js (section activation + policy search)
+    const settingsNav = require(path.join(__dirname, '..', 'resources', 'js', 'settings-nav.js'));
+    const mkBtn = (id) => ({
+        dataset: { semSettingsNavBtn: id },
+        attrs: {},
+        classes: new Set(),
+        classList: { toggle(c, on) { if (on) this._s.add(c); else this._s.delete(c); }, _s: new Set() },
+        setAttribute(k, v) { this.attrs[k] = v; },
+    });
+    const navBtns = [mkBtn('connection'), mkBtn('policies'), mkBtn('diagnostics')];
+    const secs = ['connection', 'policies', 'diagnostics'].map((id) => ({ dataset: { semSettingsSection: id }, hidden: false }));
+    const active = settingsNav.activateSection(navBtns, secs, 'policies');
+    assert.equal(active, 'policies');
+    assert.equal(secs[0].hidden, true);
+    assert.equal(secs[1].hidden, false);
+    assert.equal(navBtns[1].attrs['aria-selected'], 'true');
+    const polRows = [
+        { dataset: { semPolicySearchText: '7 firmware aos8 os6860' }, textContent: '', hidden: false },
+        { dataset: { semPolicySearchText: '9 backup aos6 os6450' }, textContent: '', hidden: false },
+    ];
+    assert.equal(settingsNav.filterPolicyRows(polRows, 'aos8'), 1);
+    assert.equal(polRows[0].hidden, false);
+    assert.equal(polRows[1].hidden, true);
+
+    console.log('PASS all 10 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller, review-step, approvals, ui-a11y, settings-nav)');
 })().catch(err => { console.error(err); process.exitCode = 1; });

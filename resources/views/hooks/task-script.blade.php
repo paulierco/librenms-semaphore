@@ -5,12 +5,16 @@
 <script src="{{ route('semaphore.asset', ['file' => 'change-impact.js']) }}"></script>
 <script src="{{ route('semaphore.asset', ['file' => 'task-poller.js']) }}"></script>
 <script src="{{ route('semaphore.asset', ['file' => 'review-step.js']) }}"></script>
+<script src="{{ route('semaphore.asset', ['file' => 'ui-a11y.js']) }}"></script>
 <script>
 (function () {
     'use strict';
     const root = document.querySelector('[data-sem-root]');
     if (!root) return;
     const mods = (typeof window !== 'undefined' && window.SemaphoreModules) ? window.SemaphoreModules : {};
+    if (mods.uiA11y && typeof mods.uiA11y.initTablists === 'function') {
+        mods.uiA11y.initTablists(root);
+    }
 
     const csrf = root.dataset.semCsrf || '';
     const mode = root.dataset.semMode || 'device';

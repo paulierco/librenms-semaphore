@@ -86,7 +86,8 @@
                     <span class="sem-badge sem-badge-warn" style="padding:4px 10px;font-size:12px" title="SEMAPHORE_READ_ONLY_MODE is enabled — playbook triggers and mutations are blocked">⚠ Read-Only Mode</span>
                 @endif
                 @if($apiReachable)
-                    <span class="sem-pill-ok"><span class="sem-dot" aria-hidden="true"></span>Semaphore API reachable</span>
+                    @php $semVer = trim((string) ($projectInfo['system']['version'] ?? '')); @endphp
+                    <span class="sem-pill-ok"><span class="sem-dot" aria-hidden="true"></span>Semaphore API reachable{{ $semVer !== '' ? ' · '.$semVer : '' }}</span>
                 @else
                     <span class="sem-pill-err"><span class="sem-dot" aria-hidden="true"></span>Semaphore API unavailable</span>
                 @endif
@@ -402,11 +403,20 @@
             <input type="search" class="form-control input-sm" data-sem-history-search aria-label="Filter jobs" placeholder="Filter jobs…" style="width:200px">
         </div>
 
+        @php
+            $impactFailCount = count(array_filter($recentTasks ?? [], static fn ($t): bool => ($t['validation_badge']['key'] ?? '') === 'failed'));
+            $pausedRolloutsCount = count(array_filter($rollouts ?? [], static fn ($r): bool => in_array((string) ($r['status'] ?? ''), ['paused', 'pending'], true)));
+            $lostRunsCount = count(array_filter($recentTasks ?? [], static fn ($t): bool => strtolower((string) ($t['status'] ?? '')) === 'lost'));
+            $waitingAppr = (int) ($waitingApprovalsCount ?? 0);
+            $attentionTotal = $impactFailCount + $pausedRolloutsCount + $lostRunsCount + $waitingAppr;
+        @endphp
+        <div class="sem-overview-grid" data-sem-overview-grid>
+        <div class="sem-overview-main">
         <div data-sem-history-pane="all">
             @if(count($recentTasks) === 0)
                 <p class="text-muted" style="margin:10px 0 0">No recent tasks reported by Semaphore.</p>
             @else
-                <div class="table-responsive">
+                <div class="table-responsive sem-table-wrap">
                     <table class="sem-table">
                         <thead>
                             <tr>
@@ -462,6 +472,51 @@
                     </table>
                 </div>
             @endif
+        </div>
+        </div>
+        <aside class="sem-overview-side" aria-label="Needs attention and quick run">
+            <div class="sem-attention-card" data-sem-needs-attention>
+                <h4>Needs attention ({{ $attentionTotal }})</h4>
+                @if($attentionTotal === 0)
+                    <div class="sem-empty" style="padding:12px">
+                        <div class="sem-sub">All clear — no failures, paused rollouts, or pending approvals.</div>
+                    </div>
+                @else
+                    <ul class="sem-attention-list">
+                        @if($impactFailCount > 0)
+                            <li class="sem-attention-item">
+                                <span><strong>Change impact failed</strong><small>Post-run LibreNMS validation failed</small></span>
+                                <span class="sem-badge sem-badge-err">{{ $impactFailCount }}</span>
+                            </li>
+                        @endif
+                        @if($waitingAppr > 0)
+                            <li class="sem-attention-item">
+                                <span><strong>Approvals waiting</strong><small>Pending your review</small></span>
+                                <span class="sem-badge sem-badge-warn">{{ $waitingAppr }}</span>
+                            </li>
+                        @endif
+                        @if($pausedRolloutsCount > 0)
+                            <li class="sem-attention-item">
+                                <span><strong>Rollouts paused</strong><small>Awaiting operator action</small></span>
+                                <span class="sem-badge sem-badge-warn">{{ $pausedRolloutsCount }}</span>
+                            </li>
+                        @endif
+                        @if($lostRunsCount > 0)
+                            <li class="sem-attention-item">
+                                <span><strong>Lost runs</strong><small>Open &gt;24h, lock released</small></span>
+                                <span class="sem-badge sem-badge-err">{{ $lostRunsCount }}</span>
+                            </li>
+                        @endif
+                    </ul>
+                @endif
+            </div>
+            <div class="sem-attention-card" data-sem-quick-run>
+                <h4>Quick run</h4>
+                <div class="sem-empty" style="padding:12px">
+                    <div class="sem-sub">Saved run presets will appear here once configured.</div>
+                </div>
+            </div>
+        </aside>
         </div>
 
         @include('semaphore::hooks.rollouts-pane', ['rollouts' => $rollouts ?? [], 'groups' => $groups, 'templates' => $templates, 'canRun' => $canRun, 'activeProjectId' => $activeProjectId])
