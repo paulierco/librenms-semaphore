@@ -54,6 +54,8 @@
      data-sem-target-name="{{ $device->hostname }}"
      data-sem-run-url="{{ route('semaphore.device.run', ['device' => $device->device_id]) }}"
      data-sem-preflight-url="{{ route('semaphore.preflight') }}"
+     data-sem-evaluate-url="{{ route('semaphore.evaluate') }}"
+     data-sem-approvals-url="{{ route('semaphore.approvals.store') }}"
      data-sem-validate-url-template="{{ route('semaphore.tasks.validate', ['task' => 999999]) }}"
      data-sem-oxidized-diff-url-template="{{ route('semaphore.tasks.oxidized_diff', ['task' => 999999]) }}"
      data-sem-rediscover-url="{{ route('semaphore.device.rediscover', ['device' => $device->device_id]) }}"
@@ -338,6 +340,7 @@
                             <input type="text" name="confirm_text" class="form-control input-sm" data-sem-confirm-input placeholder="{{ $device->hostname }}" style="display:inline-block;width:220px;margin-left:8px">
                         </div>
                         <div class="sem-members-box" data-sem-preflight-panel hidden></div>
+                        <div data-sem-review-panel hidden></div>
                         <div class="alert alert-success" data-sem-form-notice hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                         <div class="alert alert-danger" data-sem-form-error hidden style="margin:10px 0 0;padding:8px 12px;font-size:12px"></div>
                     </form>

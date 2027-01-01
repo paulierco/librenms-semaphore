@@ -546,5 +546,92 @@ assert.equal(
     resolveInFlight();
     await secondPromise;
 
-    console.log('PASS all 6 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller)');
+    // 7. review-step.js
+    const reviewStep = require(path.join(__dirname, '..', 'resources', 'js', 'review-step.js'));
+    const summary = reviewStep.buildSummarySentence({
+        template_name: 'Upgrade Firmware',
+        target_devices: [{ device_id: 10, hostname: 'dc1-access-sw07' }],
+        survey: { target_ver: '8.10.107.R01', vlan_id: '230' },
+        survey_labels: { target_ver: 'Target version' },
+        maintenance_minutes: 60,
+        git_branch: 'main',
+    });
+    assert.match(summary, /Upgrade Firmware/);
+    assert.match(summary, /Target version: 8\.10\.107\.R01/);
+    assert.match(summary, /vlan_id=230/);
+    assert.match(summary, /1 switch \(dc1-access-sw07\)/);
+    assert.match(summary, /60-minute maintenance window/);
+    assert.match(summary, /branch main/);
+
+    // Render approval-required panel & ensure zero SCRIPT/IMG elements and reason validation
+    const revContainer = makeNode('DIV');
+    let requestedApproval = null;
+    reviewStep.renderReviewPanel(revContainer, {
+        template_name: 'Core Reboot',
+        approval_required: true,
+        required_approvals: 2,
+        ticket_required: true,
+        target_devices: [{ device_id: 1, hostname: '<script>evil</script>' }],
+        checks: [
+            { key: 'compatible', label: 'Compatible', status: 'ok', detail: 'Matches OS' },
+            { key: 'approval', label: 'Approval', status: 'warn', detail: 'Needs 2 approvers' },
+        ],
+    }, {
+        onRequestApproval: async (r) => { requestedApproval = r; },
+    }, doc);
+    const revNodes = walkNodes(revContainer);
+    assert.equal(revNodes.some(n => n.tagName === 'SCRIPT' || n.tagName === 'IMG'), false);
+    assert.match(revContainer.textContent, /Approval required \(2 approvers\)/);
+    const reqBtn = revNodes.find(n => n.getAttribute && n.getAttribute('data-sem-review-request-approval') === '1');
+    assert.ok(reqBtn, 'Expected Request approval button');
+    // Empty reason must fail validation
+    await reqBtn.handlers.click();
+    assert.equal(requestedApproval, null);
+    // Provide reason & ticket -> callback fires
+    const reasonEl = revNodes.find(n => n.id === 'sem-review-reason');
+    const ticketEl = revNodes.find(n => n.id === 'sem-review-ticket');
+    reasonEl.value = 'Planned patching';
+    ticketEl.value = 'CHG0012345';
+    await reqBtn.handlers.click();
+    assert.deepEqual(requestedApproval, { reason: 'Planned patching', change_ticket: 'CHG0012345' });
+
+    // 8. approvals.js
+    const approvalsMod = require(path.join(__dirname, '..', 'resources', 'js', 'approvals.js'));
+    const runPayload = approvalsMod.buildApprovedRunPayload({
+        id: 77,
+        project_id: 3,
+        template_id: 12,
+        change_ticket: 'CHG0012345',
+        payload: {
+            device_ids: [10, 20],
+            prepared_params: {
+                dry_run: false,
+                diff: true,
+                tags: 'ntp',
+                skip_tags: 'reboot',
+                git_branch: 'main',
+                survey: { vlan_id: '230' },
+                maintenance_minutes: 30,
+            },
+        },
+    });
+    assert.equal(runPayload.approval_id, 77);
+    assert.equal(runPayload.project_id, 3);
+    assert.equal(runPayload.template_id, 12);
+    assert.deepEqual(runPayload.device_ids, [10, 20]);
+    assert.equal(runPayload.diff, true);
+    assert.equal(runPayload.tags, 'ntp');
+    assert.equal(runPayload.skip_tags, 'reboot');
+    assert.equal(runPayload.git_branch, 'main');
+    assert.deepEqual(runPayload.survey, { vlan_id: '230' });
+    assert.equal(runPayload.maintenance_minutes, 30);
+    const confirmedPayload = approvalsMod.buildApprovedRunPayload({
+        id: 78,
+        project_id: 3,
+        template_id: 12,
+        payload: { device_ids: [10], prepared_params: { dry_run: false } },
+    }, 'dc1-access-sw07');
+    assert.equal(confirmedPayload.confirm_text, 'dc1-access-sw07');
+
+    console.log('PASS all 8 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller, review-step, approvals)');
 })().catch(err => { console.error(err); process.exitCode = 1; });

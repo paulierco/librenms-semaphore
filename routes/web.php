@@ -68,6 +68,9 @@ Route::middleware(['web', 'auth', EnsureNotReadOnly::class])->group(function ():
     Route::post('/plugin/semaphore/preflight', [SemaphoreTaskController::class, 'preflight'])
         ->name('semaphore.preflight');
 
+    Route::post('/plugin/semaphore/evaluate', [SemaphoreTaskController::class, 'evaluate'])
+        ->name('semaphore.evaluate');
+
     Route::post('/plugin/semaphore/tasks/{task}/validate', [SemaphoreTaskController::class, 'validateTask'])
         ->whereNumber('task')
         ->name('semaphore.tasks.validate');

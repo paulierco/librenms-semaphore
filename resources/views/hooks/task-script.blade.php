@@ -4,6 +4,7 @@
 <script src="{{ route('semaphore.asset', ['file' => 'report-viewer.js']) }}"></script>
 <script src="{{ route('semaphore.asset', ['file' => 'change-impact.js']) }}"></script>
 <script src="{{ route('semaphore.asset', ['file' => 'task-poller.js']) }}"></script>
+<script src="{{ route('semaphore.asset', ['file' => 'review-step.js']) }}"></script>
 <script>
 (function () {
     'use strict';
@@ -27,6 +28,9 @@
     const rediscoverUrl = root.dataset.semRediscoverUrl || '';
     const endMaintUrlTpl = root.dataset.semEndMaintUrlTemplate || '';
     const preflightUrl = root.dataset.semPreflightUrl || '';
+    const evaluateUrl = root.dataset.semEvaluateUrl || '';
+    const approvalsUrl = root.dataset.semApprovalsUrl || '';
+    const reviewPanel = root.querySelector('[data-sem-review-panel]');
     const validateUrlTpl = root.dataset.semValidateUrlTemplate || '';
     const oxidizedDiffUrlTpl = root.dataset.semOxidizedDiffUrlTemplate || '';
     const canRun = root.dataset.semCanRun === '1';
@@ -2110,8 +2114,100 @@
                 }
                 payload.selected_device_ids = picks;
             }
+            if (evaluateUrl && reviewPanel && mods.reviewStep) {
+                await openReviewStep(payload);
+                return;
+            }
             await triggerRun(payload);
         });
+    }
+
+    async function openReviewStep(payload) {
+        if (formError) { formError.hidden = true; formError.textContent = ''; }
+        if (formNotice) { formNotice.hidden = true; formNotice.textContent = ''; }
+        const evalReq = Object.assign({ project_id: projectId }, payload);
+        if (mode === 'device' && root.dataset.semDeviceId) {
+            evalReq.device_id = Number(root.dataset.semDeviceId);
+        } else if (mode === 'group' && targetMode !== 'adhoc' && groupSelect) {
+            evalReq.group_id = Number(groupSelect.value);
+        }
+        try {
+            const { res, data } = await semFetchJson(evaluateUrl, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify(evalReq)
+            });
+            if (!res.ok || !data.ok) {
+                if (formError) {
+                    formError.textContent = (data && data.error) || 'Failed to evaluate run readiness.';
+                    formError.hidden = false;
+                }
+                return;
+            }
+            if (submitBtn) submitBtn.hidden = true;
+            const handle = mods.reviewStep.renderReviewPanel(reviewPanel, data, {
+                onBack: function () {
+                    if (submitBtn) submitBtn.hidden = false;
+                },
+                onDryRun: async function () {
+                    const dryPayload = Object.assign({}, payload, { dry_run: true, maintenance_minutes: 0 });
+                    await openReviewStep(dryPayload);
+                },
+                onRun: async function (extra) {
+                    const finalPayload = Object.assign({}, payload, extra || {});
+                    reviewPanel.hidden = true;
+                    if (submitBtn) submitBtn.hidden = false;
+                    await triggerRun(finalPayload);
+                },
+                onRequestApproval: async function (req) {
+                    if (!approvalsUrl) {
+                        throw new Error('Approval request endpoint is unavailable.');
+                    }
+                    const deviceIds = Array.isArray(data.target_devices)
+                        ? data.target_devices.map(function (d) { return Number(d.device_id); }).filter(function (id) { return id > 0; })
+                        : [];
+                    const { res: aRes, data: aData } = await semFetchJson(approvalsUrl, {
+                        method: 'POST',
+                        headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                        body: JSON.stringify({
+                            project_id: projectId,
+                            template_id: Number(payload.template_id || 0),
+                            device_ids: deviceIds,
+                            dry_run: Boolean(payload.dry_run),
+                            diff: Boolean(payload.diff),
+                            tags: payload.tags || '',
+                            skip_tags: payload.skip_tags || '',
+                            git_branch: payload.git_branch || '',
+                            survey: payload.survey || {},
+                            maintenance_minutes: Number(payload.maintenance_minutes || 0),
+                            reason: req.reason || '',
+                            change_ticket: req.change_ticket || ''
+                        })
+                    });
+                    if (!aRes.ok || !aData.ok) {
+                        if (handle && typeof handle.showError === 'function') {
+                            handle.showError((aData && aData.error) || 'Failed to submit approval request.');
+                        }
+                        return;
+                    }
+                    reviewPanel.hidden = true;
+                    if (submitBtn) submitBtn.hidden = false;
+                    if (formNotice) {
+                        const aid = aData.approval && aData.approval.id ? '#' + aData.approval.id : '';
+                        formNotice.textContent = 'Change approval request ' + aid + ' submitted. Once approved, run it from the Approvals tab.';
+                        formNotice.hidden = false;
+                    }
+                }
+            });
+            if (typeof reviewPanel.scrollIntoView === 'function') {
+                reviewPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        } catch (e) {
+            if (formError) {
+                formError.textContent = (e && e.message) || 'Failed to evaluate run readiness.';
+                formError.hidden = false;
+            }
+        }
     }
 
     // Full Project & Template Management CRUD (v0.6.0 & v0.7.0).

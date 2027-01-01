@@ -74,7 +74,8 @@ final class SemaphoreTaskController
                 (string) $template['name'],
                 app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
             );
-            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            // Use the exact same dry-run bypass rule as PolicyGuard and ExecutionOrchestrator.
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
             $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
             $maintState = $maintenance->deviceMaintenanceState($device);
 
@@ -226,7 +227,8 @@ final class SemaphoreTaskController
                 (string) $template['name'],
                 app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
             );
-            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            // Use the exact same dry-run bypass rule as PolicyGuard and ExecutionOrchestrator.
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
             $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
             $decision = app(PolicyGuard::class)->evaluate(new PolicyContext(
                 templateId: $templateId,
@@ -368,7 +370,8 @@ final class SemaphoreTaskController
                 (string) $template['name'],
                 app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
             );
-            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            // Use the exact same dry-run bypass rule as PolicyGuard and ExecutionOrchestrator.
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
             $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
             $decision = app(PolicyGuard::class)->evaluate(new PolicyContext(
                 templateId: $templateId,
@@ -602,43 +605,14 @@ final class SemaphoreTaskController
         $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
         $includeSsh = (bool) $request->boolean('check_ssh', (bool) config('semaphore.preflight_ssh', false));
 
-        $deviceModels = [];
-        $deviceId = (int) $request->input('device_id', 0);
-        $groupId = (int) $request->input('group_id', 0);
-
-        if ($deviceId > 0) {
-            $dev = Device::findOrFail($deviceId);
-            Gate::authorize('update', $dev);
-            $deviceModels[] = $dev;
-        } elseif ($groupId > 0) {
-            $group = DeviceGroup::findOrFail($groupId);
-            abort_unless(DeviceGroup::query()->hasAccess($user)->where('id', $group->id)->exists(), 403);
-            try {
-                $parsedIds = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids'), false);
-            } catch (InvalidArgumentException $e) {
-                return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
-            }
-            $selectedFilter = $parsedIds !== null ? array_fill_keys($parsedIds, true) : null;
-            foreach ($group->devices()->get(['devices.device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']) as $dev) {
-                if (! Gate::forUser($user)->allows('update', $dev)) {
-                    continue;
-                }
-                if ($selectedFilter !== null && ! isset($selectedFilter[(int) $dev->device_id])) {
-                    continue;
-                }
-                $deviceModels[] = $dev;
-            }
-        } else {
-            try {
-                $ids = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids'), true) ?? [];
-            } catch (InvalidArgumentException $e) {
-                return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
-            }
-            foreach (Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']) as $dev) {
-                if (Gate::forUser($user)->allows('update', $dev)) {
-                    $deviceModels[] = $dev;
-                }
-            }
+        try {
+            $resolvedTargets = $this->resolveAuthorizedTargetModels(
+                $request,
+                ['devices.device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'version', 'last_polled']
+            );
+            $deviceModels = $resolvedTargets['devices'];
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         }
 
         if ($deviceModels === []) {
@@ -688,6 +662,299 @@ final class SemaphoreTaskController
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
             return ErrorSanitizer::json($e, 'Pre-flight check failed.', 502, ['action' => 'preflight']);
+        }
+    }
+
+    /**
+     * Dry-evaluate a proposed run for the Review step (Findings A2 & C2).
+     * Calls PolicyGuard, PreflightService, and read-only DeviceLockService::activeLocksFor()
+     * WITHOUT acquiring locks, creating maintenance windows, or executing Semaphore.
+     */
+    public function evaluate(
+        Request $request,
+        TaskService $service,
+        MaintenanceService $maintenance,
+        DeviceStateSnapshotService $snapshots,
+        DeviceLockService $locks,
+        TemplatePolicyStore $policyStore,
+    ): JsonResponse {
+        abort_unless(SemaphoreServiceProvider::isEnabled() && SemaphoreServiceProvider::isConfigured(), 404);
+        Gate::authorize('update', Device::class);
+
+        $user = $request->user();
+        $templateId = (int) $request->input('template_id', 0);
+        $dryRun = (bool) $request->boolean('dry_run', false);
+        $diff = (bool) $request->boolean('diff', false);
+        $gitBranch = is_string($request->input('git_branch')) ? trim($request->input('git_branch')) : '';
+        $tags = is_string($request->input('tags')) ? trim($request->input('tags')) : '';
+        $skipTags = is_string($request->input('skip_tags')) ? trim($request->input('skip_tags')) : '';
+        $confirmText = is_string($request->input('confirm_text')) ? trim($request->input('confirm_text')) : '';
+        $rawSurvey = is_array($request->input('survey')) ? $request->input('survey') : [];
+
+        try {
+            $resolvedTargets = $this->resolveAuthorizedTargetModels(
+                $request,
+                ['devices.device_id', 'hostname', 'ip', 'status', 'disabled', 'os', 'hardware', 'version', 'last_polled']
+            );
+            $deviceModels = $resolvedTargets['devices'];
+            $confirmExpected = $resolvedTargets['confirmExpected'];
+
+            if ($deviceModels === []) {
+                return response()->json(['ok' => false, 'error' => 'No authorized target devices found for review.'], 422);
+            }
+
+            $proj = $service->resolveProjectId($this->requestedProject($request));
+            $template = $this->findTemplate($service, $templateId, $proj);
+            $policy = TemplatePolicyService::resolveEffectivePolicy(
+                $templateId,
+                (string) $template['name'],
+                $policyStore->findForTemplate($proj, $templateId)
+            );
+            // Use the exact same dry-run bypass rule as PolicyGuard and ExecutionOrchestrator.
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
+            $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+            $survey = SemaphorePolicy::validateSurveyVars($template['surveyVars'] ?? [], $rawSurvey);
+
+            $guardDevices = [];
+            $preflightTargets = [];
+            $targetDevicesOut = [];
+            $deviceIds = [];
+            foreach ($deviceModels as $dm) {
+                $target = SemaphorePolicy::deviceTarget($dm);
+                if ($target === null) {
+                    continue;
+                }
+                $did = (int) $dm->device_id;
+                $deviceIds[] = $did;
+                $maintState = $maintenance->deviceMaintenanceState($dm);
+                $guardDevices[] = [
+                    'device_id' => $did,
+                    'hostname' => (string) $dm->hostname,
+                    'os' => (string) ($dm->os ?? ''),
+                    'hardware' => (string) ($dm->hardware ?? ''),
+                    'target' => $target,
+                    'maintenance_state' => $maintState,
+                ];
+                $preflightTargets[] = [
+                    'device_id' => $did,
+                    'hostname' => (string) $dm->hostname,
+                    'target' => $target,
+                    'ip' => SemaphorePolicy::deviceIp($dm),
+                    'maintenance_state' => $maintState,
+                ];
+                $targetDevicesOut[] = [
+                    'device_id' => $did,
+                    'hostname' => (string) $dm->hostname,
+                    'target' => $target,
+                    'os' => (string) ($dm->os ?? ''),
+                ];
+            }
+
+            if ($deviceIds === []) {
+                return response()->json(['ok' => false, 'error' => 'No devices have a valid Ansible target hostname or IP.'], 422);
+            }
+
+            // Evaluate PolicyGuard without confirmation text first so we can report compatibility/maintenance independently.
+            $guard = new PolicyGuard();
+            $compatDecision = $guard->evaluate(new PolicyContext(
+                templateId: $templateId,
+                templateName: (string) $template['name'],
+                policy: $policy,
+                devices: $guardDevices,
+                operation: PolicyContext::OP_RUN,
+                dryRun: $dryRun,
+                maintenanceMinutes: $maintMinutes,
+                confirmText: $confirmExpected, // bypass interactive confirm to inspect other guards separately
+                confirmExpected: $confirmExpected,
+                user: $user,
+                survey: $survey,
+            ));
+
+            $confirmRequired = ! empty($policy['requires_confirm']) && ! $dryRunBypass;
+            $approvalRequired = ! empty($policy['require_approval']) && ! $dryRunBypass;
+            $riskLevel = strtolower((string) ($policy['risk_level'] ?? 'medium'));
+            $rbacBlockedMsg = null;
+            if ((bool) config('semaphore.rbac_enabled', false)) {
+                $rbacService = new AutomationRbacService();
+                $roleRec = $rbacService->findForUser((int) ($user->user_id ?? 0));
+                if ($roleRec === null) {
+                    $rbacBlockedMsg = 'Granular RBAC is enabled and your user has no assigned automation role.';
+                } else {
+                    $action = AutomationRbacService::actionForRiskLevel($riskLevel);
+                    $evalRbac = AutomationRbacService::evaluate($roleRec['role'], $action, $roleRec['scope'], [
+                        'project_id' => $proj,
+                        'risk_level' => $riskLevel,
+                    ]);
+                    if ($evalRbac['decision'] === 'deny') {
+                        $rbacBlockedMsg = $evalRbac['reason'];
+                    } elseif ($evalRbac['decision'] === 'approval' && ! $dryRunBypass) {
+                        $approvalRequired = true;
+                    }
+                }
+            }
+            $requiredApprovals = max(1, (int) ($policy['required_approvals'] ?? ($riskLevel === 'critical' ? 2 : 1)));
+            $ticketRequired = (bool) config('semaphore.servicenow_require_ticket', false)
+                && in_array($riskLevel, ['high', 'critical'], true)
+                && ! $dryRunBypass;
+
+            // Pre-flight check (read-only)
+            $captured = $snapshots->captureForDevices($deviceModels);
+            $recent = $service->recentTasks([$template], 40, $proj);
+            $requiredChecks = PreflightService::requiredChecksForTemplate($templateId, ! empty($policy['requires_confirm']));
+            $pfReport = PreflightService::evaluate($preflightTargets, $captured, $recent, $requiredChecks, $maintMinutes, 10.0, (bool) config('semaphore.preflight_ssh', false));
+            $pfEnforce = (bool) config('semaphore.preflight_enforce', false);
+
+            // Device lock check (read-only)
+            $activeLocks = $locks->activeLocksFor($deviceIds);
+            $busyHosts = [];
+            foreach ($targetDevicesOut as $td) {
+                if (isset($activeLocks[$td['device_id']])) {
+                    $busyHosts[] = $td['hostname'];
+                }
+            }
+
+            $checks = [];
+            // 1. Compatible
+            $compatBlock = ! $compatDecision->allowed && str_starts_with($compatDecision->code, 'compat_');
+            $parallelBlock = ! $compatDecision->allowed && $compatDecision->code === 'max_parallel_exceeded';
+            $checks[] = [
+                'key' => 'compatible',
+                'label' => 'Compatible',
+                'status' => ($compatBlock || $parallelBlock) ? 'block' : 'ok',
+                'detail' => ($compatBlock || $parallelBlock)
+                    ? $compatDecision->message
+                    : 'Template matches OS/model and batch size policies.',
+            ];
+
+            // 2. Pre-flight
+            $pfBlocked = ! empty($pfReport['blockers']);
+            $pfWarn = ! empty($pfReport['warnings']);
+            $pfCount = is_array($pfReport['blockers'] ?? null) ? count($pfReport['blockers']) : 0;
+            $checks[] = [
+                'key' => 'preflight',
+                'label' => 'Pre-flight',
+                'status' => $pfBlocked ? ($pfEnforce ? 'block' : 'warn') : ($pfWarn ? 'warn' : 'ok'),
+                'detail' => $pfBlocked
+                    ? "{$pfCount} blocker(s) found".($pfEnforce ? ' (enforced)' : ' (warning only)')
+                    : ($pfWarn ? 'Warnings detected; no blockers.' : 'All readiness checks passed.'),
+            ];
+
+            // 3. Device free (no active lock)
+            $checks[] = [
+                'key' => 'lock',
+                'label' => 'Device free',
+                'status' => $busyHosts !== [] ? 'block' : 'ok',
+                'detail' => $busyHosts !== []
+                    ? 'Locked by active run: '.implode(', ', $busyHosts)
+                    : 'No active automation locks on target(s).',
+            ];
+
+            // 4. Maintenance
+            $maintBlock = ! $compatDecision->allowed && in_array($compatDecision->code, ['maintenance_required', 'maintenance_unknown'], true);
+            $checks[] = [
+                'key' => 'maintenance',
+                'label' => 'Maintenance',
+                'status' => $maintBlock ? 'block' : 'ok',
+                'detail' => $maintBlock
+                    ? $compatDecision->message
+                    : ($maintMinutes > 0
+                        ? "Auto-maintenance window: {$maintMinutes} min."
+                        : ($dryRunBypass ? 'Skipped for reviewed dry run.' : 'No additional window required.')),
+            ];
+
+            // 5. Approval
+            $checks[] = [
+                'key' => 'approval',
+                'label' => 'Approval',
+                'status' => $approvalRequired ? 'warn' : 'ok',
+                'detail' => $approvalRequired
+                    ? "Requires {$requiredApprovals} approval(s) before execution (".strtoupper((string) ($policy['risk_level'] ?? 'high')).').'
+                    : ($dryRunBypass ? 'Skipped for reviewed dry run.' : 'Not required for this template.'),
+            ];
+
+            // 6. Change impact
+            $autoVal = (bool) config('semaphore.auto_validation', true);
+            $checks[] = [
+                'key' => 'impact',
+                'label' => 'Change impact',
+                'status' => 'ok',
+                'detail' => $dryRun
+                    ? 'Skipped for dry-run (--check) executions.'
+                    : ($autoVal ? 'Automatic before/after validation will run after completion.' : 'Manual re-validation available after completion.'),
+            ];
+
+            // 7. Granular RBAC check (only emitted when enabled)
+            if ($rbacBlockedMsg !== null) {
+                $checks[] = [
+                    'key' => 'rbac',
+                    'label' => 'RBAC',
+                    'status' => 'block',
+                    'detail' => $rbacBlockedMsg,
+                ];
+            }
+
+            // Build summary sentence using survey labels
+            $surveyLabels = [];
+            foreach (is_array($template['surveyVars'] ?? null) ? $template['surveyVars'] : [] as $sv) {
+                if (is_array($sv) && isset($sv['name'])) {
+                    $surveyLabels[(string) $sv['name']] = trim((string) ($sv['title'] ?? $sv['label'] ?? $sv['name']));
+                }
+            }
+            $paramsHash = ChangeApprovalService::computeCanonicalParamsHash([
+                'project_id' => $proj,
+                'template_id' => $templateId,
+                'device_ids' => $deviceIds,
+                'dry_run' => $dryRun,
+                'diff' => $diff,
+                'tags' => $tags,
+                'skip_tags' => $skipTags,
+                'git_branch' => $gitBranch,
+                'survey' => $survey,
+            ]);
+
+            $hasHardBlock = false;
+            foreach ($checks as $c) {
+                if ($c['status'] === 'block') {
+                    $hasHardBlock = true;
+                    break;
+                }
+            }
+
+            $readOnly = (bool) config('semaphore.read_only_mode', false);
+            $confirmMismatch = $confirmRequired && ! $approvalRequired && $confirmText !== '' && ! hash_equals($confirmExpected, $confirmText);
+
+            return response()->json([
+                'ok' => true,
+                'project_id' => $proj,
+                'template_id' => $templateId,
+                'template_name' => (string) $template['name'],
+                'risk_level' => (string) ($policy['risk_level'] ?? 'low'),
+                'can_run' => ! $readOnly && ! $hasHardBlock && ! $approvalRequired && ! $confirmMismatch,
+                'read_only' => $readOnly,
+                'approval_required' => $approvalRequired,
+                'required_approvals' => $requiredApprovals,
+                'ticket_required' => $ticketRequired,
+                'confirm_required' => $confirmRequired,
+                'confirm_expected' => $confirmExpected,
+                'dry_run_allowed' => ! $readOnly,
+                'safe_dry_run' => ! empty($policy['safe_dry_run']),
+                'params_hash' => $paramsHash,
+                'survey' => $survey,
+                'survey_labels' => $surveyLabels,
+                'target_devices' => $targetDevicesOut,
+                'checks' => $checks,
+                'preflight' => $pfReport,
+                'maintenance_minutes' => $maintMinutes,
+                'git_branch' => $gitBranch,
+                'tags' => $tags,
+                'skip_tags' => $skipTags,
+                'dry_run' => $dryRun,
+                'diff' => $diff,
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            return ErrorSanitizer::json($e, 'Failed to evaluate run readiness.', 502, ['action' => 'evaluate']);
         }
     }
 
@@ -1348,6 +1615,56 @@ final class SemaphoreTaskController
     private function pluralHosts(int $count): string
     {
         return $count === 1 ? '1 host' : "{$count} hosts";
+    }
+
+    /**
+     * Shared read-only target resolution for preflight() and evaluate().
+     *
+     * @param list<string> $columns
+     * @return array{devices:list<Device>,confirmExpected:string}
+     */
+    private function resolveAuthorizedTargetModels(Request $request, array $columns): array
+    {
+        $user = $request->user();
+        $deviceId = (int) $request->input('device_id', 0);
+        $groupId = (int) $request->input('group_id', 0);
+        $deviceModels = [];
+        $confirmExpected = '';
+
+        if ($deviceId > 0) {
+            $dev = Device::findOrFail($deviceId);
+            Gate::authorize('update', $dev);
+            $deviceModels[] = $dev;
+            $confirmExpected = (string) $dev->hostname;
+        } elseif ($groupId > 0) {
+            $group = DeviceGroup::findOrFail($groupId);
+            abort_unless(DeviceGroup::query()->hasAccess($user)->where('id', $group->id)->exists(), 403);
+            $confirmExpected = (string) $group->name;
+            $parsedIds = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids'), false);
+            $selectedFilter = $parsedIds !== null ? array_fill_keys($parsedIds, true) : null;
+            foreach ($group->devices()->get($columns) as $dev) {
+                if (! Gate::forUser($user)->allows('update', $dev)) {
+                    continue;
+                }
+                if ($selectedFilter !== null && ! isset($selectedFilter[(int) $dev->device_id])) {
+                    continue;
+                }
+                $deviceModels[] = $dev;
+            }
+        } else {
+            $ids = SemaphorePolicy::parseSelectedDeviceIds($request->input('selected_device_ids') ?? $request->input('device_ids'), true) ?? [];
+            $devCols = array_map(static fn (string $c): string => str_starts_with($c, 'devices.') ? substr($c, 8) : $c, $columns);
+            foreach (Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get($devCols) as $dev) {
+                if (Gate::forUser($user)->allows('update', $dev)) {
+                    $deviceModels[] = $dev;
+                }
+            }
+            $confirmExpected = count($deviceModels) === 1
+                ? (string) $deviceModels[0]->hostname
+                : (string) count($deviceModels);
+        }
+
+        return ['devices' => $deviceModels, 'confirmExpected' => $confirmExpected];
     }
 
     /** @return array<string,mixed> */

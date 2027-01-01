@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Approval Request UI & Review Step (Findings A2, C2)
+- **Review step before execution:** Added read-only `POST /plugin/semaphore/evaluate` and modular `resources/js/review-step.js` displaying a **Template → Targets → Options → Review** stepper, plain-language summary sentence (using survey labels), and a two-column checklist (**Compatible**, **Pre-flight**, **Device free**, **Maintenance**, **Approval**, **Change impact**). Offers **Back**, **Dry run first**, **Request approval**, and **Run**.
+- **In-UI approval requests & execution:** Templates requiring approval now show an inline **Request approval** form (required reason, optional/required change ticket, read-only parameter snapshot). The Approvals tab (`resources/js/approvals.js`) adds an expandable **What will run** summary and a **Run approved change** button bound to the exact approved parameters (including an inline typed-confirmation input when the template also has `requires_confirm`, still enforced server-side by `PolicyGuard`), plus an **Approvals waiting for you: N** banner on the overview (counting only non-expired requests where the user is an eligible approver). `POST /plugin/semaphore/evaluate` now matches `PolicyGuard`'s exact dry-run bypass rule and `AutomationRbacService` run check.
+- **Read-only lock peek:** Added `DeviceLockService::activeLocksFor()` strictly for the Review-step preview (acquisition remains fail-closed), and allow-listed `semaphore.evaluate` in `EnsureNotReadOnly::ALLOW_LIST`.
+- **Expired run ordering:** `RunRecordStore::findExpiredOpenNonRolloutRuns()` now orders by `last_checked_at ASC` (NULLs first) instead of `created_at DESC` so runs checked longest ago are picked first.
+
 ### Performance & Data Integrity
 - **Read-only task results endpoint:** `GET /plugin/semaphore/tasks/{task}/results` no longer writes `device_results` on read; explicit persistence now uses `POST /plugin/semaphore/tasks/{task}/results/persist`.
 - **Cached plugin settings:** `SettingsService::loadRawDbSettings()` now caches raw DB overrides under `semaphore.settings` for 300s and clears the cache on `save()` and `resetToEnv()`.

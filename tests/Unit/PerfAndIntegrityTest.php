@@ -519,6 +519,46 @@ namespace LibreNMS\Plugins\Semaphore\Tests {
             self::assertArrayNotHasKey(51, $lockMap);
         }
 
+        public function testFindExpiredOpenNonRolloutRunsOrdersByLastCheckedAtAscNullsFirst(): void
+        {
+            $now = time();
+            $cutoff = date('Y-m-d H:i:s', $now - (24 * 3600));
+            $runs = new RunRecordStore();
+
+            // Create 12 expired runs (> MAX_SEMAPHORE_API_CALLS_PER_TICK = 10) with mixed last_checked_at
+            // and intentionally newer created_at on recently checked rows to prove ordering uses last_checked_at ASC (NULLs first).
+            $spec = [
+                // [taskId, createdHoursAgo, lastCheckedHoursAgo (null = never)]
+                [6101, 25, 1],   // newest created, recently checked -> should be LAST
+                [6102, 26, 2],   // checked 2h ago
+                [6103, 27, 5],   // checked 5h ago
+                [6104, 28, 3],   // checked 3h ago
+                [6105, 29, 8],   // checked 8h ago
+                [6106, 30, null], // never checked -> NULLs first
+                [6107, 31, 4],
+                [6108, 32, 6],
+                [6109, 33, 7],
+                [6110, 34, 9],
+                [6111, 35, 10],  // oldest non-null last_checked_at -> first after NULLs
+                [6112, 36, null], // never checked -> NULLs first
+            ];
+            foreach ($spec as [$tid, $cAgo, $lcAgo]) {
+                $rid = $runs->createPending(3, 7, 5, 'alice', [50], null, ['dry_run' => false]);
+                $runs->markSubmitted($rid, $tid);
+                DB::table(RunRecordStore::TABLE)->where('id', $rid)->update([
+                    'created_at' => date('Y-m-d H:i:s', $now - ($cAgo * 3600)),
+                    'last_checked_at' => $lcAgo === null ? null : date('Y-m-d H:i:s', $now - ($lcAgo * 3600)),
+                ]);
+            }
+
+            $batch = $runs->findExpiredOpenNonRolloutRuns($cutoff, 10);
+            self::assertCount(10, $batch);
+            $ids = array_column($batch, 'task_id');
+            // Expected order: NULLs first (6106, 6112 by id ASC), then oldest last_checked_at ASC (6111..6104),
+            // leaving the two most-recently checked runs (6102 at 2h, 6101 at 1h) out of the 10-item cap.
+            self::assertSame([6106, 6112, 6111, 6110, 6105, 6109, 6108, 6103, 6107, 6104], $ids);
+        }
+
         public function testAlreadyUnreachableBeforeChangeTimesOutAsInconclusiveNotFailed(): void
         {
             $finishedTs = time();

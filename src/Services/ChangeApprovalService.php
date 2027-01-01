@@ -236,6 +236,11 @@ class ChangeApprovalService
 
         $now = now();
         $payload = is_array($data['payload'] ?? null) ? $data['payload'] : [];
+        if (isset($data['reason']) && is_string($data['reason']) && trim($data['reason']) !== '') {
+            $payload['reason'] = substr(trim($data['reason']), 0, 500);
+        } elseif (isset($payload['reason']) && is_string($payload['reason'])) {
+            $payload['reason'] = substr(trim($payload['reason']), 0, 500);
+        }
         $prepared = is_array($payload['prepared_params'] ?? null) ? $payload['prepared_params'] : [];
         $planHash = trim((string) ($data['plan_hash'] ?? $payload['plan_hash'] ?? ''));
 
@@ -338,6 +343,76 @@ class ChangeApprovalService
         }
 
         return $out;
+    }
+
+    /**
+     * Count non-expired pending approval requests awaiting action from $approverUserId
+     * where the user is an eligible approver (excludes self-requested, already-voted,
+     * expired, and out-of-scope requests).
+     *
+     * @param ?array{role:string,scope?:array<string,mixed>} $roleRecord
+     */
+    public function waitingCountForApprover(
+        int $approverUserId,
+        ?int $projectId = null,
+        bool $isGlobalAdmin = false,
+        ?array $roleRecord = null,
+        ?int $nowTs = null,
+    ): int {
+        if (! $this->ensureTable()) {
+            return 0;
+        }
+        $now = $nowTs ?? time();
+        $q = DB::table(self::TABLE)->where('status', 'pending');
+        if ($projectId !== null && $projectId > 0) {
+            $q->where('project_id', $projectId);
+        }
+        $count = 0;
+        foreach ($q->get(['project_id', 'template_id', 'risk_level', 'requester_user_id', 'approvals_json', 'expires_at']) as $row) {
+            if ($approverUserId > 0 && (int) ($row->requester_user_id ?? 0) === $approverUserId) {
+                continue;
+            }
+            $expiresAt = isset($row->expires_at) ? trim((string) $row->expires_at) : '';
+            if ($expiresAt !== '') {
+                $expTs = strtotime($expiresAt);
+                if ($expTs !== false && $expTs < $now) {
+                    continue;
+                }
+            }
+            $eligible = false;
+            if ($isGlobalAdmin) {
+                $eligible = true;
+            } elseif ($roleRecord !== null && class_exists(AutomationRbacService::class)) {
+                $eval = AutomationRbacService::evaluate(
+                    (string) $roleRecord['role'],
+                    'approve_changes',
+                    is_array($roleRecord['scope'] ?? null) ? $roleRecord['scope'] : [],
+                    [
+                        'project_id' => (int) ($row->project_id ?? 0),
+                        'risk_level' => (string) ($row->risk_level ?? ''),
+                    ]
+                );
+                $eligible = $eval['decision'] === 'allow';
+            }
+            if (! $eligible) {
+                continue;
+            }
+            $votes = is_string($row->approvals_json ?? null) ? json_decode($row->approvals_json, true) : [];
+            $alreadyVoted = false;
+            if (is_array($votes) && $approverUserId > 0) {
+                foreach ($votes as $v) {
+                    if ((int) ($v['user_id'] ?? 0) === $approverUserId) {
+                        $alreadyVoted = true;
+                        break;
+                    }
+                }
+            }
+            if (! $alreadyVoted) {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     /** @return array<string,mixed> */

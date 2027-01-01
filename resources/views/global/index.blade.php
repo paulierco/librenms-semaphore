@@ -20,6 +20,8 @@
      data-sem-group-run-url-template="{{ route('semaphore.group.run', ['group' => 999999]) }}"
      data-sem-adhoc-run-url="{{ route('semaphore.adhoc.run') }}"
      data-sem-preflight-url="{{ route('semaphore.preflight') }}"
+     data-sem-evaluate-url="{{ route('semaphore.evaluate') }}"
+     data-sem-approvals-url="{{ route('semaphore.approvals.store') }}"
      data-sem-validate-url-template="{{ route('semaphore.tasks.validate', ['task' => 999999]) }}"
      data-sem-oxidized-diff-url-template="{{ route('semaphore.tasks.oxidized_diff', ['task' => 999999]) }}"
      data-sem-end-maint-url-template="{{ route('semaphore.maintenance.end', ['schedule' => 999999]) }}"
@@ -99,6 +101,11 @@
         @if(($runningCount ?? 0) > 0)
             <div class="sem-banner sem-banner-run" data-sem-running-banner role="status">
                 <span class="sem-dot is-live" aria-hidden="true"></span> <strong>{{ $runningCount }} job{{ $runningCount === 1 ? '' : 's' }} currently running</strong> in this project.
+            </div>
+        @endif
+        @if(($waitingApprovalsCount ?? 0) > 0)
+            <div class="sem-banner sem-banner-warn" data-sem-approvals-waiting-banner role="status">
+                <strong>Approvals waiting for you: {{ (int) $waitingApprovalsCount }}</strong> — open the <em>Approvals</em> tab to review and approve or reject.
             </div>
         @endif
         @if(!empty($warnings))
@@ -223,6 +230,7 @@
                         </div>
                     </details>
                     <div class="sem-members-box" data-sem-group-preview @if(count($groups) === 0) hidden @endif></div>
+                    <div data-sem-review-panel hidden></div>
                     <div class="sem-members-box" data-sem-adhoc-panel @if(count($groups) > 0) hidden @endif>
                         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
                             <select class="form-control input-sm" data-sem-adhoc-os style="width:160px" aria-label="Filter by OS">
@@ -458,7 +466,7 @@
 
         @include('semaphore::hooks.rollouts-pane', ['rollouts' => $rollouts ?? [], 'groups' => $groups, 'templates' => $templates, 'canRun' => $canRun, 'activeProjectId' => $activeProjectId])
         @include('semaphore::hooks.firmware-pane', ['firmwareReport' => $firmwareReport ?? [], 'firmwarePolicies' => $firmwarePolicies ?? [], 'templates' => $templates, 'canRun' => $canRun, 'canApprove' => !empty($canApprove), 'activeProjectId' => $activeProjectId])
-        @include('semaphore::hooks.approvals-pane', ['approvals' => $approvals ?? [], 'canApprove' => !empty($canApprove)])
+        @include('semaphore::hooks.approvals-pane', ['approvals' => $approvals ?? [], 'canApprove' => !empty($canApprove), 'currentUserId' => (int) ($currentUserId ?? 0)])
         @include('semaphore::hooks.schedules-pane', ['schedules' => $schedules, 'templates' => $templates, 'canRun' => $canRun])
         @include('semaphore::hooks.events-pane', ['events' => $events ?? []])
         @if(!empty($canManage))

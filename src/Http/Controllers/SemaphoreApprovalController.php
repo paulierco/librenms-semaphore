@@ -57,11 +57,14 @@ final class SemaphoreApprovalController
 
             $ids = SemaphorePolicy::parseSelectedDeviceIds($request->input('device_ids'), true) ?? [];
             $authorizedIds = [];
+            $authorizedHosts = [];
             foreach (Device::query()->hasAccess($user)->whereIn('device_id', $ids)->get(['device_id', 'hostname']) as $d) {
                 if (Gate::forUser($user)->allows('update', $d)) {
                     $authorizedIds[] = (int) $d->device_id;
+                    $authorizedHosts[] = (string) $d->hostname;
                 }
             }
+            sort($authorizedHosts, SORT_NATURAL | SORT_FLAG_CASE);
 
             // Authoritatively derive risk_level & required_approvals from template policy (never trust client input),
             // reject any unauthorized device IDs with 422 instead of silently dropping, and validate change_ticket.
@@ -83,6 +86,11 @@ final class SemaphoreApprovalController
             $gitBranch = SemaphorePolicy::validateGitBranch((string) $request->input('git_branch', ''));
             $tags = SemaphorePolicy::validateTags((string) $request->input('tags', ''));
             $skipTags = SemaphorePolicy::validateTags((string) $request->input('skip_tags', ''));
+            $maintMinutes = SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
+            $reason = is_string($request->input('reason')) ? trim((string) $request->input('reason')) : '';
+            if (strlen($reason) > 500) {
+                $reason = substr($reason, 0, 500);
+            }
 
             $approvalType = strtolower(trim((string) $request->input('approval_type', ChangeApprovalService::TYPE_SINGLE)));
             $planHash = is_string($request->input('plan_hash')) ? trim((string) $request->input('plan_hash')) : '';
@@ -101,8 +109,11 @@ final class SemaphoreApprovalController
                 'requester_user_id' => $userId,
                 'requester_username' => $username,
                 'target_summary' => count($meta['device_ids']).' device(s)',
+                'reason' => $reason !== '' ? $reason : null,
                 'payload' => [
                     'device_ids' => $meta['device_ids'],
+                    'target_hostnames' => $authorizedHosts,
+                    'reason' => $reason !== '' ? $reason : null,
                     'prepared_params' => [
                         'dry_run' => (bool) $request->boolean('dry_run', false),
                         'diff' => (bool) $request->boolean('diff', false),
@@ -110,6 +121,7 @@ final class SemaphoreApprovalController
                         'skip_tags' => $skipTags,
                         'git_branch' => $gitBranch,
                         'survey' => $survey,
+                        'maintenance_minutes' => $maintMinutes,
                     ],
                 ],
             ]);

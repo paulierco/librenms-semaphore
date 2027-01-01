@@ -117,8 +117,8 @@ $check(
     str_contains($roPane, 'approve:') && str_contains($roPane, 'skip:') && str_contains($roPane, 'abort:'),
     '#23 rollouts-pane confirms approve, skip, rollback, and abort'
 );
-$apPane = $read('resources/views/hooks/approvals-pane.blade.php');
-$check(str_contains($apPane, 'confirm('), '#23 approvals-pane confirms approve/reject');
+$apPane = $read('resources/views/hooks/approvals-pane.blade.php') . "\n" . $read('resources/js/approvals.js');
+$check(str_contains($apPane, 'confirm(') || str_contains($apPane, 'confirmFn('), '#23 approvals-pane confirms approve/reject');
 $fwPane = $read('resources/views/hooks/firmware-pane.blade.php');
 $check(
     str_contains($fwPane, 'Launch rolling firmware upgrade campaign?')
