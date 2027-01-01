@@ -13,7 +13,7 @@
     margin-top:12px; color:var(--sem-ink);
 }
 .dark .sem-wrap {
-    --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#8d959d; --sem-ink:#d0d3d6; --sem-stripe:#33383e;
+    --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#a4adb6; --sem-ink:#d0d3d6; --sem-stripe:#33383e;
     --sem-hover:#3a414a; --sem-rule:#3e444c; --sem-chip-bg:#3a4048; --sem-chip-ink:#cfd6dd;
     --sem-accent:#5fa2dd; --sem-accent-soft:rgba(95,162,221,.16);
     --sem-ok:#62c462; --sem-info:#7cc0ff; --sem-warn:#f0b35a; --sem-err:#f07c78; --sem-idle:#6f7780;
@@ -242,7 +242,7 @@ body.sem-log-fullscreen-open { overflow:hidden; }
 .sem-impact-table { margin-top:4px; font-size:11.5px; }
 /* Settings page */
 .sem-settings-wrap { --sem-border:#e5eaf2; --sem-card:#fff; --sem-muted:#68758a; --sem-ink:#1f2d42; --sem-stripe:#f6f8fb; color:var(--sem-ink); }
-.dark .sem-settings-wrap { --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#9aa3ad; --sem-ink:#d6d9dd; --sem-stripe:#353a41; }
+.dark .sem-settings-wrap { --sem-border:#3e444c; --sem-card:#2e3338; --sem-muted:#a4adb6; --sem-ink:#d6d9dd; --sem-stripe:#353a41; }
 .sem-set-card { border:1px solid var(--sem-border); background:var(--sem-card); border-radius:9px; padding:16px 18px; margin-bottom:14px; }
 .sem-set-section { border:1px solid var(--sem-border); background:var(--sem-stripe); border-radius:7px; padding:12px 14px; margin-bottom:12px; }
 .sem-set-section h4 { margin:0 0 10px; font-size:13px; font-weight:650; }
