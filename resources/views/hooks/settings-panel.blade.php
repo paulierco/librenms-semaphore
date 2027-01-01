@@ -18,6 +18,7 @@
                 </div>
             </div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <span class="sem-dirty-badge" data-sem-dirty-badge hidden>Unsaved changes</span>
                 <a href="{{ route('semaphore.global') }}" class="btn btn-default btn-sm"><i class="fa fa-cogs"></i> Open Group Runner</a>
             </div>
         </div>
@@ -32,10 +33,44 @@
             <div class="alert alert-danger" style="padding:8px 12px;font-size:12px">{{ session('semaphore_settings_err') }}</div>
         @endif
 
-        <form method="POST" action="{{ route('semaphore.settings.update') }}">
+        @php
+            $diag = is_array($diagnostics ?? null) ? $diagnostics : [];
+            $savedPoliciesCount = is_array($templatePolicies ?? null) ? count($templatePolicies) : 0;
+            $waitApprCount = (int) ($waitingApprovalsCount ?? 0);
+            $userPickerList = is_array($availableUsers ?? null) ? $availableUsers : [];
+        @endphp
+        <div class="sem-settings-layout">
+            <nav class="sem-settings-nav" role="tablist" aria-label="Settings sections" data-sem-settings-nav>
+                <button type="button" role="tab" aria-selected="true" class="sem-settings-nav-btn is-active" data-sem-settings-nav-btn="connection">
+                    <span>Connection</span>
+                    <span class="sem-badge {{ !empty($diag['configured']) ? 'sem-badge-ok' : 'sem-badge-muted' }}">{{ !empty($diag['configured']) ? 'On' : 'Off' }}</span>
+                </button>
+                <button type="button" role="tab" aria-selected="false" class="sem-settings-nav-btn" data-sem-settings-nav-btn="safety">
+                    <span>Safety &amp; UI</span>
+                    @if(!empty($v['read_only_mode']))<span class="sem-badge sem-badge-warn">RO</span>@endif
+                </button>
+                <button type="button" role="tab" aria-selected="false" class="sem-settings-nav-btn" data-sem-settings-nav-btn="maintenance">
+                    <span>Maintenance &amp; inventory</span>
+                </button>
+                <button type="button" role="tab" aria-selected="false" class="sem-settings-nav-btn" data-sem-settings-nav-btn="policies">
+                    <span>Template policies</span>
+                    <span class="sem-badge sem-badge-muted">{{ $savedPoliciesCount }}</span>
+                </button>
+                <button type="button" role="tab" aria-selected="false" class="sem-settings-nav-btn" data-sem-settings-nav-btn="rbac">
+                    <span>Roles &amp; access</span>
+                    @if($waitApprCount > 0)<span class="sem-badge sem-badge-warn">{{ $waitApprCount }}</span>@endif
+                </button>
+                <button type="button" role="tab" aria-selected="false" class="sem-settings-nav-btn" data-sem-settings-nav-btn="diagnostics">
+                    <span>Diagnostics</span>
+                    @if(!empty($diag['tick_stale']))<span class="sem-badge sem-badge-warn">!</span>@endif
+                </button>
+            </nav>
+            <div class="sem-settings-body">
+
+        <form method="POST" action="{{ route('semaphore.settings.update') }}" data-sem-settings-main-form>
             @csrf
 
-            <div class="sem-set-section">
+            <div class="sem-set-section" data-sem-settings-section="connection">
                 <h4>1. Semaphore API Connection</h4>
                 <div class="sem-set-grid">
                     <div class="form-group" style="margin-bottom:0">
@@ -67,9 +102,10 @@
                     </div>
                 </div>
                 <div class="alert alert-info" data-sem-test-out hidden style="margin:10px 0 0;padding:8px 10px;font-size:12px"></div>
+                <div style="margin-top:10px"><button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-save"></i> Save settings</button></div>
             </div>
 
-            <div class="sem-set-section">
+            <div class="sem-set-section" data-sem-settings-section="safety" hidden>
                 <h4>2. UI, Caching &amp; Timeouts</h4>
                 <div class="sem-set-grid">
                     <div class="sem-set-checks-grid">
@@ -97,7 +133,7 @@
                 </div>
             </div>
 
-            <div class="sem-set-section">
+            <div class="sem-set-section" data-sem-settings-section="safety" hidden>
                 <h4>3. Safety Guardrails &amp; Management Permissions</h4>
                 <div class="sem-set-grid">
                     <div class="form-group" style="margin-bottom:0">
@@ -192,7 +228,7 @@
                 </div>
             </div>
 
-            <div class="sem-set-section">
+            <div class="sem-set-section" data-sem-settings-section="maintenance" hidden>
                 <h4>4. LibreNMS Scheduled Maintenance Sync &amp; Exclusion</h4>
                 <div class="sem-set-grid">
                     <div class="form-group" style="margin-bottom:0">
@@ -222,7 +258,7 @@
                 </div>
             </div>
 
-            <div class="sem-set-section">
+            <div class="sem-set-section" data-sem-settings-section="maintenance" hidden>
                 <h4>5. Ansible Target &amp; Dynamic Inventory</h4>
                 <div class="sem-set-grid">
                     <div class="form-group" style="margin-bottom:0">
@@ -239,9 +275,10 @@
                         </label>
                     </div>
                 </div>
+                <div style="margin-top:10px"><button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-save"></i> Save settings</button></div>
             </div>
 
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px" data-sem-settings-section="safety" hidden>
                 <button type="submit" class="btn btn-primary btn-sm"><i class="fa fa-save"></i> Save Semaphore Settings</button>
             </div>
         </form>
@@ -258,13 +295,17 @@
             $policyMeta = is_array($templatePolicyMeta ?? null) ? $templatePolicyMeta : [];
             $policyTemplates = is_array($availableTemplates ?? null) ? $availableTemplates : [];
         @endphp
-        <div class="sem-set-section" style="margin-top:18px;padding-top:16px">
+        <div class="sem-set-section" data-sem-settings-section="policies" hidden style="margin-top:18px;padding-top:16px">
             <h4>6. Explicit Template Risk &amp; OS/Model Compatibility Policies</h4>
-            <div class="sem-set-sub" style="margin-bottom:10px">
+            <div class="sem-set-sub" style="margin-bottom:8px">
                 Classify templates explicitly (<code>read_only</code>, <code>low</code>, <code>medium</code>, <code>high</code>, <code>critical</code>) and restrict execution to approved LibreNMS <code>os</code> and hardware <code>model</code> patterns so an AOS8 playbook can never accidentally run on an AOS6 switch.
+                <strong>Applies to every path that starts this template: runs, retries, rollouts and schedules.</strong>
             </div>
             @if(count($savedPolicies) > 0)
-                <div class="table-responsive" style="margin-bottom:10px">
+                <div style="margin-bottom:8px">
+                    <input type="search" class="form-control input-sm" data-sem-policy-search placeholder="Filter policies by template name, ID, risk, OS, or model…" style="max-width:340px" aria-label="Filter template policies">
+                </div>
+                <div class="table-responsive sem-table-wrap" style="margin-bottom:10px">
                     <table class="table table-condensed table-striped" style="font-size:12px;margin-bottom:0">
                         <thead>
                             <tr>
@@ -283,8 +324,9 @@
                                     $polProjectId = (int) ($pol['project_id'] ?? 0);
                                     $polTemplateId = (int) ($pol['template_id'] ?? 0);
                                     $polMeta = $policyMeta[$polProjectId][$polTemplateId] ?? null;
+                                    $polSearchText = strtolower($polTemplateId.' '.($polMeta['name'] ?? '').' '.($pol['risk_level'] ?? '').' '.implode(' ', $pol['supported_os'] ?? []).' '.implode(' ', $pol['supported_models'] ?? []));
                                 @endphp
-                                <tr>
+                                <tr data-sem-policy-row data-sem-policy-search-text="{{ $polSearchText }}">
                                     <td>
                                         <code>#{{ $polTemplateId }}</code>@if($polProjectId > 0) <small class="text-muted">(proj #{{ $polProjectId }})</small>@endif
                                         @if(is_array($polMeta))
@@ -401,7 +443,7 @@
         @php
             $savedRoles = is_array($rbacRoles ?? null) ? $rbacRoles : [];
         @endphp
-        <div class="sem-set-section" style="margin-top:18px;padding-top:16px">
+        <div class="sem-set-section" data-sem-settings-section="rbac" hidden style="margin-top:18px;padding-top:16px">
             <h4>7. Granular Automation RBAC Role Assignments</h4>
             <div class="sem-set-sub" style="margin-bottom:10px">
                 Assign automation-specific roles (<code>noc</code>, <code>engineer</code>, <code>senior</code>, <code>admin</code>) with optional project, OS, site, and max-risk scopes.
@@ -445,6 +487,17 @@
             <form method="POST" action="{{ route('semaphore.rbac.roles.store') }}">
                 @csrf
                 <div class="sem-set-grid">
+                    @if(count($userPickerList) > 0)
+                        <div class="form-group" style="margin-bottom:0;grid-column:1 / -1">
+                            <label for="sem-rbac-user-picker" style="font-size:12px">Pick LibreNMS User (auto-fills ID &amp; Username)</label>
+                            <select id="sem-rbac-user-picker" class="form-control input-sm" onchange="const opt=this.selectedOptions[0];if(opt&&opt.value){this.form.user_id.value=opt.value;this.form.username.value=opt.dataset.username||'';}">
+                                <option value="">— Select user —</option>
+                                @foreach($userPickerList as $u)
+                                    <option value="{{ $u['user_id'] }}" data-username="{{ $u['username'] }}">{{ $u['username'] }}@if($u['realname'] !== '') ({{ $u['realname'] }})@endif — #{{ $u['user_id'] }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
                     <div class="form-group" style="margin-bottom:0">
                         <label style="font-size:12px">LibreNMS User ID</label>
                         <input type="number" min="1" name="user_id" class="form-control input-sm" placeholder="e.g. 5" required>
@@ -485,8 +538,72 @@
                 <button type="submit" class="btn btn-default btn-sm" style="margin-top:8px"><i class="fa fa-user-plus"></i> Save Role Assignment</button>
             </form>
         </div>
+
+        <div class="sem-set-section" data-sem-settings-section="diagnostics" hidden>
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+                <h4 style="margin:0">Diagnostics</h4>
+                <button type="button" class="btn btn-default btn-xs" data-sem-copy-diag>Copy diagnostics</button>
+            </div>
+            @php
+                $lockStatus = (string) ($diag['lock_health']['status'] ?? 'unknown');
+                $lockBackend = (string) ($diag['lock_health']['backend'] ?? 'unknown');
+                $tickLabel = !empty($diag['last_rollout_tick_at'])
+                    ? $diag['last_rollout_tick_at'].' ('.((int) ($diag['tick_age_minutes'] ?? 0)).'m ago)'
+                    : 'Not recorded yet';
+                $diagText = implode("\n", [
+                    'Plugin: librenms-semaphore',
+                    'PHP: '.($diag['php_version'] ?? PHP_VERSION),
+                    'Configured: '.(!empty($diag['configured']) ? 'yes' : 'no'),
+                    'Semaphore URL scheme: '.($diag['url_scheme'] ?: 'unset').(!empty($diag['allow_http']) ? ' (allow_http=true)' : ''),
+                    'Read-only mode: '.(!empty($diag['read_only_mode']) ? 'true' : 'false'),
+                    'Auto validation: '.(!empty($diag['auto_validation']) ? 'true' : 'false'),
+                    'Lock backend: '.$lockBackend.' ('.$lockStatus.')',
+                    'Active device locks: '.((int) ($diag['active_locks'] ?? 0)),
+                    'Last rollout-tick: '.$tickLabel,
+                    'Reports service configured: '.(!empty($diag['reports_configured']) ? 'yes' : 'no'),
+                    'ServiceNow configured: '.(!empty($diag['servicenow_configured']) ? 'yes' : 'no'),
+                ]);
+            @endphp
+            <div class="sem-diag-grid">
+                <div class="sem-diag-tile">
+                    <div class="sem-diag-tile-label">Lock backend</div>
+                    <div class="sem-diag-tile-val">{{ $lockBackend }} · {{ $lockStatus }}</div>
+                </div>
+                <div class="sem-diag-tile">
+                    <div class="sem-diag-tile-label">Active locks</div>
+                    <div class="sem-diag-tile-val">{{ (int) ($diag['active_locks'] ?? 0) }}</div>
+                </div>
+                <div class="sem-diag-tile">
+                    <div class="sem-diag-tile-label">Last scheduler tick</div>
+                    <div class="sem-diag-tile-val">@if(!empty($diag['tick_stale']))<span class="sem-badge sem-badge-warn">Warn</span> @endif{{ $tickLabel }}</div>
+                </div>
+                <div class="sem-diag-tile">
+                    <div class="sem-diag-tile-label">Reports service</div>
+                    <div class="sem-diag-tile-val">{{ !empty($diag['reports_configured']) ? 'Configured' : 'Off' }}</div>
+                </div>
+            </div>
+            <pre class="sem-diag-pre" data-sem-diag-text>{{ $diagText }}</pre>
+        </div>
+
+            </div>
+        </div>
     </div>
 </div>
+<script src="{{ route('semaphore.asset', ['file' => 'ui-a11y.js']) }}"></script>
+<script src="{{ route('semaphore.asset', ['file' => 'settings-nav.js']) }}"></script>
+<script>
+(function () {
+    'use strict';
+    const r = document.querySelector('[data-sem-settings-root]');
+    if (!r) return;
+    if (window.SemaphoreModules && window.SemaphoreModules.uiA11y) {
+        window.SemaphoreModules.uiA11y.initTablists(r);
+    }
+    if (window.SemaphoreModules && window.SemaphoreModules.settingsNav) {
+        window.SemaphoreModules.settingsNav.initSettingsNav(r);
+    }
+})();
+</script>
 <script>
 (function () {
     'use strict';

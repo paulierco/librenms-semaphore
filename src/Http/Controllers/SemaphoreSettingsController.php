@@ -20,12 +20,12 @@ use LibreNMS\Plugins\Semaphore\Services\SettingsService;
  */
 final class SemaphoreSettingsController
 {
-    public function show(SettingsService $settings): mixed
+    public function show(Request $request, SettingsService $settings): mixed
     {
         abort_unless(SemaphoreServiceProvider::isEnabled(), 404);
         Gate::authorize('plugin.admin');
 
-        return view('semaphore::settings.index', $settings->viewData() + ['embedded' => false]);
+        return view('semaphore::settings.index', $settings->viewData($request->user()) + ['embedded' => false]);
     }
 
     public function update(Request $request, SettingsService $settings): RedirectResponse

@@ -629,7 +629,7 @@ final class SettingsService
         return $templates;
     }
 
-    public function viewData(): array
+    public function viewData(?object $user = null): array
     {
         $dbSettings = self::loadRawDbSettings();
         $hasDbToken = ! empty($dbSettings['token_encrypted']);
@@ -681,7 +681,125 @@ final class SettingsService
             'templatePolicies' => $templatePolicies,
             'templatePolicyMeta' => $this->templateMetadataForPolicies($templatePolicies),
             'availableTemplates' => $this->availableTemplates(),
+            'availableUsers' => $this->availableUsers(),
             'rbacRoles' => app(AutomationRbacService::class)->all(),
+            'waitingApprovalsCount' => $this->waitingApprovalsCount($user),
+            'diagnostics' => $this->diagnostics(),
+        ];
+    }
+
+    /**
+     * Load LibreNMS users for the RBAC role picker dropdown (non-sensitive fields only).
+     *
+     * @return list<array{user_id:int,username:string,realname:string}>
+     */
+    private function availableUsers(): array
+    {
+        try {
+            if (! \Illuminate\Support\Facades\Schema::hasTable('users')) {
+                return [];
+            }
+            $rows = \Illuminate\Support\Facades\DB::table('users')
+                ->orderBy('username')
+                ->limit(250)
+                ->get(['user_id', 'username', 'realname']);
+            $out = [];
+            foreach ($rows as $row) {
+                $out[] = [
+                    'user_id' => (int) ($row->user_id ?? 0),
+                    'username' => (string) ($row->username ?? ''),
+                    'realname' => (string) ($row->realname ?? ''),
+                ];
+            }
+
+            return $out;
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    private function waitingApprovalsCount(?object $user = null): int
+    {
+        try {
+            $effectiveUser = $user;
+            if ($effectiveUser === null && function_exists('auth')) {
+                $effectiveUser = auth()->user();
+            }
+            $userId = is_object($effectiveUser) ? (int) ($effectiveUser->user_id ?? $effectiveUser->id ?? 0) : 0;
+            $isGlobalAdmin = is_object($effectiveUser) && ! empty($effectiveUser->exists)
+                ? \Illuminate\Support\Facades\Gate::forUser($effectiveUser)->allows('plugin.admin')
+                : \Illuminate\Support\Facades\Gate::allows('plugin.admin');
+            $rbacRole = $userId > 0 ? app(AutomationRbacService::class)->findForUser($userId) : null;
+            $canApprove = $isGlobalAdmin || (
+                $rbacRole !== null
+                && AutomationRbacService::evaluate((string) $rbacRole['role'], 'approve_changes')['decision'] === 'allow'
+            );
+            if (! $canApprove) {
+                return 0;
+            }
+
+            return app(ChangeApprovalService::class)->waitingCountForApprover(
+                $userId,
+                null,
+                $isGlobalAdmin,
+                $rbacRole,
+            );
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    /**
+     * Non-secret runtime diagnostics summary for Settings -> Diagnostics.
+     *
+     * @return array<string,mixed>
+     */
+    private function diagnostics(): array
+    {
+        $lastTick = '';
+        $tickAgeMinutes = null;
+        try {
+            $rawTick = \Illuminate\Support\Facades\Cache::get('semaphore.last_rollout_tick_at');
+            if (is_string($rawTick) && $rawTick !== '') {
+                $lastTick = $rawTick;
+                $ts = strtotime($rawTick);
+                if ($ts !== false) {
+                    $tickAgeMinutes = (int) floor((time() - $ts) / 60);
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        $lockHealth = ['status' => 'unknown', 'backend' => 'unknown', 'detail' => ''];
+        try {
+            $lockHealth = app(DeviceLockService::class)->health();
+        } catch (\Throwable) {
+        }
+
+        $activeLocks = 0;
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable(DeviceLockService::TABLE)) {
+                $activeLocks = (int) \Illuminate\Support\Facades\DB::table(DeviceLockService::TABLE)
+                    ->where('expires_at', '>', time())
+                    ->count();
+            }
+        } catch (\Throwable) {
+        }
+
+        return [
+            'php_version' => PHP_VERSION,
+            'configured' => SemaphoreServiceProvider::isConfigured(),
+            'url_scheme' => strtolower((string) (parse_url((string) config('semaphore.url', ''), PHP_URL_SCHEME) ?: '')),
+            'allow_http' => (bool) config('semaphore.allow_http', false),
+            'read_only_mode' => (bool) config('semaphore.read_only_mode', false),
+            'auto_validation' => (bool) config('semaphore.auto_validation', true),
+            'reports_configured' => trim((string) config('semaphore.reports_token', '')) !== '',
+            'servicenow_configured' => trim((string) config('semaphore.servicenow_url', '')) !== '',
+            'lock_health' => $lockHealth,
+            'active_locks' => $activeLocks,
+            'last_rollout_tick_at' => $lastTick,
+            'tick_age_minutes' => $tickAgeMinutes,
+            'tick_stale' => $tickAgeMinutes === null || $tickAgeMinutes > 5,
         ];
     }
 

@@ -25,6 +25,8 @@ final class SemaphoreSettings extends \App\Plugins\Hooks\SettingsHook
     /** @return array<string,mixed> */
     public function data(array $settings = []): array
     {
-        return app(SettingsService::class)->viewData() + ['embedded' => true];
+        $user = function_exists('auth') ? auth()->user() : null;
+
+        return app(SettingsService::class)->viewData(is_object($user) ? $user : null) + ['embedded' => true];
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Semaphore\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use LibreNMS\Plugins\Semaphore\SemaphoreServiceProvider;
 use LibreNMS\Plugins\Semaphore\Services\PostRunValidationService;
 use LibreNMS\Plugins\Semaphore\Services\RolloutService;
@@ -34,6 +35,10 @@ final class SemaphoreRolloutTickCommand extends Command
         }
 
         $readOnly = (bool) config('semaphore.read_only_mode', false);
+        try {
+            Cache::put('semaphore.last_rollout_tick_at', gmdate('c'), 86400);
+        } catch (\Throwable) {
+        }
 
         if ((bool) config('semaphore.background_rollouts', true)) {
             if ($readOnly) {
