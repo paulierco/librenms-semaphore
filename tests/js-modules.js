@@ -693,5 +693,20 @@ assert.equal(
     assert.equal(polRows[0].hidden, false);
     assert.equal(polRows[1].hidden, true);
 
-    console.log('PASS all 10 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller, review-step, approvals, ui-a11y, settings-nav)');
+    // 11. yaml-highlight.js (DOM-only tokenizer, zero innerHTML)
+    const yamlHl = require(path.join(__dirname, '..', 'resources', 'js', 'yaml-highlight.js'));
+    const kv = yamlHl.tokenizeLine('  enabled: true # flag');
+    assert.equal(kv[0].type, 'indent');
+    assert.equal(kv[1].type, 'key');
+    assert.equal(kv[1].value, 'enabled');
+    assert.equal(kv[4].type, 'scalar');
+    assert.equal(kv[5].type, 'comment');
+
+    const yamlContainer = makeNode('DIV');
+    yamlHl.renderYaml(yamlContainer, 'name: <script>x</script>\n# comment', doc);
+    const yNodes = walkNodes(yamlContainer);
+    assert.equal(yNodes.some(n => n.tagName === 'SCRIPT'), false);
+    assert.match(yamlContainer.textContent, /<script>x<\/script>/);
+
+    console.log('PASS all 11 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller, review-step, approvals, ui-a11y, settings-nav, yaml-highlight)');
 })().catch(err => { console.error(err); process.exitCode = 1; });
