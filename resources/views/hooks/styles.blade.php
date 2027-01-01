@@ -284,7 +284,11 @@ body.sem-log-fullscreen-open { overflow:hidden; }
 .sem-banner-err { border-color:var(--sem-err); color:var(--sem-err); background:var(--sem-stripe); }
 /* Overview v2 two-column layout & Needs attention (C1) */
 .sem-overview-grid { display:grid; grid-template-columns:minmax(0,1fr) 290px; gap:14px; align-items:start; }
-@media (max-width:900px) { .sem-overview-grid { grid-template-columns:1fr; } }
+@media (max-width:1500px) {
+    .sem-overview-grid { grid-template-columns:1fr; }
+    .sem-overview-side { order:-1; display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; }
+    .sem-overview-side .sem-attention-card { margin-bottom:0; }
+}
 .sem-attention-card { border:1px solid var(--sem-border); background:var(--sem-stripe); border-radius:var(--sem-radius); padding:12px 14px; margin-bottom:12px; }
 .sem-attention-card h4 { margin:0 0 8px; font-size:13px; font-weight:650; color:var(--sem-ink); }
 .sem-attention-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }

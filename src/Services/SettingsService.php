@@ -629,7 +629,7 @@ final class SettingsService
         return $templates;
     }
 
-    public function viewData(): array
+    public function viewData(?object $user = null): array
     {
         $dbSettings = self::loadRawDbSettings();
         $hasDbToken = ! empty($dbSettings['token_encrypted']);
@@ -683,7 +683,7 @@ final class SettingsService
             'availableTemplates' => $this->availableTemplates(),
             'availableUsers' => $this->availableUsers(),
             'rbacRoles' => app(AutomationRbacService::class)->all(),
-            'waitingApprovalsCount' => $this->pendingApprovalsCount(),
+            'waitingApprovalsCount' => $this->waitingApprovalsCount($user),
             'diagnostics' => $this->diagnostics(),
         ];
     }
@@ -718,16 +718,32 @@ final class SettingsService
         }
     }
 
-    private function pendingApprovalsCount(): int
+    private function waitingApprovalsCount(?object $user = null): int
     {
         try {
-            if (! \Illuminate\Support\Facades\Schema::hasTable(ChangeApprovalService::TABLE)) {
+            $effectiveUser = $user;
+            if ($effectiveUser === null && function_exists('auth')) {
+                $effectiveUser = auth()->user();
+            }
+            $userId = is_object($effectiveUser) ? (int) ($effectiveUser->user_id ?? $effectiveUser->id ?? 0) : 0;
+            $isGlobalAdmin = is_object($effectiveUser) && ! empty($effectiveUser->exists)
+                ? \Illuminate\Support\Facades\Gate::forUser($effectiveUser)->allows('plugin.admin')
+                : \Illuminate\Support\Facades\Gate::allows('plugin.admin');
+            $rbacRole = $userId > 0 ? app(AutomationRbacService::class)->findForUser($userId) : null;
+            $canApprove = $isGlobalAdmin || (
+                $rbacRole !== null
+                && AutomationRbacService::evaluate((string) $rbacRole['role'], 'approve_changes')['decision'] === 'allow'
+            );
+            if (! $canApprove) {
                 return 0;
             }
 
-            return (int) \Illuminate\Support\Facades\DB::table(ChangeApprovalService::TABLE)
-                ->where('status', 'pending')
-                ->count();
+            return app(ChangeApprovalService::class)->waitingCountForApprover(
+                $userId,
+                null,
+                $isGlobalAdmin,
+                $rbacRole,
+            );
         } catch (\Throwable) {
             return 0;
         }
