@@ -19,8 +19,9 @@ use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreRolloutController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreReportController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreSettingsController;
 use LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreTaskController;
+use LibreNMS\Plugins\Semaphore\Http\Middleware\EnsureNotReadOnly;
 
-Route::middleware(['web', 'auth'])->group(function (): void {
+Route::middleware(['web', 'auth', EnsureNotReadOnly::class])->group(function (): void {
     Route::get('/device/{device}/semaphore', SemaphoreDeviceController::class)
         ->whereNumber('device')
         ->name('device.semaphore');
