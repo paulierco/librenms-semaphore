@@ -110,9 +110,10 @@ class SemaphoreClient
         $http = $http->withOptions($options);
 
         try {
+            $jsonBody = $payload === [] ? '{}' : json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             $response = match ($method) {
-                'POST' => $http->post($endpoint, $payload),
-                'PUT' => $http->put($endpoint, $payload),
+                'POST' => $http->withBody($jsonBody, 'application/json')->post($endpoint),
+                'PUT' => $http->withBody($jsonBody, 'application/json')->put($endpoint),
                 'DELETE' => $http->delete($endpoint),
                 default => $http->get($endpoint),
             };
