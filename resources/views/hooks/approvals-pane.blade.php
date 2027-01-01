@@ -52,11 +52,15 @@
                             $isExpired = $expiresAt !== '' && strtotime($expiresAt) !== false && strtotime($expiresAt) < time();
                             $isRequester = $uid > 0 && (int) ($ap['requester_user_id'] ?? 0) === $uid;
                             $canExecute = $apSt === 'approved' && $apType !== 'rollout' && ! $isExpired && ($isRequester || ! empty($canApprove));
+                            $requiresConfirm = ! empty($ap['requires_confirm']);
+                            $confirmExpected = (string) ($ap['confirm_expected'] ?? (count($hosts) === 1 ? $hosts[0] : 'CONFIRM'));
                             $runJson = json_encode([
                                 'id' => (int) ($ap['id'] ?? 0),
                                 'project_id' => (int) ($ap['project_id'] ?? 0),
                                 'template_id' => (int) ($ap['template_id'] ?? 0),
                                 'change_ticket' => $ap['change_ticket'] ?? null,
+                                'requires_confirm' => $requiresConfirm,
+                                'confirm_expected' => $confirmExpected,
                                 'payload' => [
                                     'device_ids' => $payload['device_ids'] ?? [],
                                     'prepared_params' => $prepared,
@@ -121,7 +125,12 @@
                                     <button type="button" class="btn btn-success btn-xs" data-sem-appr-act="approve" data-sem-appr-id="{{ $ap['id'] }}">Approve</button>
                                     <button type="button" class="btn btn-danger btn-xs" data-sem-appr-act="reject" data-sem-appr-id="{{ $ap['id'] }}">Reject</button>
                                 @elseif($canExecute)
-                                    <button type="button" class="btn btn-primary btn-xs" data-sem-appr-act="run" data-sem-appr-id="{{ $ap['id'] }}" data-sem-appr-payload="{{ $runJson }}">Run approved change</button>
+                                    <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+                                        @if($requiresConfirm)
+                                            <input type="text" class="form-control input-sm" data-sem-appr-confirm="{{ $ap['id'] }}" placeholder="Type {{ $confirmExpected }}" aria-label="Type {{ $confirmExpected }} to confirm" autocomplete="off" style="width:150px">
+                                        @endif
+                                        <button type="button" class="btn btn-primary btn-xs" data-sem-appr-act="run" data-sem-appr-id="{{ $ap['id'] }}" data-sem-appr-payload="{{ $runJson }}">Run approved change</button>
+                                    </div>
                                 @elseif($apSt === 'approved' && $apType === 'rollout')
                                     <span class="sem-sub">Bound to rollout</span>
                                 @elseif($apSt === 'approved' && $isExpired)

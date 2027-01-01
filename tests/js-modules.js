@@ -625,6 +625,13 @@ assert.equal(
     assert.equal(runPayload.git_branch, 'main');
     assert.deepEqual(runPayload.survey, { vlan_id: '230' });
     assert.equal(runPayload.maintenance_minutes, 30);
+    const confirmedPayload = approvalsMod.buildApprovedRunPayload({
+        id: 78,
+        project_id: 3,
+        template_id: 12,
+        payload: { device_ids: [10], prepared_params: { dry_run: false } },
+    }, 'dc1-access-sw07');
+    assert.equal(confirmedPayload.confirm_text, 'dc1-access-sw07');
 
     console.log('PASS all 8 frontend JS modules (console-controls, console-highlight, adhoc-table, report-viewer, change-impact, task-poller, review-step, approvals)');
 })().catch(err => { console.error(err); process.exitCode = 1; });

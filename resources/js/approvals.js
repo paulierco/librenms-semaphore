@@ -14,7 +14,7 @@
      * Build the exact execution payload for "Run approved change" from an approval record.
      * Never allows editing parameters here; any change requires a new approval request.
      */
-    function buildApprovedRunPayload(approval) {
+    function buildApprovedRunPayload(approval, confirmText) {
         const ap = approval || {};
         const payload = (ap.payload && typeof ap.payload === 'object') ? ap.payload : {};
         const prepared = (payload.prepared_params && typeof payload.prepared_params === 'object') ? payload.prepared_params : {};
@@ -22,7 +22,7 @@
             ? payload.device_ids.map(function (id) { return Number(id); }).filter(function (id) { return id > 0; })
             : [];
 
-        return {
+        const out = {
             project_id: Number(ap.project_id || 0),
             template_id: Number(ap.template_id || 0),
             device_ids: deviceIds,
@@ -37,6 +37,10 @@
             change_ticket: ap.change_ticket || '',
             approval_id: Number(ap.id || 0),
         };
+        if (confirmText !== undefined && confirmText !== null && String(confirmText).trim() !== '') {
+            out.confirm_text = String(confirmText).trim();
+        }
+        return out;
     }
 
     function wireApprovalsPane(rootEl, opts) {
@@ -109,7 +113,17 @@
                     showErr('Stored approval parameters could not be parsed.');
                     return;
                 }
-                const runPayload = buildApprovedRunPayload(approvalObj);
+                const confirmInput = rootEl.querySelector('[data-sem-appr-confirm="' + id + '"]');
+                const confirmVal = confirmInput ? String(confirmInput.value || '').trim() : '';
+                if (approvalObj && approvalObj.requires_confirm) {
+                    const expected = String(approvalObj.confirm_expected || '');
+                    if (!confirmVal || (expected && confirmVal !== expected)) {
+                        showErr('Type "' + (expected || 'CONFIRM') + '" to confirm execution of this approved change.');
+                        if (confirmInput && typeof confirmInput.focus === 'function') confirmInput.focus();
+                        return;
+                    }
+                }
+                const runPayload = buildApprovedRunPayload(approvalObj, confirmVal);
                 if (!runPayload.approval_id || !runPayload.template_id || runPayload.device_ids.length === 0) {
                     showErr('Approval record is missing required execution parameters.');
                     return;

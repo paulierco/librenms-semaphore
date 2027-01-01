@@ -217,6 +217,25 @@ final class SemaphoreGlobalController
             && AutomationRbacService::evaluate($rbacRole['role'], 'approve_changes')['decision'] === 'allow'
         );
 
+        $rawApprovals = app(ChangeApprovalService::class)->recent($activeProjectId > 0 ? $activeProjectId : null, 30);
+        $tplPolicyById = [];
+        foreach ($templates as $tpl) {
+            if (is_array($tpl) && isset($tpl['id'])) {
+                $tplPolicyById[(int) $tpl['id']] = is_array($tpl['policy'] ?? null) ? $tpl['policy'] : [];
+            }
+        }
+        foreach ($rawApprovals as &$apRow) {
+            $apTid = (int) ($apRow['template_id'] ?? 0);
+            $apPol = $tplPolicyById[$apTid] ?? TemplatePolicyService::resolveEffectivePolicy($apTid, (string) ($apRow['template_name'] ?? ''), null);
+            $apPrepared = is_array($apRow['payload']['prepared_params'] ?? null) ? $apRow['payload']['prepared_params'] : [];
+            $apDry = ! empty($apPrepared['dry_run']);
+            $apDryBypass = $apDry && ! empty($apPol['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($apTid);
+            $apHosts = is_array($apRow['payload']['target_hostnames'] ?? null) ? array_values($apRow['payload']['target_hostnames']) : [];
+            $apRow['requires_confirm'] = ! empty($apPol['requires_confirm']) && ! $apDryBypass;
+            $apRow['confirm_expected'] = count($apHosts) === 1 ? (string) $apHosts[0] : 'CONFIRM';
+        }
+        unset($apRow);
+
         return response()->view('semaphore::global.index', [
             'canRun' => $canRun,
             'canManage' => $canManage,
@@ -240,7 +259,7 @@ final class SemaphoreGlobalController
             'stats' => $stats,
             'runningCount' => $runningCount,
             'rollouts' => app(RolloutStore::class)->recentForProject($activeProjectId > 0 ? $activeProjectId : null, 20),
-            'approvals' => app(ChangeApprovalService::class)->recent($activeProjectId > 0 ? $activeProjectId : null, 30),
+            'approvals' => $rawApprovals,
             'firmwarePolicies' => ($fwPols = app(FirmwarePolicyStore::class)->all()),
             'firmwareReport' => FirmwareComplianceService::evaluateFleet(
                 SemaphoreFirmwareController::loadAccessibleDevices($user),

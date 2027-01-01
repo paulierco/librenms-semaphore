@@ -74,7 +74,8 @@ final class SemaphoreTaskController
                 (string) $template['name'],
                 app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
             );
-            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            // Use the exact same dry-run bypass rule as PolicyGuard and ExecutionOrchestrator.
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
             $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
             $maintState = $maintenance->deviceMaintenanceState($device);
 
@@ -226,7 +227,8 @@ final class SemaphoreTaskController
                 (string) $template['name'],
                 app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
             );
-            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            // Use the exact same dry-run bypass rule as PolicyGuard and ExecutionOrchestrator.
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
             $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
             $decision = app(PolicyGuard::class)->evaluate(new PolicyContext(
                 templateId: $templateId,
@@ -368,7 +370,8 @@ final class SemaphoreTaskController
                 (string) $template['name'],
                 app(TemplatePolicyStore::class)->findForTemplate($resolvedProject, $templateId)
             );
-            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            // Use the exact same dry-run bypass rule as PolicyGuard and ExecutionOrchestrator.
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
             $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
             $decision = app(PolicyGuard::class)->evaluate(new PolicyContext(
                 templateId: $templateId,
@@ -707,7 +710,8 @@ final class SemaphoreTaskController
                 (string) $template['name'],
                 $policyStore->findForTemplate($proj, $templateId)
             );
-            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']);
+            // Use the exact same dry-run bypass rule as PolicyGuard and ExecutionOrchestrator.
+            $dryRunBypass = $dryRun && ! empty($policy['safe_dry_run']) && SemaphorePolicy::isDryRunBypassAllowed($templateId);
             $maintMinutes = $dryRunBypass ? 0 : SemaphorePolicy::validateMaintenanceMinutes($request->input('maintenance_minutes', 0));
             $survey = SemaphorePolicy::validateSurveyVars($template['surveyVars'] ?? [], $rawSurvey);
 
@@ -768,9 +772,29 @@ final class SemaphoreTaskController
 
             $confirmRequired = ! empty($policy['requires_confirm']) && ! $dryRunBypass;
             $approvalRequired = ! empty($policy['require_approval']) && ! $dryRunBypass;
-            $requiredApprovals = max(1, (int) ($policy['required_approvals'] ?? (($policy['risk_level'] ?? '') === 'critical' ? 2 : 1)));
+            $riskLevel = strtolower((string) ($policy['risk_level'] ?? 'medium'));
+            $rbacBlockedMsg = null;
+            if ((bool) config('semaphore.rbac_enabled', false)) {
+                $rbacService = new AutomationRbacService();
+                $roleRec = $rbacService->findForUser((int) ($user->user_id ?? 0));
+                if ($roleRec === null) {
+                    $rbacBlockedMsg = 'Granular RBAC is enabled and your user has no assigned automation role.';
+                } else {
+                    $action = AutomationRbacService::actionForRiskLevel($riskLevel);
+                    $evalRbac = AutomationRbacService::evaluate($roleRec['role'], $action, $roleRec['scope'], [
+                        'project_id' => $proj,
+                        'risk_level' => $riskLevel,
+                    ]);
+                    if ($evalRbac['decision'] === 'deny') {
+                        $rbacBlockedMsg = $evalRbac['reason'];
+                    } elseif ($evalRbac['decision'] === 'approval' && ! $dryRunBypass) {
+                        $approvalRequired = true;
+                    }
+                }
+            }
+            $requiredApprovals = max(1, (int) ($policy['required_approvals'] ?? ($riskLevel === 'critical' ? 2 : 1)));
             $ticketRequired = (bool) config('semaphore.servicenow_require_ticket', false)
-                && in_array((string) ($policy['risk_level'] ?? ''), ['high', 'critical'], true)
+                && in_array($riskLevel, ['high', 'critical'], true)
                 && ! $dryRunBypass;
 
             // Pre-flight check (read-only)
@@ -858,6 +882,16 @@ final class SemaphoreTaskController
                     ? 'Skipped for dry-run (--check) executions.'
                     : ($autoVal ? 'Automatic before/after validation will run after completion.' : 'Manual re-validation available after completion.'),
             ];
+
+            // 7. Granular RBAC check (only emitted when enabled)
+            if ($rbacBlockedMsg !== null) {
+                $checks[] = [
+                    'key' => 'rbac',
+                    'label' => 'RBAC',
+                    'status' => 'block',
+                    'detail' => $rbacBlockedMsg,
+                ];
+            }
 
             // Build summary sentence using survey labels
             $surveyLabels = [];
