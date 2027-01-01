@@ -194,7 +194,7 @@ final class PostRunValidationService
             }
         }
 
-        if ($transitioned && in_array(strtolower($terminalStatus), ['error', 'failed', 'stopped'], true)) {
+        if ($transitioned && in_array(strtolower($terminalStatus), ['error', 'failed'], true)) {
             NotificationService::queueEvent('run_failed', [
                 'template' => (string) ($runRec['template_name'] ?? ('Template #'.(int) ($runRec['template_id'] ?? 0))),
                 'targets' => $this->extractRunTargetHostnames($runRec),

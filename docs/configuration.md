@@ -203,15 +203,17 @@ Notifications are queued asynchronously in the `semaphore_notifications` databas
 
 | Setting | Default | UI | Description |
 |---|---|:-:|---|
-| `SEMAPHORE_NOTIFICATIONS_WEBHOOK_URL` | *(empty)* | ✓ | Outbound webhook endpoint. HTTPS is required unless `SEMAPHORE_ALLOW_HTTP=true`. Redirects are refused. |
-| `SEMAPHORE_NOTIFICATIONS_WEBHOOK_SECRET` | *(empty)* | ✓ | Optional HMAC-SHA256 signing secret (encrypted at rest in DB, never echoed back). Sent as `X-Semaphore-Signature: sha256=<hex>`. Diagnostics shows only `configured` / `not set`. |
+| `SEMAPHORE_NOTIFICATIONS_WEBHOOK_URL` | *(empty)* | ✓ | Outbound webhook endpoint (treated as a credential — encrypted at rest in DB, never echoed back in the UI, shown masked e.g. `https://hooks.slack.com/…/••••`). Diagnostics shows only the host. HTTPS is required unless `SEMAPHORE_ALLOW_HTTP=true`. Redirects are refused. |
+| `SEMAPHORE_NOTIFICATIONS_WEBHOOK_SECRET` | *(empty)* | ✓ | Optional HMAC-SHA256 signing secret (encrypted at rest in DB, never echoed back). Each webhook includes `X-Semaphore-Timestamp` (unix seconds) and `X-Semaphore-Signature: sha256=<hex>` signing `"<timestamp>.<body>"`. Receivers should reject timestamps older than **5 minutes (300 s)** to prevent replay attacks. Diagnostics shows only `configured` / `not set`. |
 | `SEMAPHORE_NOTIFICATIONS_FORMAT` | `generic` | ✓ | Payload format preset: `generic` (JSON), `slack`, or `teams` (MessageCard). |
 | `SEMAPHORE_NOTIFICATIONS_EMAIL_RECIPIENTS` | *(empty)* | ✓ | Comma-separated email recipients delivered using LibreNMS mail settings (`LibreNMS\Util\Mail::send()`). |
-| `SEMAPHORE_NOTIFICATIONS_EVENTS` | *(empty)* | ✓ | Comma-separated enabled events: `approval_requested`, `approval_decided`, `run_failed`, `change_impact_failed`, `rollout_paused`, `rollout_completed`, `run_lost`. |
+| `SEMAPHORE_NOTIFICATIONS_EVENTS` | *(empty)* | ✓ | Comma-separated enabled events: `approval_requested`, `approval_decided`, `run_failed` (error/failed only — manually stopped runs are excluded), `change_impact_failed`, `rollout_paused`, `rollout_completed`, `run_lost`. |
+| `SEMAPHORE_NOTIFICATIONS_RETENTION_DAYS` | `30` | | Days to keep `sent` and `failed` delivery records before `semaphore:rollout-tick` prunes them (1–365). `pending` rows are never pruned. |
 
 - **Payload contract:** Contains only `event`, `time`, `template`, `targets` (hostnames), `actor`, `status`, `url` (deep link), and `detail` (redacted, max 200 chars). Survey values, tokens, secrets, and task output are never included.
+- **Replay protection:** Verify `X-Semaphore-Signature` as `sha256=HMAC-SHA256(secret, "<X-Semaphore-Timestamp>.<raw-body>")` and reject requests whose `X-Semaphore-Timestamp` differs from the receiver clock by more than **5 minutes (300 s)**.
 - **Read-only mode:** The `POST /plugin/semaphore/settings/notifications/test` ("Send test notification") route is intentionally **blocked** (HTTP `423`) when `SEMAPHORE_READ_ONLY_MODE=true`.
-- **Diagnostics:** **Settings → Diagnostics** displays the last 20 delivery records and whether the webhook, HMAC secret, and email channel are configured.
+- **Diagnostics:** **Settings → Diagnostics** displays the last 20 delivery records, the webhook host only (never path/query), and whether the HMAC secret and email channel are configured.
 
 ## Operational profiles
 

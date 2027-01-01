@@ -77,14 +77,17 @@ final class SemaphoreRolloutTickCommand extends Command
             }
         }
 
-        $notifRes = app(NotificationService::class)->deliverPending(20);
-        if ($notifRes['checked'] > 0) {
+        $notifSvc = app(NotificationService::class);
+        $notifRes = $notifSvc->deliverPending(20);
+        $pruned = $notifSvc->pruneOldDeliveries();
+        if ($notifRes['checked'] > 0 || $pruned > 0) {
             $this->info(sprintf(
-                'Semaphore notifications tick: checked=%d sent=%d retried=%d failed=%d',
+                'Semaphore notifications tick: checked=%d sent=%d retried=%d failed=%d pruned=%d',
                 $notifRes['checked'],
                 $notifRes['sent'],
                 $notifRes['retried'],
-                $notifRes['failed']
+                $notifRes['failed'],
+                $pruned
             ));
             foreach ($notifRes['errors'] as $err) {
                 $this->warn($err);

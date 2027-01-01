@@ -144,11 +144,51 @@ final class NotificationService
     }
 
     /**
-     * Compute HMAC-SHA256 signature header value (`sha256=<hex>`).
+     * Return a masked representation of a webhook URL safe for the Settings UI
+     * (never exposes path tokens or query parameters).
      */
-    public static function signBody(string $body, string $secret): string
+    public static function maskWebhookUrl(string $url): string
     {
-        return 'sha256='.hash_hmac('sha256', $body, $secret);
+        $trimmed = trim($url);
+        if ($trimmed === '') {
+            return '';
+        }
+        $parts = parse_url($trimmed);
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return '••••';
+        }
+        $origin = strtolower((string) $parts['scheme']).'://'.(string) $parts['host'];
+        if (! empty($parts['port'])) {
+            $origin .= ':'.(int) $parts['port'];
+        }
+        $path = (string) ($parts['path'] ?? '');
+        if ($path !== '' && $path !== '/') {
+            return $origin.'/…/••••';
+        }
+
+        return $origin;
+    }
+
+    /**
+     * Return only the webhook hostname for Diagnostics (never path, query, or scheme credentials).
+     */
+    public static function webhookHost(string $url): string
+    {
+        $trimmed = trim($url);
+        if ($trimmed === '') {
+            return '';
+        }
+        $host = parse_url($trimmed, PHP_URL_HOST);
+
+        return is_string($host) ? $host : '';
+    }
+
+    /**
+     * Compute HMAC-SHA256 signature header value (`sha256=<hex>`) over `<timestamp>.<body>`.
+     */
+    public static function signBody(string $body, string $secret, int $timestamp): string
+    {
+        return 'sha256='.hash_hmac('sha256', $timestamp.'.'.$body, $secret);
     }
 
     /**
@@ -409,7 +449,7 @@ final class NotificationService
                         $errorMsg = 'Email delivery returned false.';
                     }
                 } else {
-                    $result = $this->deliverWebhook($payload);
+                    $result = $this->deliverWebhook($payload, $now);
                     $ok = $result['ok'];
                     $httpStatus = $result['http_status'];
                     $errorMsg = $result['error'];
@@ -460,7 +500,7 @@ final class NotificationService
      * @param array<string,mixed> $payload
      * @return array{ok:bool,http_status:?int,error:string}
      */
-    private function deliverWebhook(array $payload): array
+    private function deliverWebhook(array $payload, ?int $nowTs = null): array
     {
         $rawUrl = (string) (function_exists('config') ? config('semaphore.notifications_webhook_url', '') : '');
         $allowHttp = (bool) (function_exists('config') ? config('semaphore.allow_http', false) : false);
@@ -472,13 +512,15 @@ final class NotificationService
         $format = (string) (function_exists('config') ? config('semaphore.notifications_format', 'generic') : 'generic');
         $body = self::formatWebhookBody($payload, $format);
         $secret = (string) (function_exists('config') ? config('semaphore.notifications_webhook_secret', '') : '');
+        $ts = $nowTs ?? time();
 
         $headers = [
             'Content-Type' => 'application/json',
             'User-Agent' => 'librenms-semaphore/notifications',
+            'X-Semaphore-Timestamp' => (string) $ts,
         ];
         if ($secret !== '') {
-            $headers['X-Semaphore-Signature'] = self::signBody($body, $secret);
+            $headers['X-Semaphore-Signature'] = self::signBody($body, $secret, $ts);
         }
 
         $options = [
@@ -549,6 +591,38 @@ final class NotificationService
         }
 
         throw new \RuntimeException('LibreNMS Mail utility is unavailable.');
+    }
+
+    /**
+     * Delete sent/failed notification rows older than retention days (default 30).
+     * Never removes pending rows.
+     */
+    public function pruneOldDeliveries(?int $retentionDays = null, ?int $nowTs = null): int
+    {
+        try {
+            if (! Schema::hasTable(self::TABLE)) {
+                return 0;
+            }
+            $configured = function_exists('config') ? (int) config('semaphore.notifications_retention_days', 30) : 30;
+            $days = max(1, min(365, $retentionDays ?? $configured));
+            $cutoff = gmdate('Y-m-d H:i:s', ($nowTs ?? time()) - ($days * 86400));
+
+            return (int) DB::table(self::TABLE)
+                ->whereIn('status', ['sent', 'failed'])
+                ->where(static function ($q) use ($cutoff): void {
+                    $q->where('sent_at', '<', $cutoff)
+                        ->orWhere(static function ($q2) use ($cutoff): void {
+                            $q2->whereNull('sent_at')->where('updated_at', '<', $cutoff);
+                        });
+                })
+                ->delete();
+        } catch (\Throwable $e) {
+            Log::warning('Semaphore notification retention prune failed', [
+                'exception' => get_class($e),
+            ]);
+
+            return 0;
+        }
     }
 
     /**

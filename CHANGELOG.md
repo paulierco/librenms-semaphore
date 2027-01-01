@@ -3,8 +3,12 @@
 ## Unreleased
 
 ### Outbound Notifications (Option B — Finding B3)
-- Added queued webhook & email notifications stored in the new `semaphore_notifications` table (migration with `down()`) and delivered asynchronously by `semaphore:rollout-tick` (5 s timeout, `allow_redirects: false`, 3 retries with `30s / 120s / 300s` backoff, then `failed`).
-- Added **Settings → Notifications** supporting webhook URL (HTTPS required unless `SEMAPHORE_ALLOW_HTTP`), encrypted HMAC-SHA256 signing secret (`X-Semaphore-Signature: sha256=…`, never shown back), payload presets (`generic`, `slack`, `teams`), email recipients via LibreNMS mail settings, per-event checkboxes (`approval_requested`, `approval_decided`, `run_failed`, `change_impact_failed`, `rollout_paused`, `rollout_completed`, `run_lost`), and a **Send test notification** button (blocked in read-only mode).
+- Added queued webhook & email notifications stored in the new `semaphore_notifications` table (migration `2027_01_01_000023`, with `down()`) and delivered asynchronously by `semaphore:rollout-tick` (5 s timeout, `allow_redirects: false`, 3 retries with `30s / 120s / 300s` backoff, then `failed`).
+- Treated webhook URLs as credentials: encrypted at rest in DB, never echoed back in the Settings form (masked preview + clear checkbox), kept when left blank, and Diagnostics displays only the host.
+- Added replay protection: sends `X-Semaphore-Timestamp` (unix seconds) and signs `"<timestamp>.<body>"` in `X-Semaphore-Signature: sha256=…` (receivers should reject timestamps older than 5 minutes).
+- Added delivery log retention (`SEMAPHORE_NOTIFICATIONS_RETENTION_DAYS`, default `30`): `semaphore:rollout-tick` deletes `sent`/`failed` rows older than the retention window while preserving `pending` rows.
+- Excluded manually stopped runs (`status = 'stopped'`) from `run_failed` notifications (only `error`/`failed` emit `run_failed`).
+- Added **Settings → Notifications** supporting payload presets (`generic`, `slack`, `teams`), email recipients via LibreNMS mail settings, per-event checkboxes (`approval_requested`, `approval_decided`, `run_failed`, `change_impact_failed`, `rollout_paused`, `rollout_completed`, `run_lost`), and a **Send test notification** button (blocked in read-only mode).
 - Strict payload allow-list & redaction: only `event`, `time`, `template`, `targets`, `actor`, `status`, `url`, and `detail` (redacted, capped at 200 chars) are emitted — never survey values, tokens, secrets, or task output.
 - Added the last 20 notification deliveries and secret configured status (`configured` / `not set`) to **Settings → Diagnostics**.
 

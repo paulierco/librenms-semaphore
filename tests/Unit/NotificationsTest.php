@@ -65,6 +65,7 @@ final class NotificationsTest extends TestCase
         Http::fake(static function (HttpClientRequest $req) use (&$captured) {
             $captured[] = [
                 'body' => $req->body(),
+                'ts' => $req->header('X-Semaphore-Timestamp')[0] ?? '',
                 'sig' => $req->header('X-Semaphore-Signature')[0] ?? '',
             ];
 
@@ -76,6 +77,7 @@ final class NotificationsTest extends TestCase
 
         foreach (['generic', 'slack', 'teams'] as $idx => $format) {
             $GLOBALS['__semaphore_test_config']['semaphore.notifications_format'] = $format;
+            $ts = 1700000000 + $idx;
             $svc->enqueue('run_failed', [
                 'template' => 'Firmware Upgrade',
                 'targets' => ['sw-core-01'],
@@ -83,15 +85,17 @@ final class NotificationsTest extends TestCase
                 'status' => 'error',
                 'url' => 'https://librenms.example.test/plugin/semaphore#task-99',
                 'detail' => "Preset {$format}",
-            ], false, 1700000000 + $idx);
+            ], false, $ts);
 
-            $res = $svc->deliverPending(1, 1700000000 + $idx);
+            $res = $svc->deliverPending(1, $ts);
             self::assertSame(1, $res['sent']);
         }
 
         self::assertCount(3, $captured);
-        foreach ($captured as $entry) {
-            $expected = 'sha256='.hash_hmac('sha256', $entry['body'], $secret);
+        foreach ($captured as $idx => $entry) {
+            $expectedTs = (string) (1700000000 + $idx);
+            self::assertSame($expectedTs, $entry['ts']);
+            $expected = 'sha256='.hash_hmac('sha256', $expectedTs.'.'.$entry['body'], $secret);
             self::assertSame($expected, $entry['sig']);
         }
 
@@ -243,21 +247,48 @@ final class NotificationsTest extends TestCase
         $saved = SettingsService::normalizeForSave([
             'url' => 'https://sem.example.test',
             'project_id' => '1',
-            'notifications_webhook_url' => 'https://hooks.example.test/ok',
+            'notifications_webhook_url' => 'https://hooks.slack.com/services/T00/B00/SECRET_PATH',
             'notifications_webhook_secret' => 'top-secret-hmac',
             'notifications_format' => 'slack',
             'notifications_email_recipients' => 'netops@example.test, invalid-email',
             'notifications_events' => ['run_failed', 'rollout_paused'],
         ], [], $encryptor);
 
+        self::assertArrayNotHasKey('notifications_webhook_url', $saved);
+        self::assertArrayHasKey('notifications_webhook_url_encrypted', $saved);
+        self::assertStringNotContainsString('SECRET_PATH', $saved['notifications_webhook_url_encrypted']);
         self::assertArrayNotHasKey('notifications_webhook_secret', $saved);
         self::assertArrayHasKey('notifications_webhook_secret_encrypted', $saved);
         self::assertSame('netops@example.test', $saved['notifications_email_recipients']);
         self::assertSame('run_failed,rollout_paused', $saved['notifications_events']);
 
+        // Blank field preserves existing encrypted webhook URL
+        $kept = SettingsService::normalizeForSave([
+            'url' => 'https://sem.example.test',
+            'project_id' => '1',
+            'notifications_webhook_url' => '',
+            'notifications_webhook_secret' => '',
+        ], $saved, $encryptor);
+        self::assertSame($saved['notifications_webhook_url_encrypted'], $kept['notifications_webhook_url_encrypted']);
+        self::assertSame($saved['notifications_webhook_secret_encrypted'], $kept['notifications_webhook_secret_encrypted']);
+
+        // Clear checkbox removes encrypted webhook URL
+        $cleared = SettingsService::normalizeForSave([
+            'url' => 'https://sem.example.test',
+            'project_id' => '1',
+            'clear_notifications_webhook_url' => '1',
+        ], $saved, $encryptor);
+        self::assertArrayNotHasKey('notifications_webhook_url_encrypted', $cleared);
+
+        // Masking and host-only diagnostics helper
+        self::assertSame('https://hooks.slack.com/…/••••', NotificationService::maskWebhookUrl('https://hooks.slack.com/services/T00/B00/SECRET_PATH'));
+        self::assertSame('hooks.slack.com', NotificationService::webhookHost('https://hooks.slack.com/services/T00/B00/SECRET_PATH'));
+
         $effective = SettingsService::resolveEffectiveConfig($saved, [
+            'notifications_webhook_url' => '',
             'notifications_webhook_secret' => '',
         ], $decryptor);
+        self::assertSame('https://hooks.slack.com/services/T00/B00/SECRET_PATH', $effective['notifications_webhook_url']);
         self::assertSame('top-secret-hmac', $effective['notifications_webhook_secret']);
 
         // Email delivery via injected sender
@@ -275,5 +306,66 @@ final class NotificationsTest extends TestCase
         self::assertSame(1, $res['sent']);
         self::assertCount(1, $sentMail);
         self::assertSame('netops@example.test', $sentMail[0]['to']);
+    }
+
+    public function testManuallyStoppedRunDoesNotEmitRunFailed(): void
+    {
+        $GLOBALS['__semaphore_test_config']['semaphore.notifications_events'] = 'run_failed';
+        $GLOBALS['__semaphore_test_config']['semaphore.auto_validation'] = false;
+
+        $baseRun = [
+            'project_id' => 3,
+            'template_id' => 7,
+            'username' => 'alice',
+            'status' => 'running',
+            'dry_run' => 0,
+            'device_ids' => json_encode([101]),
+            'run_uuid' => 'uuid-stop-test',
+            'created_at' => gmdate('Y-m-d H:i:s'),
+            'updated_at' => gmdate('Y-m-d H:i:s'),
+        ];
+        DB::table('semaphore_runs')->insert($baseRun + ['task_id' => 501]);
+        DB::table('semaphore_runs')->insert($baseRun + ['task_id' => 502, 'run_uuid' => 'uuid-fail-test']);
+
+        $runs = new \LibreNMS\Plugins\Semaphore\Services\RunRecordStore();
+        $postVal = new \LibreNMS\Plugins\Semaphore\Services\PostRunValidationService(
+            $runs,
+            new \LibreNMS\Plugins\Semaphore\Services\DeviceLockService(),
+            new \LibreNMS\Plugins\Semaphore\Services\DeviceStateSnapshotService(),
+            null,
+            new \LibreNMS\Plugins\Semaphore\Services\OxidizedService()
+        );
+
+        $stoppedRec = $runs->findByTask(3, 501);
+        $failedRec = $runs->findByTask(3, 502);
+        self::assertNotNull($stoppedRec);
+        self::assertNotNull($failedRec);
+
+        $postVal->finalizeTerminalRun($stoppedRec, 'stopped');
+        self::assertSame(0, DB::table(NotificationService::TABLE)->where('event', 'run_failed')->count());
+
+        $postVal->finalizeTerminalRun($failedRec, 'error');
+        self::assertSame(1, DB::table(NotificationService::TABLE)->where('event', 'run_failed')->count());
+    }
+
+    public function testRetentionPrunesOldSentAndFailedButKeepsRecentAndPending(): void
+    {
+        $now = 1700000000;
+        $oldStr = gmdate('Y-m-d H:i:s', $now - (31 * 86400));
+        $recentStr = gmdate('Y-m-d H:i:s', $now - (10 * 86400));
+
+        DB::table(NotificationService::TABLE)->insert([
+            ['event' => 'run_failed', 'channel' => 'webhook', 'status' => 'sent', 'attempts' => 1, 'max_attempts' => 4, 'payload_json' => '{}', 'sent_at' => $oldStr, 'created_at' => $oldStr, 'updated_at' => $oldStr],
+            ['event' => 'run_failed', 'channel' => 'webhook', 'status' => 'failed', 'attempts' => 4, 'max_attempts' => 4, 'payload_json' => '{}', 'sent_at' => null, 'created_at' => $oldStr, 'updated_at' => $oldStr],
+            ['event' => 'run_failed', 'channel' => 'webhook', 'status' => 'sent', 'attempts' => 1, 'max_attempts' => 4, 'payload_json' => '{}', 'sent_at' => $recentStr, 'created_at' => $recentStr, 'updated_at' => $recentStr],
+            ['event' => 'run_failed', 'channel' => 'webhook', 'status' => 'pending', 'attempts' => 0, 'max_attempts' => 4, 'payload_json' => '{}', 'sent_at' => null, 'created_at' => $oldStr, 'updated_at' => $oldStr],
+        ]);
+
+        $svc = new NotificationService();
+        $pruned = $svc->pruneOldDeliveries(30, $now);
+        self::assertSame(2, $pruned);
+        self::assertSame(2, DB::table(NotificationService::TABLE)->count());
+        self::assertSame(1, DB::table(NotificationService::TABLE)->where('status', 'pending')->count());
+        self::assertSame(1, DB::table(NotificationService::TABLE)->where('status', 'sent')->count());
     }
 }

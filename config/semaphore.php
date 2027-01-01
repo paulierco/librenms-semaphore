@@ -116,4 +116,6 @@ return [
     'notifications_format' => (string) env('SEMAPHORE_NOTIFICATIONS_FORMAT', 'generic'),
     'notifications_email_recipients' => (string) env('SEMAPHORE_NOTIFICATIONS_EMAIL_RECIPIENTS', ''),
     'notifications_events' => (string) env('SEMAPHORE_NOTIFICATIONS_EVENTS', ''),
+    // Days to retain sent/failed notification delivery logs before pruning in `semaphore:rollout-tick` (clamped 1-365).
+    'notifications_retention_days' => (int) env('SEMAPHORE_NOTIFICATIONS_RETENTION_DAYS', 30),
 ];

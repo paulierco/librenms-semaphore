@@ -290,6 +290,9 @@
                 @php
                     $notifEvents = is_array($v['notifications_events'] ?? null) ? $v['notifications_events'] : [];
                     $notifFormat = (string) old('notifications_format', $v['notifications_format'] ?? 'generic');
+                    $notifUrlSource = (string) ($notificationsWebhookUrlSource ?? 'not set');
+                    $notifUrlMasked = (string) ($notificationsWebhookUrlMasked ?? '');
+                    $hasDbNotifUrl = !empty($hasDbNotificationsWebhookUrl);
                     $notifSecretSource = (string) ($notificationsSecretSource ?? 'not set');
                     $hasDbNotifSec = !empty($hasDbNotificationsSecret);
                     $allNotifEvents = \LibreNMS\Plugins\Semaphore\Services\NotificationService::EVENTS;
@@ -298,8 +301,13 @@
                 <div class="sem-set-grid">
                     <div class="form-group" style="margin-bottom:0">
                         <label for="sem-set-notif-url" style="font-size:12px">Webhook URL (<code>SEMAPHORE_NOTIFICATIONS_WEBHOOK_URL</code>)</label>
-                        <input id="sem-set-notif-url" name="notifications_webhook_url" type="text" class="form-control input-sm" value="{{ old('notifications_webhook_url', $v['notifications_webhook_url'] ?? '') }}" placeholder="https://hooks.example.net/semaphore">
-                        <div class="sem-set-sub">HTTPS required unless <em>Allow plain HTTP</em> is enabled.</div>
+                        <input id="sem-set-notif-url" name="notifications_webhook_url" type="password" autocomplete="new-password" class="form-control input-sm" placeholder="Leave blank to keep existing webhook URL">
+                        <div class="sem-set-sub">
+                            Status: <strong>{{ $notifUrlSource !== 'not set' ? 'configured' : 'not set' }}</strong>@if($notifUrlSource !== 'not set') ({{ $notifUrlSource }}@if($notifUrlMasked !== '') · <code>{{ $notifUrlMasked }}</code>@endif)@endif — HTTPS required unless <em>Allow plain HTTP</em> is enabled.
+                            @if($hasDbNotifUrl)
+                                <label style="margin-left:8px;font-weight:400"><input type="checkbox" name="clear_notifications_webhook_url" value="1"> Clear saved URL</label>
+                            @endif
+                        </div>
                     </div>
                     <div class="form-group" style="margin-bottom:0">
                         <label for="sem-set-notif-secret" style="font-size:12px">HMAC Signing Secret (<code>SEMAPHORE_NOTIFICATIONS_WEBHOOK_SECRET</code>)</label>
@@ -628,7 +636,7 @@
                     'Last rollout-tick: '.$tickLabel,
                     'Reports service configured: '.(!empty($diag['reports_configured']) ? 'yes' : 'no'),
                     'ServiceNow configured: '.(!empty($diag['servicenow_configured']) ? 'yes' : 'no'),
-                    'Notifications webhook: '.(!empty($diag['notifications_webhook_configured']) ? 'configured' : 'not set'),
+                    'Notifications webhook host: '.(!empty($diag['notifications_webhook_host']) ? (string) $diag['notifications_webhook_host'] : (!empty($diag['notifications_webhook_configured']) ? 'configured' : 'not set')),
                     'Notifications HMAC secret: '.(!empty($diag['notifications_secret_configured']) ? 'configured' : 'not set'),
                     'Notifications email: '.(!empty($diag['notifications_email_configured']) ? 'configured' : 'not set'),
                 ]);
@@ -649,6 +657,10 @@
                 <div class="sem-diag-tile">
                     <div class="sem-diag-tile-label">Reports service</div>
                     <div class="sem-diag-tile-val">{{ !empty($diag['reports_configured']) ? 'Configured' : 'Off' }}</div>
+                </div>
+                <div class="sem-diag-tile">
+                    <div class="sem-diag-tile-label">Notifications webhook</div>
+                    <div class="sem-diag-tile-val">{{ !empty($diag['notifications_webhook_host']) ? (string) $diag['notifications_webhook_host'] : (!empty($diag['notifications_webhook_configured']) ? 'configured' : 'not set') }}</div>
                 </div>
                 <div class="sem-diag-tile">
                     <div class="sem-diag-tile-label">Notifications HMAC</div>
