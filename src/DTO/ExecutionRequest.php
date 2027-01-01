@@ -16,6 +16,7 @@ final class ExecutionRequest
      * @param list<int> $allDeviceIds
      * @param list<int> $uncoveredIds
      * @param array<string,mixed> $survey
+     * @param ?list<object|array<string,mixed>> $targetDevices Pre-loaded device metadata for PolicyGuard
      */
     public function __construct(
         public readonly int $projectId,
@@ -43,5 +44,11 @@ final class ExecutionRequest
         public readonly ?string $idempotencyKey = null,
         public readonly ?int $rolloutId = null,
         public readonly ?string $rolloutPlanHash = null,
+        public readonly string $operation = 'run',
+        public readonly ?string $confirmText = null,
+        public readonly ?string $confirmExpected = null,
+        public readonly ?string $confirmedBy = null,
+        public readonly ?string $confirmedAt = null,
+        public readonly ?array $targetDevices = null,
     ) {}
 }

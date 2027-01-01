@@ -173,10 +173,34 @@ final class SemaphoreRolloutController
                 : null;
             $rawTicket = $request->input('change_ticket');
             $changeTicket = is_string($rawTicket) && trim($rawTicket) !== '' ? trim($rawTicket) : null;
+            $rawConfirm = $request->input('confirm_text');
+            $confirmText = is_string($rawConfirm) && trim($rawConfirm) !== '' ? trim($rawConfirm) : null;
 
-            $options = $request->all();
-            $options['approval_id'] = $approvalId;
-            $options['change_ticket'] = $changeTicket;
+            // Explicit allow-list only (never pass $request->all() into RolloutService).
+            // Never accept confirmed_by, confirmed_at, confirm_expected, or rollback_template_meta from client input.
+            $rawRollbackTpl = $request->input('rollback_template_id');
+            $rollbackTplId = is_scalar($rawRollbackTpl) && ctype_digit((string) $rawRollbackTpl) && (int) $rawRollbackTpl > 0
+                ? (int) $rawRollbackTpl
+                : null;
+            $options = [
+                'canary_size' => (int) $request->input('canary_size', 2),
+                'wave_sizes' => $request->input('wave_sizes', '10,40,150'),
+                'max_per_site' => (int) $request->input('max_per_site', 0),
+                'leaf_first' => (bool) $request->boolean('leaf_first', true),
+                'protect_redundant_pairs' => (bool) $request->boolean('protect_redundant_pairs', true),
+                'soak_minutes' => (int) $request->input('soak_minutes', 0),
+                'max_failures' => (int) $request->input('max_failures', 0),
+                'manual_approval' => (bool) $request->boolean('manual_approval', false),
+                'maintenance_minutes' => $request->input('maintenance_minutes', 0),
+                'dry_run' => (bool) $request->boolean('dry_run', false),
+                'rollback_template_id' => $rollbackTplId,
+                'approval_id' => $approvalId,
+                'change_ticket' => $changeTicket,
+                'confirm_text' => $confirmText,
+                'template_survey_vars' => is_array($tpl['surveyVars'] ?? null) ? $tpl['surveyVars'] : [],
+                'survey' => is_array($request->input('survey')) ? $request->input('survey') : [],
+                'rollback_survey' => is_array($request->input('rollback_survey')) ? $request->input('rollback_survey') : [],
+            ];
 
             $rollout = $rollouts->create(
                 $proj,
