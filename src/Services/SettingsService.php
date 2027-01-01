@@ -319,6 +319,15 @@ final class SettingsService
         return $saved;
     }
 
+    /** @var list<string> Warnings generated during the most recent save() call. */
+    private array $lastSaveWarnings = [];
+
+    /** @return list<string> */
+    public function lastSaveWarnings(): array
+    {
+        return $this->lastSaveWarnings;
+    }
+
     /**
      * Save validated settings into LibreNMS's `plugins.settings` column and refresh runtime config.
      *
@@ -327,6 +336,7 @@ final class SettingsService
      */
     public function save(array $input): array
     {
+        $this->lastSaveWarnings = [];
         $plugin = Plugin::query()->where('plugin_name', SemaphoreServiceProvider::NAME)->first();
         if ($plugin === null) {
             throw new RuntimeException('Semaphore plugin record was not found in the LibreNMS plugins table.');
@@ -344,10 +354,30 @@ final class SettingsService
         $isReadOnly = ! empty($normalized['read_only_mode']);
         $pauseSchedules = ! empty($normalized['read_only_pause_schedules']);
         if (! $wasReadOnly && $isReadOnly && $pauseSchedules) {
-            $normalized['paused_schedule_ids'] = self::pauseActiveSchedulesForReadOnly();
+            $pauseErrors = [];
+            $newlyPaused = self::pauseActiveSchedulesForReadOnly(null, $pauseErrors);
+            $merged = is_array($normalized['paused_schedule_ids'] ?? null) ? $normalized['paused_schedule_ids'] : [];
+            foreach ($newlyPaused as $pid => $ids) {
+                $existingIds = is_array($merged[$pid] ?? null) ? array_map('intval', $merged[$pid]) : [];
+                $merged[$pid] = array_values(array_unique(array_merge($existingIds, $ids)));
+            }
+            if ($merged !== []) {
+                $normalized['paused_schedule_ids'] = $merged;
+            }
+            if ($pauseErrors !== []) {
+                $this->lastSaveWarnings = array_merge($this->lastSaveWarnings, $pauseErrors);
+            }
         } elseif ($wasReadOnly && ! $isReadOnly && ! empty($normalized['paused_schedule_ids'])) {
-            self::restorePausedSchedules($normalized['paused_schedule_ids']);
-            unset($normalized['paused_schedule_ids']);
+            $restoreErrors = [];
+            $remaining = self::restorePausedSchedules($normalized['paused_schedule_ids'], null, $restoreErrors);
+            if ($remaining !== []) {
+                $normalized['paused_schedule_ids'] = $remaining;
+            } else {
+                unset($normalized['paused_schedule_ids']);
+            }
+            if ($restoreErrors !== []) {
+                $this->lastSaveWarnings = array_merge($this->lastSaveWarnings, $restoreErrors);
+            }
         }
 
         $plugin->settings = $normalized;
@@ -359,14 +389,16 @@ final class SettingsService
     }
 
     /**
-     * Pause active Semaphore schedules in configured project(s) when read-only mode
-     * is enabled with `SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES=true`.
+     * Pause ALL active Semaphore schedules in configured project(s) when read-only mode
+     * is enabled via the UI with `SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES=true`.
      *
+     * @param ?list<string> $errors Populated with per-project / per-schedule failure messages
      * @return array<int,list<int>> project_id => list of schedule IDs paused by this plugin
      */
-    public static function pauseActiveSchedulesForReadOnly(?TaskService $taskService = null): array
+    public static function pauseActiveSchedulesForReadOnly(?TaskService $taskService = null, ?array &$errors = null): array
     {
         $paused = [];
+        $errs = [];
         try {
             $service = $taskService ?? app(TaskService::class);
             $projectIds = SemaphorePolicy::configuredProjectIds();
@@ -379,28 +411,47 @@ final class SettingsService
                 }
             }
             foreach ($projectIds as $pid) {
-                $schedules = $service->schedules([], $pid);
+                try {
+                    $schedules = $service->schedules([], $pid);
+                } catch (\Throwable $e) {
+                    $errs[] = "Failed to list schedules in project #{$pid}: {$e->getMessage()}";
+                    continue;
+                }
                 foreach ($schedules as $s) {
                     $sid = (int) ($s['id'] ?? 0);
-                    if ($sid > 0 && ! empty($s['active'])) {
+                    if ($sid <= 0 || empty($s['active'])) {
+                        continue;
+                    }
+                    try {
                         $service->setScheduleActive($sid, false, $pid);
                         $paused[$pid][] = $sid;
+                    } catch (\Throwable $e) {
+                        $errs[] = "Failed to pause schedule #{$sid} in project #{$pid}: {$e->getMessage()}";
                     }
                 }
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            $errs[] = "Failed to pause Semaphore schedules: {$e->getMessage()}";
+        }
+        if ($errors !== null) {
+            $errors = $errs;
         }
 
         return $paused;
     }
 
     /**
-     * Re-enable exactly the schedule IDs that were paused when read-only mode was enabled.
+     * Re-enable the schedule IDs that were paused when read-only mode was enabled.
+     * NEVER discards schedule IDs that failed to restore — returns them so callers keep them.
      *
      * @param array<int|string,list<int>> $pausedByProject
+     * @param ?list<string> $errors Populated with per-schedule failure messages
+     * @return array<int,list<int>> Remaining (unrestored) schedule IDs keyed by project_id
      */
-    public static function restorePausedSchedules(array $pausedByProject, ?TaskService $taskService = null): void
+    public static function restorePausedSchedules(array $pausedByProject, ?TaskService $taskService = null, ?array &$errors = null): array
     {
+        $remaining = [];
+        $errs = [];
         try {
             $service = $taskService ?? app(TaskService::class);
             foreach ($pausedByProject as $pid => $ids) {
@@ -410,13 +461,32 @@ final class SettingsService
                 }
                 foreach ($ids as $sid) {
                     $schedId = (int) $sid;
-                    if ($schedId > 0) {
+                    if ($schedId <= 0) {
+                        continue;
+                    }
+                    try {
                         $service->setScheduleActive($schedId, true, $projectId);
+                    } catch (\Throwable $e) {
+                        $remaining[$projectId][] = $schedId;
+                        $errs[] = "Failed to restore schedule #{$schedId} in project #{$projectId}: {$e->getMessage()}";
                     }
                 }
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            // Retain all IDs if the TaskService itself could not be initialized.
+            foreach ($pausedByProject as $pid => $ids) {
+                $projectId = (int) $pid;
+                if ($projectId > 0 && is_array($ids) && $ids !== []) {
+                    $remaining[$projectId] = array_values(array_unique(array_map('intval', $ids)));
+                }
+            }
+            $errs[] = "Failed to restore paused Semaphore schedules: {$e->getMessage()}";
         }
+        if ($errors !== null) {
+            $errors = $errs;
+        }
+
+        return $remaining;
     }
 
     /** Clear all DB overrides so `.env` defaults apply again. */

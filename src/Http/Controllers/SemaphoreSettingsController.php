@@ -38,7 +38,13 @@ final class SemaphoreSettingsController
             $username = (string) ($request->user()?->username ?: 'admin');
             AuditLogger::recordResourceChange($username, 'updated', 'plugin_settings', 0, 'semaphore');
 
-            return redirect()->back()->with('semaphore_settings_ok', 'Semaphore plugin settings saved.');
+            $redirect = redirect()->back()->with('semaphore_settings_ok', 'Semaphore plugin settings saved.');
+            $warnings = $settings->lastSaveWarnings();
+            if ($warnings !== []) {
+                $redirect->with('semaphore_settings_warn', implode(' ', $warnings));
+            }
+
+            return $redirect;
         } catch (InvalidArgumentException $e) {
             return redirect()->back()->withInput($request->except('token'))->with('semaphore_settings_err', $e->getMessage());
         } catch (\Throwable $e) {
