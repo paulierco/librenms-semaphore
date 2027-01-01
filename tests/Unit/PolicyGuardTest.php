@@ -416,6 +416,175 @@ final class PolicyGuardTest extends TestCase
         };
     }
 
+    public function testRolloutStoreRejectsSpoofedConfirmationAndRollbackMetaFields(): void
+    {
+        $GLOBALS['__semaphore_test_config']['semaphore.token'] = 'test-token';
+        if (! function_exists('abort_unless')) {
+            eval('function abort_unless(bool $b, int $code = 404, string $msg = ""): void { if (! $b) throw new \RuntimeException("HTTP {$code}: {$msg}"); }');
+        }
+        $gate = new class {
+            public function authorize(string $ability, mixed $subject = null): bool
+            {
+                return true;
+            }
+
+            public function allows(string $ability, mixed $subject = null): bool
+            {
+                return true;
+            }
+
+            public function forUser(object $user): object
+            {
+                return new class {
+                    public function allows(string $ability, mixed $subject = null): bool
+                    {
+                        return true;
+                    }
+                };
+            }
+        };
+        $container = \Illuminate\Support\Facades\Facade::getFacadeApplication();
+        $container->instance(\Illuminate\Contracts\Auth\Access\Gate::class, $gate);
+        $container->instance('gate', $gate);
+        \Illuminate\Support\Facades\Facade::clearResolvedInstance('gate');
+
+        if (! Schema::hasTable('locations')) {
+            Schema::create('locations', static function (\Illuminate\Database\Schema\Blueprint $table): void {
+                $table->increments('id');
+                $table->string('location', 128)->default('');
+            });
+        }
+        if (! Schema::hasColumn('devices', 'hardware')) {
+            Schema::table('devices', static function (\Illuminate\Database\Schema\Blueprint $table): void {
+                $table->string('hardware', 128)->nullable();
+            });
+        }
+        if (! Schema::hasColumn('devices', 'location_id')) {
+            Schema::table('devices', static function (\Illuminate\Database\Schema\Blueprint $table): void {
+                $table->unsignedInteger('location_id')->nullable();
+            });
+        }
+
+        DB::table('devices')->insert([
+            'device_id' => 70,
+            'hostname' => 'sw-rollout-spoof',
+            'ip' => inet_pton('10.9.0.70'),
+            'status' => 1,
+            'disabled' => 0,
+            'os' => 'aos8',
+            'version' => '8.10.1',
+        ]);
+
+        $policyStore = new TemplatePolicyStore();
+        $policyStore->upsert([
+            'project_id' => 3,
+            'template_id' => 30,
+            'risk_level' => 'high', // requires_confirm = true
+            'supported_os' => ['aos8'],
+            'supported_models' => [],
+            'require_maintenance' => false,
+            'require_backup' => false,
+            'require_approval' => false,
+            'max_parallel_hosts' => null,
+        ]);
+
+        $fakeClient = $this->makeFakeClient();
+        $tasks = new TaskService($fakeClient);
+        $runs = new RunRecordStore();
+        $locks = new DeviceLockService();
+        $rolloutStore = new RolloutStore();
+        $rolloutService = new RolloutService(
+            $rolloutStore,
+            $tasks,
+            new ExecutionOrchestrator($tasks, new MaintenanceService(), $runs, $locks, new DeviceStateSnapshotService(), null, null, $policyStore),
+            $runs,
+            new DeviceStateSnapshotService(),
+            new TopologyPlannerService(),
+            null,
+            $policyStore,
+        );
+
+        $req = \Illuminate\Http\Request::create('/plugin/semaphore/rollouts', 'POST', [
+            'project_id' => 3,
+            'template_id' => 30,
+            'name' => 'Prod AOS8 Rollout',
+            'selected_device_ids' => [70],
+            'device_ids' => [70],
+            'confirmed_by' => 'spoofed-admin',
+            'confirmed_at' => '2027-01-01 00:00:00',
+            'confirm_expected' => 'SPOOF',
+            'rollback_template_meta' => ['id' => 31, 'name' => 'Fake RB', 'surveyVars' => []],
+            // intentionally missing valid confirm_text!
+        ]);
+        $req->setUserResolver(static fn () => (object) ['user_id' => 5, 'username' => 'alice', 'level' => 10]);
+
+        $controller = new \LibreNMS\Plugins\Semaphore\Http\Controllers\SemaphoreRolloutController();
+        $res = $controller->store($req, $tasks, $rolloutService, $policyStore);
+        self::assertSame(422, $res->getStatusCode(), 'Spoofed confirmed_by/confirmed_at/confirm_expected must NOT bypass typed confirmation');
+        self::assertStringContainsString('Confirmation', (string) $res->getContent());
+        self::assertSame(0, DB::table(RolloutStore::TABLE)->count());
+    }
+
+    public function testExecutionOrchestratorFailsClosed503WhenDeviceMetadataMissingOrThrows(): void
+    {
+        DB::table('devices')->insert([
+            'device_id' => 10,
+            'hostname' => 'sw-present',
+            'ip' => inet_pton('10.0.2.10'),
+            'status' => 1,
+            'disabled' => 0,
+            'os' => 'aos8',
+            'version' => '8.10.1',
+        ]);
+
+        $policyStore = new TemplatePolicyStore();
+        $lockMap = [];
+        $locks = new DeviceLockService($this->memLock($lockMap), $this->memUnlock($lockMap));
+        $orchestrator = new ExecutionOrchestrator(
+            new TaskService($this->makeFakeClient()),
+            new MaintenanceService(),
+            new RunRecordStore(),
+            $locks,
+            new DeviceStateSnapshotService(),
+            null,
+            null,
+            $policyStore,
+        );
+
+        // Case 1: fewer devices loaded than requested (device 999 missing) -> 503 device_metadata_unavailable, no locks
+        $partial = $orchestrator->execute(new ExecutionRequest(
+            projectId: 3,
+            template: ['id' => 21, 'name' => 'Read Only Check'],
+            targets: ['sw-present', 'sw-missing'],
+            allDeviceIds: [10, 999],
+            uncoveredIds: [],
+            maintenanceMinutes: 0,
+            userId: 5,
+            username: 'alice',
+        ));
+        self::assertNotNull($partial['errorResponse']);
+        self::assertSame(503, $partial['errorResponse']->getStatusCode());
+        self::assertSame('device_metadata_unavailable', $partial['errorResponse']->getData(true)['error_code']);
+        self::assertSame([], $lockMap);
+
+        // Case 2: device query throws (drop devices table) -> 503 device_metadata_unavailable, no locks
+        Schema::drop('devices');
+        $thrown = $orchestrator->execute(new ExecutionRequest(
+            projectId: 3,
+            template: ['id' => 21, 'name' => 'Read Only Check'],
+            targets: ['sw-present'],
+            allDeviceIds: [10],
+            uncoveredIds: [],
+            maintenanceMinutes: 0,
+            userId: 5,
+            username: 'alice',
+        ));
+        self::assertNotNull($thrown['errorResponse']);
+        self::assertSame(503, $thrown['errorResponse']->getStatusCode());
+        self::assertSame('device_metadata_unavailable', $thrown['errorResponse']->getData(true)['error_code']);
+        self::assertSame([], $lockMap);
+    }
+
     /** @param array<int,string> $map */
     private function memLock(array &$map): callable
     {

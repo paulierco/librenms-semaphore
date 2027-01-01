@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use InvalidArgumentException;
 use LibreNMS\Plugins\Semaphore\DTO\ExecutionRequest;
 use LibreNMS\Plugins\Semaphore\DTO\PolicyContext;
+use LibreNMS\Plugins\Semaphore\DTO\PolicyDecision;
 use LibreNMS\Plugins\Semaphore\Exceptions\DeviceLockUnavailableException;
 use LibreNMS\Plugins\Semaphore\Exceptions\LimitMismatchException;
 use LibreNMS\Plugins\Semaphore\Exceptions\SemaphoreHttpException;
@@ -236,23 +237,46 @@ final class ExecutionOrchestrator
         $guardDevices = $req->targetDevices;
         if ($guardDevices === null) {
             $guardDevices = [];
-            if (class_exists(Device::class) && $req->allDeviceIds !== []) {
-                try {
-                    $loaded = Device::query()
-                        ->whereIn('device_id', $req->allDeviceIds)
-                        ->get(['device_id', 'hostname', 'ip', 'os', 'hardware']);
-                    foreach ($loaded as $gd) {
-                        $guardDevices[] = [
-                            'device_id' => (int) $gd->device_id,
-                            'hostname' => (string) $gd->hostname,
-                            'os' => (string) ($gd->os ?? ''),
-                            'hardware' => (string) ($gd->hardware ?? ''),
-                            'target' => SemaphorePolicy::deviceTarget($gd) ?? (string) $gd->hostname,
-                            'maintenance_state' => $this->maintenance->deviceMaintenanceState($gd),
-                        ];
+            $requestedDeviceIds = array_values(array_unique(array_filter(
+                array_map('intval', $req->allDeviceIds),
+                static fn (int $id): bool => $id > 0
+            )));
+            if ($requestedDeviceIds !== []) {
+                $metadataUnavailable = null;
+                if (! class_exists(Device::class)) {
+                    $metadataUnavailable = 'Device model unavailable while evaluating template policy guard.';
+                } else {
+                    try {
+                        $loaded = Device::query()
+                            ->whereIn('device_id', $requestedDeviceIds)
+                            ->get(['device_id', 'hostname', 'ip', 'os', 'hardware']);
+                        foreach ($loaded as $gd) {
+                            $guardDevices[] = [
+                                'device_id' => (int) $gd->device_id,
+                                'hostname' => (string) $gd->hostname,
+                                'os' => (string) ($gd->os ?? ''),
+                                'hardware' => (string) ($gd->hardware ?? ''),
+                                'target' => SemaphorePolicy::deviceTarget($gd) ?? (string) $gd->hostname,
+                                'maintenance_state' => $this->maintenance->deviceMaintenanceState($gd),
+                            ];
+                        }
+                        if (count($guardDevices) < count($requestedDeviceIds)) {
+                            $metadataUnavailable = 'Unable to load complete target device metadata ('.count($guardDevices).'/'.count($requestedDeviceIds).' loaded); refusing execution.';
+                        }
+                    } catch (\Throwable) {
+                        $metadataUnavailable = 'Failed to load target device metadata while evaluating template policy guard; refusing execution.';
                     }
-                } catch (\Throwable) {
-                    $guardDevices = [];
+                }
+                if ($metadataUnavailable !== null) {
+                    $unavailableDecision = PolicyDecision::deny('device_metadata_unavailable', $metadataUnavailable, 503);
+
+                    return [
+                        'task' => null,
+                        'maintId' => null,
+                        'runUuid' => null,
+                        'idempotentReplay' => false,
+                        'errorResponse' => $unavailableDecision->toJsonResponse(),
+                    ];
                 }
             }
         }

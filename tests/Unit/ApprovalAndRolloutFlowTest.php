@@ -201,6 +201,12 @@ final class ApprovalAndRolloutFlowTest extends TestCase
             $policyStore,
         );
 
+        // Seed target devices 10 and 20 so PolicyGuard fails closed accurately with real device metadata
+        DB::table('devices')->insert([
+            ['device_id' => 10, 'hostname' => 'sw1.example', 'ip' => inet_pton('10.0.0.10'), 'status' => 1, 'disabled' => 0, 'os' => 'aos8', 'version' => '8.10.1'],
+            ['device_id' => 20, 'hostname' => 'sw2.example', 'ip' => inet_pton('10.0.0.20'), 'status' => 1, 'disabled' => 0, 'os' => 'aos8', 'version' => '8.10.1'],
+        ]);
+
         // 5. Tampered git_branch is REJECTED (403) and does not trigger Semaphore
         $tampered = $orchestrator->execute(new ExecutionRequest(
             projectId: 3,
@@ -532,6 +538,16 @@ final class ApprovalAndRolloutFlowTest extends TestCase
             $locks,
             new DeviceStateSnapshotService(),
         );
+
+        DB::table('devices')->insert([
+            'device_id' => 10,
+            'hostname' => 'sw1.example',
+            'ip' => inet_pton('10.0.0.10'),
+            'status' => 1,
+            'disabled' => 0,
+            'os' => 'aos8',
+            'version' => '8.10.1',
+        ]);
 
         $res = $orchestrator->execute(new ExecutionRequest(
             projectId: 3,
