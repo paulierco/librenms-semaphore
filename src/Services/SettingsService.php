@@ -36,6 +36,7 @@ final class SettingsService
         'preflight_ssh',
         'rbac_enabled',
         'read_only_mode',
+        'read_only_pause_schedules',
         'redact_logs',
         'servicenow_require_ticket',
     ];
@@ -116,6 +117,7 @@ final class SettingsService
             'preflight_rules' => (string) config('semaphore.preflight_rules', ''),
             'rbac_enabled' => (bool) config('semaphore.rbac_enabled', false),
             'read_only_mode' => (bool) config('semaphore.read_only_mode', false),
+            'read_only_pause_schedules' => (bool) config('semaphore.read_only_pause_schedules', false),
             'redact_logs' => (bool) config('semaphore.redact_logs', true),
             'ca_bundle' => (string) config('semaphore.ca_bundle', ''),
             'servicenow_require_ticket' => (bool) config('semaphore.servicenow_require_ticket', false),
@@ -296,6 +298,7 @@ final class SettingsService
             'preflight_rules' => trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($input['preflight_rules'] ?? ''))),
             'rbac_enabled' => ! empty($input['rbac_enabled']),
             'read_only_mode' => ! empty($input['read_only_mode']),
+            'read_only_pause_schedules' => ! empty($input['read_only_pause_schedules']),
             'redact_logs' => ! array_key_exists('redact_logs', $input) || ! empty($input['redact_logs']),
             'ca_bundle' => trim((string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) ($input['ca_bundle'] ?? ''))),
             'servicenow_require_ticket' => ! empty($input['servicenow_require_ticket']),
@@ -331,12 +334,89 @@ final class SettingsService
 
         $existing = is_array($plugin->settings) ? $plugin->settings : [];
         $normalized = self::normalizeForSave($input, $existing);
+
+        // Preserve any previously paused schedule IDs across saves.
+        if (isset($existing['paused_schedule_ids']) && is_array($existing['paused_schedule_ids'])) {
+            $normalized['paused_schedule_ids'] = $existing['paused_schedule_ids'];
+        }
+
+        $wasReadOnly = ! empty($existing['read_only_mode']);
+        $isReadOnly = ! empty($normalized['read_only_mode']);
+        $pauseSchedules = ! empty($normalized['read_only_pause_schedules']);
+        if (! $wasReadOnly && $isReadOnly && $pauseSchedules) {
+            $normalized['paused_schedule_ids'] = self::pauseActiveSchedulesForReadOnly();
+        } elseif ($wasReadOnly && ! $isReadOnly && ! empty($normalized['paused_schedule_ids'])) {
+            self::restorePausedSchedules($normalized['paused_schedule_ids']);
+            unset($normalized['paused_schedule_ids']);
+        }
+
         $plugin->settings = $normalized;
         $plugin->save();
 
         self::hydrateConfig($normalized);
 
         return $normalized;
+    }
+
+    /**
+     * Pause active Semaphore schedules in configured project(s) when read-only mode
+     * is enabled with `SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES=true`.
+     *
+     * @return array<int,list<int>> project_id => list of schedule IDs paused by this plugin
+     */
+    public static function pauseActiveSchedulesForReadOnly(?TaskService $taskService = null): array
+    {
+        $paused = [];
+        try {
+            $service = $taskService ?? app(TaskService::class);
+            $projectIds = SemaphorePolicy::configuredProjectIds();
+            if ($projectIds === [] && SemaphorePolicy::isAutoProjects()) {
+                foreach ($service->projects() as $p) {
+                    $pid = (int) ($p['id'] ?? 0);
+                    if ($pid > 0) {
+                        $projectIds[] = $pid;
+                    }
+                }
+            }
+            foreach ($projectIds as $pid) {
+                $schedules = $service->schedules([], $pid);
+                foreach ($schedules as $s) {
+                    $sid = (int) ($s['id'] ?? 0);
+                    if ($sid > 0 && ! empty($s['active'])) {
+                        $service->setScheduleActive($sid, false, $pid);
+                        $paused[$pid][] = $sid;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return $paused;
+    }
+
+    /**
+     * Re-enable exactly the schedule IDs that were paused when read-only mode was enabled.
+     *
+     * @param array<int|string,list<int>> $pausedByProject
+     */
+    public static function restorePausedSchedules(array $pausedByProject, ?TaskService $taskService = null): void
+    {
+        try {
+            $service = $taskService ?? app(TaskService::class);
+            foreach ($pausedByProject as $pid => $ids) {
+                $projectId = (int) $pid;
+                if ($projectId <= 0 || ! is_array($ids)) {
+                    continue;
+                }
+                foreach ($ids as $sid) {
+                    $schedId = (int) $sid;
+                    if ($schedId > 0) {
+                        $service->setScheduleActive($schedId, true, $projectId);
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
     }
 
     /** Clear all DB overrides so `.env` defaults apply again. */
@@ -500,6 +580,7 @@ final class SettingsService
                 'preflight_rules' => (string) config('semaphore.preflight_rules', ''),
                 'rbac_enabled' => (bool) config('semaphore.rbac_enabled', false),
                 'read_only_mode' => (bool) config('semaphore.read_only_mode', false),
+                'read_only_pause_schedules' => (bool) config('semaphore.read_only_pause_schedules', false),
                 'redact_logs' => (bool) config('semaphore.redact_logs', true),
                 'ca_bundle' => (string) config('semaphore.ca_bundle', ''),
                 'servicenow_require_ticket' => (bool) config('semaphore.servicenow_require_ticket', false),

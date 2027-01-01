@@ -70,6 +70,8 @@ return [
     'rbac_enabled' => (bool) env('SEMAPHORE_RBAC_ENABLED', false),
     // Emergency Read-only plugin mode: blocks all task triggers, schedules, rollouts, and mutations globally.
     'read_only_mode' => (bool) env('SEMAPHORE_READ_ONLY_MODE', false),
+    // When read-only mode is turned on, pause plugin-managed Semaphore cron schedules and restore them when turned off.
+    'read_only_pause_schedules' => (bool) env('SEMAPHORE_READ_ONLY_PAUSE_SCHEDULES', false),
     // Automatically redact sensitive tokens, passwords, and private keys from console output and downloads.
     'redact_logs' => (bool) env('SEMAPHORE_REDACT_LOGS', true),
     // Optional path to internal enterprise CA certificate bundle (PEM) for Semaphore HTTPS verification.
